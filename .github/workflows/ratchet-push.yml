@@ -13,18 +13,20 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: ratchet-push
-  # A cancellation could stop between commit and push.
-  cancel-in-progress: false
-
 jobs:
   push:
     if: >-
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success'
     environment: main-push
+    # On the job, so only admitted runs share the group; up to 100 wait.
+    # No cancel-in-progress: it could stop the run between commit and push.
+    concurrency:
+      group: ratchet-push
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -146,7 +148,7 @@ jobs:
           fi
           # Commit and push. A refused push drops the raise when main moved
           # meanwhile and fails the run when main stood still.
-          git -C "$RUNNER_TEMP/ratchet-repo" commit -m 'ci: ratchet CI records'
+          git -C "$RUNNER_TEMP/ratchet-repo" commit -m 'chore(ratchet): Ratchet CI records'
           if ! git -C "$RUNNER_TEMP/ratchet-repo" push origin HEAD:main; then
             git -C "$RUNNER_TEMP/ratchet-repo" fetch --quiet origin main
             if [ "$(git -C "$RUNNER_TEMP/ratchet-repo" rev-parse HEAD^)" = "$(git -C "$RUNNER_TEMP/ratchet-repo" rev-parse FETCH_HEAD)" ]; then
