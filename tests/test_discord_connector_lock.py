@@ -200,15 +200,15 @@ def test_parent_walk_parses_ppid_after_final_comm_paren(tmp):
         return BytesIO(value) if "b" in mode else StringIO(value)
 
     old_platform = m.sys.platform
-    sentinel = object()
-    old_open = getattr(m, "open", sentinel)
+    missing = object()
+    old_open = getattr(m, "open", missing)
     try:
         m.sys.platform = "linux"
         m.open = fake_open
         assert m.find_parent_pid_from(100, "kimi") == 200
     finally:
         m.sys.platform = old_platform
-        if old_open is sentinel:
+        if old_open is missing:
             del m.open
         else:
             m.open = old_open
