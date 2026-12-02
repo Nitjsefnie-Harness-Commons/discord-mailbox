@@ -23,7 +23,7 @@ jobs:
   # A push an open, mergeable pull request gates skips perf. A skipped job
   # shows its `name:` unevaluated, which keeps it off the gated check name.
   guard:
-    uses: ./.github/workflows/open-pull-request.yml
+    uses: $/.github/workflows/open-pull-request.yml
     permissions:
       pull-requests: read
 

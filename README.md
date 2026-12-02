@@ -510,8 +510,8 @@ actionlint .github/workflows/*.yml && zizmor .github/workflows/  # workflows
 ```
 
 The workflow lint needs the actionlint build the `actionlint` workflow
-installs, Nitjsefnie-OSC/actionlint v1.7.12-queue.1: stock 1.7.12 rejects
-the `queue: max` key in `claim.yml`.
+installs, Nitjsefnie-OSC/actionlint v1.7.12-queue.3, for `queue: max` in
+`claim.yml` and the `$/` calls to the pull request guard.
 
 `pip install --require-hashes -r requirements-dev.txt` gets the
 pinned toolchain. Use `-co --exclude-standard`, not a bare `git ls-files`:

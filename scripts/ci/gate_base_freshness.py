@@ -232,7 +232,7 @@ def named_files(text, files):
 
 
 def local_target(uses, files, workflow):
-    """The tracked file a local `uses: ./...` runs: the workflow file, or the action's action.yml."""
+    """The tracked workflow or action file named by a same-repository ./ or $/ reference."""
     path = uses[2:].rstrip('/')
     prefix = f'{path}/' if path else ''
     for target in (path, f'{prefix}action.yml', f'{prefix}action.yaml'):
@@ -294,12 +294,12 @@ def gate_paths(root):
             if need not in parsed[workflow]:
                 raise WorkflowError(f'{workflow}: job `{job}` needs `{need}`, which it does not define')
             pending.append((workflow, need))
-        if (fields['uses'] or '').startswith('./'):
+        if (fields['uses'] or '').startswith(('./', '$/')):
             called = local_target(fields['uses'], files, workflow)
             derived.add(called)
             pending += [(called, name) for name in parsed.get(called, ())]
         for step in fields['steps']:
-            if (step['uses'] or '').startswith('./'):
+            if (step['uses'] or '').startswith(('./', '$/')):
                 derived.add(local_target(step['uses'], files, workflow))
             named = named_files(step['run'] or '', files)
             derived |= named
