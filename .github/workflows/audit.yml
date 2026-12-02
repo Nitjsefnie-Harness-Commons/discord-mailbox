@@ -37,7 +37,7 @@ jobs:
     needs: guard
     if: ${{ !cancelled() && needs.guard.outputs.skip-note == '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,11 +49,11 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.15"
           cache: pip
 
       - name: Install the dev toolchain
-        run: pip install --require-hashes -r requirements-dev.txt
+        run: python -m pip install --require-hashes -r requirements-dev.txt
 
       - name: Audit dependencies
         # The runtime lock (discord.py, psutil and their tree) and every
@@ -72,8 +72,10 @@ jobs:
         # real finding. A blanket retry would re-run a genuine vulnerability
         # three times before reporting it, and a gate that goes red for
         # reasons unrelated to its subject is one people learn to ignore. So
-        # this retries ONLY on a transport error and reports anything else
-        # immediately and verbatim.
+        # this retries ONLY connection failures, SSL errors, HTTP 5xx, 429
+        # (the one retried 4xx, checked first so any other 4xx exits at once)
+        # and service errors, and reports anything else immediately and
+        # verbatim.
         run: |
           audit() {
             for attempt in 1 2 3; do
@@ -81,8 +83,18 @@ jobs:
                 cat audit.out
                 return 0
               fi
-              if grep -qiE 'connection (aborted|reset|error)|read timed out|temporary failure in name resolution' audit.out; then
-                echo "attempt $attempt: transport failure talking to PyPI, retrying"
+              if grep -qiE '4[0-9][0-9] Client Error' audit.out \
+                  && ! grep -qiE '429 (Client Error|Too Many Requests)' audit.out; then
+                echo "pip-audit failed with a non-retryable 4xx client error:" >&2
+                cat audit.out >&2
+                return 1
+              fi
+              if grep -qiE 'connection (aborted|reset|error)|read timed out|temporary failure in name resolution' audit.out \
+                  || grep -qiE 'Could not connect to (PyPI|OSV).*vulnerability feed' audit.out \
+                  || grep -qiE '(^|[[:space:]])[[:alnum:]_.]*SSLError:' audit.out \
+                  || grep -qiE '5[0-9][0-9] Server Error|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|429 (Client Error|Too Many Requests)' audit.out \
+                  || grep -qiE '(^|[[:space:]])(pip_audit\._service\.interface\.)?ServiceError:' audit.out; then
+                echo "attempt $attempt: transport or service failure talking to PyPI, retrying"
                 tail -n 5 audit.out
                 sleep $(( attempt * 15 ))
                 continue

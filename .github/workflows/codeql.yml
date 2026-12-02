@@ -33,6 +33,8 @@ on:
     - cron: '47 3 * * 3'
   workflow_dispatch:
 
+permissions: {}
+
 concurrency:
   group: codeql-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
