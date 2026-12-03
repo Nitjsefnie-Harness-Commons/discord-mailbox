@@ -2152,7 +2152,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         if isinstance(msg.channel, discord.DMChannel):
             return True
         rid = role_id('broadcast')
-        if rid is not None and any(r.id == rid for r in msg.role_mentions):
+        if any(r.id == rid or msg.guild.me.get_role(r.id) for r in msg.role_mentions):
             return True
         replied_to = getattr(getattr(getattr(msg, 'reference', None), 'resolved', None), 'author', None)
         if any(u.id == client.user.id for u in msg.mentions) or getattr(replied_to, 'id', None) == client.user.id:
