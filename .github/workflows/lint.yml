@@ -33,7 +33,7 @@ jobs:
   # shows unevaluated, so its `${{ }}` keeps it off the gate's required
   # check name: keep it. `!cancelled()` runs them if this lookup fails.
   guard:
-    uses: ./.github/workflows/open-pull-request.yml
+    uses: $/.github/workflows/open-pull-request.yml
     permissions:
       pull-requests: read
 
