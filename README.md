@@ -73,7 +73,8 @@ mentionable or the bot has `mention_everyone`.
 `discord-mb setup --token-file <path>` connects, works in the server the
 connector uses (the one with a text channel named like the bridge channel; the
 bot's only server when none has one), creates the attachments channel there
-unless a text channel of that name exists, and exits. When the bot is in
+unless a text channel of that name exists, and exits: 0 once the channel
+exists, 1 when it neither finds nor creates it. When the bot is in
 several servers and none has the bridge channel, it creates nothing and says so:
 create the bridge channel in the intended server and run it again. It puts the
 channel in the category of that name (matched in any case), or at the top level
