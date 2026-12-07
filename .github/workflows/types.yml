@@ -55,20 +55,18 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: |
-            requirements-*.txt
-            .github/workflows/requirements-runtime.txt
+          cache-dependency-path: .github/workflows/requirements-*.txt
 
       - name: Install the type checker and the runtime dependencies
         # discord.py and psutil are imported by the code being checked, so
         # without them every `import discord` is an unresolved-import error and
         # the gate fails on the environment rather than on the source.
-        # One command per manifest: Dependabot bumps a pin they share in
-        # separate pull requests, and one command refuses two pins.
+        # One command per manifest: each lock is compiled on its own, so a
+        # pin they share can differ, and one command refuses two pins.
         run: |
-          python -m pip install --require-hashes -r requirements-dev.txt
+          python -m pip install --require-hashes -r .github/workflows/requirements-dev.txt
           python -m pip install --require-hashes -r .github/workflows/requirements-runtime.txt
-          python -m pip install --require-hashes -r requirements-build.txt
+          python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
 
       - name: Install the project
         # A step of its own: hash-checking mode refuses a local directory.

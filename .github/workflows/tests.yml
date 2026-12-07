@@ -99,7 +99,7 @@ jobs:
 
       - name: Build the wheel
         run: |
-          python -m pip install --require-hashes -r requirements-build.txt
+          python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
           python -m build --wheel --no-isolation
 
       - name: Install it with no checkout in reach and run it
@@ -170,9 +170,7 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: |
-            requirements-*.txt
-            .github/workflows/requirements-runtime.txt
+          cache-dependency-path: .github/workflows/requirements-*.txt
 
       - name: Install the coverage toolchain and the project
         run: |
@@ -182,9 +180,9 @@ jobs:
           # the resulting 1% as though it were a measurement. The tests put
           # the repo root on sys.path themselves, so the source tree is still
           # what gets measured. One command per manifest, as in types.yml.
-          python -m pip install --require-hashes -r requirements-dev.txt
+          python -m pip install --require-hashes -r .github/workflows/requirements-dev.txt
           python -m pip install --require-hashes -r .github/workflows/requirements-runtime.txt
-          python -m pip install --require-hashes -r requirements-build.txt
+          python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
           python -m pip install --no-deps --no-build-isolation .
 
       - name: Measure
