@@ -2257,6 +2257,18 @@ def heartbeat_due(last_date, today):
     return last_date != today
 
 
+def heartbeat_claim(reg, today, sent, write, log):
+    '''Daily per process; write errors only log.'''
+    if sent.get('day') == today or not heartbeat_due(reg.get('last_heartbeat'), today):
+        return False
+    try:
+        write({**reg, 'last_heartbeat': today})
+    except OSError as e:
+        log(f'heartbeat date not persisted: {type(e).__name__}: {e}')
+    sent['day'] = today
+    return True
+
+
 def package_fingerprint(root=None):
     '''What the installed package looks like ON DISK right now, as
     `{'version': str|None, 'digest': str|None}`.
@@ -2693,6 +2705,7 @@ __all__ = [
     'find_parent_pid_from',
     'flatten_components',
     'forum_cli',
+    'heartbeat_claim',
     'heartbeat_due',
     'inbox_dir',
     'install_status_plugin',

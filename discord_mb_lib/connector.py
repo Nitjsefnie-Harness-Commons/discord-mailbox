@@ -1813,16 +1813,15 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         return {'ok': True, 'result': result}
 
     async def heartbeat_watcher():
-        '''One event per UTC calendar day, so a connector that has silently
-        stopped becomes visible. Calendar-aligned rather than 24h-since-start,
-        so connectors started at different times do not drift apart.'''
+        '''One event per UTC calendar day (per process when the date cannot be
+        persisted), so a silently stopped connector becomes visible.
+        Calendar-aligned, not 24h-since-start, so connectors do not drift.'''
+        sent = {}
         while not client.is_closed():
             try:
                 today = time.strftime('%Y-%m-%d', time.gmtime())
                 reg = read_extension_registry(identity, flavor)
-                if heartbeat_due(reg.get('last_heartbeat'), today):
-                    reg['last_heartbeat'] = today
-                    write_extension_registry(identity, reg, flavor)
+                if heartbeat_claim(reg, today, sent, lambda r: write_extension_registry(identity, r, flavor), log):
                     emit_event({'event': 'heartbeat', 'identity': identity,
                                 'date': today,
                                 'running_version': state['running_package'].get('version'),
