@@ -88,6 +88,10 @@ jobs:
           ref: ${{ steps.commit.outputs.sha }}
           persist-credentials: false
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+
       - name: Read and validate the version
         id: version
         # Ask the BUILT DISTRIBUTION rather than grepping the file: pyproject

@@ -35,6 +35,10 @@ jobs:
             echo "A merge-conflict marker is committed. Resolve the conflict, rebase onto the target branch and push again."
             exit 1
           fi
+      - if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
       - name: Require this head to carry main's gate-defining commits
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)
         # Here because this job is required and its triggers carry no paths filter.
