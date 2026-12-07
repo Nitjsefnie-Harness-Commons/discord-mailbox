@@ -32,7 +32,12 @@ other type on such a scope.
   adopting test-ratchet (issue #176).
 - `perf.yml` runs the Python that `perf-budget.json` records (3.13.14), since a
   callgrind count moves with the interpreter and the record changes only
-  through the ratchet. Every other tooling job runs 3.15.
+  through the ratchet. Outside the suite matrix in `tests.yml`, every other job
+  that sets up a Python, with `setup-python` or `dependency-audit`'s
+  `python-version`, sets up 3.15.
+  `tag.yml` installs and builds the package on the runner's own `python3`, and
+  `ci-gate.yml` and `size-baseline.yml` run their standard-library scripts on
+  it.
 - `release.yml` attaches no provenance attestation. Only its `publish` job
   holds a write token and it runs no third-party code; attesting needs
   `id-token: write`, `attestations: write` and a third-party action in
