@@ -225,6 +225,23 @@ def test_heartbeat_date_survives_restart(tmp):
     assert m.heartbeat_due(last, "2026-08-12") is False
 
 
+def test_heartbeat_goes_out_once_a_day_whether_or_not_the_registry_can_be_written(tmp):
+    m, logged, home = _mod(tmp), [], Path(tmp) / "shared" / "discord"
+
+    def tick(day, sent):
+        reg = m.read_extension_registry("bob", "claude")
+        return m.heartbeat_claim(reg, day, sent, lambda r: m.write_extension_registry("bob", r, "claude"), logged.append)
+    home.parent.mkdir()
+    home.write_text("")    # a home no directory can be made under, as under a read-only one
+    sent = {}
+    assert [tick("2026-08-12", sent) for _ in range(3)] == [True, False, False]
+    assert len(logged) == 1 and "NotADirectoryError" in logged[0]
+    assert tick("2026-08-13", sent) is True and len(logged) == 2    # a later day re-arms both
+    home.unlink()
+    assert [tick("2026-08-14", sent), tick("2026-08-14", sent)] == [True, False]
+    assert tick("2026-08-14", {}) is False and len(logged) == 2     # restart: the persisted date holds
+
+
 # ------------------------------------------------ installed-package drift
 # A connector imports the package once and then runs for days. When the wheel
 # is replaced underneath it, nothing in the process changes -- so the running
