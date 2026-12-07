@@ -311,8 +311,7 @@ def test_package_fingerprint_ignores_files_that_are_not_modules(tmp):
 
 
 def test_package_fingerprint_of_an_unreadable_root_is_unknown(tmp):
-    m = _mod(tmp)
-    assert m.package_fingerprint(Path(tmp) / "not-installed") == {"version": None, "digest": None}
+    assert _mod(tmp).package_fingerprint(Path(tmp) / "not-installed") == {"version": None, "digest": None}
 
 
 def test_running_fingerprint_reports_the_version_this_process_imported(tmp):
@@ -329,8 +328,7 @@ def test_no_event_while_the_installed_package_matches(tmp):
 def test_event_when_the_installed_version_moves_under_the_connector(tmp):
     m = _mod(tmp)
     ev = m.package_change_event("bob", {"version": "0.35.0", "digest": "a"}, {"version": "0.36.0", "digest": "b"})
-    assert ev == {"event": "version_changed", "identity": "bob", "running": "0.35.0", "installed": "0.36.0",
-                  "restart_required": True}, ev
+    assert ev == {"event": "version_changed", "identity": "bob", "running": "0.35.0", "installed": "0.36.0", "restart_required": True}, ev
 
 
 def test_a_same_version_reinstall_says_so(tmp):
@@ -343,8 +341,7 @@ def test_a_same_version_reinstall_says_so(tmp):
 def test_one_event_per_install_not_one_per_check(tmp):
     """The check runs every few minutes; the install happened once."""
     m = _mod(tmp)
-    running = {"version": "0.35.0", "digest": "a"}
-    installed = {"version": "0.36.0", "digest": "b"}
+    running, installed = {"version": "0.35.0", "digest": "a"}, {"version": "0.36.0", "digest": "b"}
     assert m.package_change_event("bob", running, installed) is not None
     assert m.package_change_event("bob", running, installed, installed) is None
 
@@ -358,8 +355,7 @@ def test_a_further_install_is_reported_again(tmp):
 
 def test_an_unreadable_install_reports_nothing(tmp):
     """Mid-install the directory is half there; silence beats a false alarm."""
-    m = _mod(tmp)
-    assert m.package_change_event("bob", {"version": "1.0.0", "digest": "a"}, {"version": None, "digest": None}) is None
+    assert _mod(tmp).package_change_event("bob", {"version": "1.0.0", "digest": "a"}, {"version": None, "digest": None}) is None
 
 
 def test_a_missing_running_digest_still_catches_a_version_move(tmp):
@@ -370,8 +366,7 @@ def test_a_missing_running_digest_still_catches_a_version_move(tmp):
 
 def test_a_missing_running_digest_does_not_invent_a_reinstall(tmp):
     """Unknown is not evidence of change."""
-    m = _mod(tmp)
-    assert m.package_change_event("bob", {"version": "1.0.0", "digest": None}, {"version": "1.0.0", "digest": "b"}) is None
+    assert _mod(tmp).package_change_event("bob", {"version": "1.0.0", "digest": None}, {"version": "1.0.0", "digest": "b"}) is None
 
 
 def test_stat_signature_changes_when_a_module_changes(tmp):
@@ -402,8 +397,7 @@ def test_stat_signature_ignores_files_that_are_not_modules(tmp):
 def test_stat_signature_of_an_unreadable_root_is_unknown(tmp):
     """Unknown must not equal a real signature, or a missing package reads
     as a change on every pass."""
-    m = _mod(tmp)
-    assert m.package_stat_signature(Path(tmp) / "not-installed") is None
+    assert _mod(tmp).package_stat_signature(Path(tmp) / "not-installed") is None
 
 
 def _connector_source():
