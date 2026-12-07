@@ -17,6 +17,33 @@ pr-gate checks the format of the subject of every commit in a pull request,
 merge commits excepted. Review checks that each type and `!` fit the change. A
 wrong message is reworded before the merge.
 
+A workflow's `name:` under `.github/workflows/` is a scope only with the `ci`
+type: `ci(tests)` changes that workflow, while `fix(tests)` would claim to fix
+some other file. The commit-scopes step in `size-baseline.yml` refuses any
+other type on such a scope.
+
+## CI choices that differ from the other repositories
+
+- The coverage floor record keeps `gap` and has no `cell`, and
+  `.github/perf-budget.json` keeps `counter: "callgrind Ir"`, a fractional
+  `tolerance` and its `python` and `environment` objects:
+  `scripts/ci/coverage_floor.py` and `scripts/ci/perf_gate.py` read exactly
+  those keys and the README documents them. The shared key names arrive with
+  adopting test-ratchet (issue #176).
+- `perf.yml` runs the Python that `perf-budget.json` records (3.13.14), since a
+  callgrind count moves with the interpreter and the record changes only
+  through the ratchet. Every other tooling job runs 3.15.
+- `release.yml` attaches no provenance attestation. Only its `publish` job
+  holds a write token and it runs no third-party code; attesting needs
+  `id-token: write`, `attestations: write` and a third-party action in
+  `publish` or in `build`, which installs packages. `SHA256SUMS` is the
+  integrity record.
+- `tag.yml` waits on every other check run of the commit rather than on one
+  aggregate, because `ci-gate.yml` runs on `pull_request` only: a commit on
+  main has no `ci-gate` check run.
+- `size-baseline.yml` holds both the merge-conflict marker check and the
+  gate-freshness check, in one required job.
+
 ## Licence
 
 A contribution is made under the repository's MIT licence (`LICENSE`), as

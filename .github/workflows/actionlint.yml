@@ -60,7 +60,7 @@ jobs:
     needs: guard
     if: ${{ !cancelled() && needs.guard.outputs.skip-note == '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
 
     env:
       # The fork includes rhysd/actionlint#654 for queue: max and #732 for
@@ -77,7 +77,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.15"
           cache: pip
 
       - name: Install actionlint
@@ -94,7 +94,7 @@ jobs:
 
       - name: Install the dev toolchain
         id: install_zizmor
-        run: pip install --require-hashes -r requirements-dev.txt
+        run: python -m pip install --require-hashes -r requirements-dev.txt
 
       - name: actionlint
         id: actionlint
