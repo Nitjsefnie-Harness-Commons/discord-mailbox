@@ -150,8 +150,7 @@ def test_module_raising_at_import_does_not_leak_into_sys_modules(tmp):
 
 def _ctx(m, tmp, emit=None, log=None):
     return m._ExtensionContext(client=None, identity="bob", flavor="claude",
-                               log=log or (lambda s: None),
-                               emit=emit or (lambda o: None))
+                               log=log or (lambda s: None), emit=emit or (lambda o: None))
 
 
 def test_context_store_persists_through_registry(tmp):
@@ -266,8 +265,7 @@ def test_package_fingerprint_reads_the_version_off_disk(tmp):
 
 def test_package_fingerprint_depends_on_content_not_location(tmp):
     m = _mod(tmp)
-    assert (m.package_fingerprint(_fake_pkg(tmp, "one", "1.2.3"))
-            == m.package_fingerprint(_fake_pkg(tmp, "two", "1.2.3")))
+    assert m.package_fingerprint(_fake_pkg(tmp, "one", "1.2.3")) == m.package_fingerprint(_fake_pkg(tmp, "two", "1.2.3"))
 
 
 def test_package_fingerprint_moves_when_a_module_body_changes(tmp):
@@ -292,8 +290,7 @@ def test_package_fingerprint_ignores_files_that_are_not_modules(tmp):
 
 def test_package_fingerprint_of_an_unreadable_root_is_unknown(tmp):
     m = _mod(tmp)
-    assert m.package_fingerprint(Path(tmp) / "not-installed") == {
-        "version": None, "digest": None}
+    assert m.package_fingerprint(Path(tmp) / "not-installed") == {"version": None, "digest": None}
 
 
 def test_running_fingerprint_reports_the_version_this_process_imported(tmp):
@@ -309,8 +306,7 @@ def test_no_event_while_the_installed_package_matches(tmp):
 
 def test_event_when_the_installed_version_moves_under_the_connector(tmp):
     m = _mod(tmp)
-    ev = m.package_change_event("bob", {"version": "0.35.0", "digest": "a"},
-                                {"version": "0.36.0", "digest": "b"})
+    ev = m.package_change_event("bob", {"version": "0.35.0", "digest": "a"}, {"version": "0.36.0", "digest": "b"})
     assert ev == {"event": "version_changed", "identity": "bob",
                   "running": "0.35.0", "installed": "0.36.0",
                   "restart_required": True}, ev
@@ -319,8 +315,7 @@ def test_event_when_the_installed_version_moves_under_the_connector(tmp):
 def test_a_same_version_reinstall_says_so(tmp):
     """Two identical version strings cannot carry it, so the payload must."""
     m = _mod(tmp)
-    ev = m.package_change_event("bob", {"version": "1.0.0", "digest": "a"},
-                                {"version": "1.0.0", "digest": "b"})
+    ev = m.package_change_event("bob", {"version": "1.0.0", "digest": "a"}, {"version": "1.0.0", "digest": "b"})
     assert ev["reinstalled"] is True, ev
     assert ev["running"] == ev["installed"] == "1.0.0", ev
     assert ev["restart_required"] is True, ev
@@ -337,8 +332,7 @@ def test_one_event_per_install_not_one_per_check(tmp):
 
 def test_a_further_install_is_reported_again(tmp):
     m = _mod(tmp)
-    ev = m.package_change_event("bob", {"version": "0.35.0", "digest": "a"},
-                                {"version": "0.37.0", "digest": "c"},
+    ev = m.package_change_event("bob", {"version": "0.35.0", "digest": "a"}, {"version": "0.37.0", "digest": "c"},
                                 {"version": "0.36.0", "digest": "b"})
     assert ev is not None and ev["installed"] == "0.37.0", ev
 
@@ -346,22 +340,19 @@ def test_a_further_install_is_reported_again(tmp):
 def test_an_unreadable_install_reports_nothing(tmp):
     """Mid-install the directory is half there; silence beats a false alarm."""
     m = _mod(tmp)
-    assert m.package_change_event("bob", {"version": "1.0.0", "digest": "a"},
-                                  {"version": None, "digest": None}) is None
+    assert m.package_change_event("bob", {"version": "1.0.0", "digest": "a"}, {"version": None, "digest": None}) is None
 
 
 def test_a_missing_running_digest_still_catches_a_version_move(tmp):
     m = _mod(tmp)
-    ev = m.package_change_event("bob", {"version": "0.35.0", "digest": None},
-                                {"version": "0.36.0", "digest": "b"})
+    ev = m.package_change_event("bob", {"version": "0.35.0", "digest": None}, {"version": "0.36.0", "digest": "b"})
     assert ev is not None and ev["installed"] == "0.36.0", ev
 
 
 def test_a_missing_running_digest_does_not_invent_a_reinstall(tmp):
     """Unknown is not evidence of change."""
     m = _mod(tmp)
-    assert m.package_change_event("bob", {"version": "1.0.0", "digest": None},
-                                  {"version": "1.0.0", "digest": "b"}) is None
+    assert m.package_change_event("bob", {"version": "1.0.0", "digest": None}, {"version": "1.0.0", "digest": "b"}) is None
 
 
 def test_stat_signature_changes_when_a_module_changes(tmp):
@@ -369,8 +360,7 @@ def test_stat_signature_changes_when_a_module_changes(tmp):
     m = _mod(tmp)
     before = m.package_stat_signature(_fake_pkg(tmp, "s1", "1.2.3"))
     after = m.package_stat_signature(_fake_pkg(tmp, "s2", "1.2.3", extra="y = 2\n"))
-    assert before is not None and after is not None
-    assert before != after, (before, after)
+    assert before is not None and after is not None and before != after, (before, after)
 
 
 def test_stat_signature_is_stable_when_nothing_changes(tmp):
@@ -532,11 +522,9 @@ def test_existing_connector_handler_is_preserved(tmp):
 
 
 def test_raising_handler_is_unsubscribed_and_contained(tmp):
-    m = _mod(tmp)
-    logged = []
+    m, logged, seen = _mod(tmp), [], []
     ctx = _ctx(m, tmp, log=logged.append)
     ctx.client = _FakeClient()
-    seen = []
 
     async def boom(p):
         raise RuntimeError("boom")
@@ -557,13 +545,11 @@ def test_reloading_an_extension_does_not_stack_handlers(tmp):
     must be replaced, not chained -- otherwise one click fires N times."""
     m = _mod(tmp)
     client = _FakeClient()
-    listeners, installed = {}, set()
-    calls = []
+    listeners, installed, calls = {}, set(), []
 
     def ctx_for(gen):
         c = m._ExtensionContext(client=client, identity="bob", flavor="claude",
-                                log=lambda s: None, emit=lambda o: None,
-                                listeners=listeners, installed=installed)
+                                log=lambda s: None, emit=lambda o: None, listeners=listeners, installed=installed)
 
         async def handler(p):
             calls.append(gen)
@@ -586,8 +572,7 @@ def test_reloading_an_extension_does_not_stack_handlers(tmp):
 def test_reload_keeps_the_connectors_own_handler(tmp):
     m = _mod(tmp)
     client = _FakeClient()
-    listeners, installed = {}, set()
-    calls = []
+    listeners, installed, calls = {}, set(), []
 
     async def connector_handler(msg):
         calls.append("connector")
@@ -598,8 +583,7 @@ def test_reload_keeps_the_connectors_own_handler(tmp):
         for handlers in listeners.values():
             handlers.clear()
         c = m._ExtensionContext(client=client, identity="bob", flavor="claude",
-                                log=lambda s: None, emit=lambda o: None,
-                                listeners=listeners, installed=installed)
+                                log=lambda s: None, emit=lambda o: None, listeners=listeners, installed=installed)
 
         async def handler(msg, gen=gen):
             calls.append(gen)
@@ -621,8 +605,7 @@ def test_spawn_tracks_the_task(tmp):
         tasks = []
         client = types.SimpleNamespace(loop=asyncio.get_running_loop())
         ctx = m._ExtensionContext(client=client, identity="bob", flavor="claude",
-                                  log=lambda s: None, emit=lambda o: None,
-                                  tasks=tasks)
+                                  log=lambda s: None, emit=lambda o: None, tasks=tasks)
 
         async def forever():
             await asyncio.sleep(3600)
@@ -644,8 +627,7 @@ def test_reload_cancels_the_previous_generations_tasks(tmp):
         tasks = []
         client = types.SimpleNamespace(loop=asyncio.get_running_loop())
         ctx = m._ExtensionContext(client=client, identity="bob", flavor="claude",
-                                  log=lambda s: None, emit=lambda o: None,
-                                  tasks=tasks)
+                                  log=lambda s: None, emit=lambda o: None, tasks=tasks)
         ticks = []
 
         async def loop_body():
@@ -687,8 +669,7 @@ def test_deliver_hands_a_relayed_message_to_the_inbox_pipeline(tmp):
         return Path(tmp) / "inbox" / f"{msg}.json"
 
     ctx = m._ExtensionContext(client=None, identity="bob", flavor="claude",
-                              log=lambda s: None, emit=lambda o: None,
-                              deliver=fake_write_inbox)
+                              log=lambda s: None, emit=lambda o: None, deliver=fake_write_inbox)
 
     async def body():
         return await ctx.deliver("msg-42")
