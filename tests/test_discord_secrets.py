@@ -10,6 +10,7 @@ import secrets
 import sys
 import types
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _gateway  # noqa: E402
@@ -24,17 +25,8 @@ class _Tty(io.StringIO):
         return True
 
 
-@contextlib.contextmanager
 def _environ(**values):
-    saved = {name: os.environ.get(name) for name in values}
-    os.environ.update(values)
-    try:
-        yield
-    finally:
-        for name, value in saved.items():
-            os.environ.pop(name)
-            if value is not None:
-                os.environ[name] = value
+    return mock.patch.dict(os.environ, values)
 
 
 def _cli(argv, stdin=None, env=None):
@@ -78,8 +70,11 @@ def _hide(detail, names):
 
 
 def _warned_once(err, flag, value):
-    lines = err.splitlines()
-    return len(lines) == 1 and lines[0].startswith("warning: ") and flag in lines[0] and value not in err
+    return len(lines := err.splitlines()) == 1 and lines[0].startswith("warning: ") and flag in lines[0] and value not in err
+
+
+def _only_prefixed(text):
+    return "DISCORD_MAILBOX_DISCORD_TOKEN" in text and "DISCORD_TOKEN" not in text.replace("DISCORD_MAILBOX_DISCORD_TOKEN", "")
 
 
 def test_the_cli_takes_the_flag_then_the_file_and_only_the_flag_warns(tmp):
@@ -110,6 +105,7 @@ def test_the_cli_takes_the_flag_then_the_file_and_only_the_flag_warns(tmp):
         assert out == "", _hide((argv, out), names)
         if "--token" in argv:
             assert _warned_once(err, "--token", flag), _hide((argv, err), names)
+            assert _only_prefixed(err), _hide((argv, err), names)
         else:
             assert err == "", _hide((argv, err), names)
 
@@ -142,6 +138,9 @@ def test_setup_reads_the_prefixed_token_first_and_refuses_without_one(tmp):
         assert (seen := _cli(["setup"], env=env)[0]).get("setup") == want, _hide((env, seen), {new: "prefixed", old: "env"})
     seen, _, err, _ = _cli(["setup"])
     assert seen == {"exit": 1} and "set DISCORD_MAILBOX_DISCORD_TOKEN" in err, (seen, err)
+    assert _only_prefixed(err), err
+    for command in ("setup", "connector"):
+        assert _only_prefixed(out := _cli([command, "--help"])[1]), (command, out)
 
 
 def test_the_real_connector_reads_a_patched_token_directory_with_its_flavor(tmp):
@@ -159,15 +158,14 @@ def test_the_real_connector_reads_a_patched_token_directory_with_its_flavor(tmp)
     m.TOKEN_DIR, m.state_dir, m._DeliveryGates = root, lambda _: root, types.SimpleNamespace(from_settings=reached)
     for identity, env, flavor in (("agent", "", "kimi"), ("unlisted", _value(), "codex")):
         try:
-            with _environ(DISCORD_TOKEN=env, DISCORD_MB_TEST_LOCK_ROOT=str(root / "locks")), \
-                    contextlib.redirect_stderr(io.StringIO()):
-                m.connector_main(identity, claude_pid=os.getpid(), token=None, log_path=root / f"{identity}.log",
-                                 flavor=flavor)
-        except Reached:
-            pass
+            with _environ(DISCORD_TOKEN=env, DISCORD_MB_TEST_LOCK_ROOT=str(root / "locks")), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(Reached):
+                m.connector_main(identity, claude_pid=os.getpid(), token=None, log_path=root / f"{identity}.log", flavor=flavor)
         except SystemExit as e:
             raise AssertionError(f"{identity}: the connector found no token (exit {e.code})") from None
         assert f"identity flavor: {flavor}\n" in (root / f"{identity}.log").read_text(encoding="utf-8"), identity
+    with _environ(DISCORD_MAILBOX_DISCORD_TOKEN="", DISCORD_TOKEN="", DISCORD_MB_TEST_LOCK_ROOT=str(root / "locks")), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
+        m.connector_main("nobody", claude_pid=os.getpid(), token=None, log_path=root / "nobody.log", flavor="claude")
+    assert "No token" in (log := (root / "nobody.log").read_text(encoding="utf-8")) and _only_prefixed(log), log
 
 
 def test_the_password_comes_from_the_argument_stdin_or_the_prompt_never_two(tmp):
