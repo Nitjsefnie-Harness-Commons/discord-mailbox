@@ -30,14 +30,14 @@ other type on such a scope.
   `scripts/ci/coverage_floor.py` and `scripts/ci/perf_gate.py` read exactly
   those keys and the README documents them. The shared key names arrive with
   adopting test-ratchet (issue #176).
-- `perf.yml` runs the Python that `perf-budget.json` records (3.13.14), since a
+- `perf.yml` runs the Python that `perf-budget.json` records (3.15.2), since a
   callgrind count moves with the interpreter and the record changes only
-  through the ratchet. Outside the suite matrix in `tests.yml`, every other job
-  that sets up a Python, with `setup-python` or `dependency-audit`'s
-  `python-version`, sets up 3.15.
-  `tag.yml` installs and builds the package on the runner's own `python3`, and
-  `ci-gate.yml` and `size-baseline.yml` run their standard-library scripts on
-  it.
+  through the ratchet. Outside the suite matrix in `tests.yml` (3.14 and 3.15),
+  every other job that sets up a Python, with `setup-python` or
+  `dependency-audit`'s `python-version`, sets up 3.15. A job whose steps or
+  actions call `python3`, such as `tag.yml`, `ci-gate.yml`, `size-baseline.yml`,
+  `secrets.yml` and the CodeQL analysis, sets one up rather than use the one the
+  runner image ships, which changes with the image.
 - `release.yml` attaches no provenance attestation. Only its `publish` job
   holds a write token and it runs no third-party code; attesting needs
   `id-token: write`, `attestations: write` and a third-party action in
