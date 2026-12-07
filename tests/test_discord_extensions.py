@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _gateway  # noqa: E402
 import _util  # noqa: E402
 
 MB = _util.script("discord_mb.py")
@@ -79,8 +80,7 @@ def test_non_dict_registry_reads_as_empty(tmp):
 def test_write_leaves_no_temp_file_behind(tmp):
     m = _mod(tmp)
     m.write_extension_registry("bob", {"path": "/x.py"}, "claude")
-    leftovers = list(m.extension_registry_path("bob", "claude").parent.glob("*.tmp"))
-    assert leftovers == []
+    assert list(m.extension_registry_path("bob", "claude").parent.glob("*.tmp")) == []
 
 
 def test_unknown_flavor_falls_back_to_claude_dir(tmp):
@@ -149,8 +149,7 @@ def test_module_raising_at_import_does_not_leak_into_sys_modules(tmp):
 # ----------------------------------------------------------------- context
 
 def _ctx(m, tmp, emit=None, log=None):
-    return m._ExtensionContext(client=None, identity="bob", flavor="claude",
-                               log=log or (lambda s: None), emit=emit or (lambda o: None))
+    return m._ExtensionContext(client=None, identity="bob", flavor="claude", log=log or (lambda s: None), emit=emit or (lambda o: None))
 
 
 def test_context_store_persists_through_registry(tmp):
@@ -241,6 +240,24 @@ def test_heartbeat_goes_out_once_a_day_whether_or_not_the_registry_can_be_writte
     assert tick("2026-08-14", {}) is False and len(logged) == 2     # restart: the persisted date holds
 
 
+def test_the_heartbeat_watcher_emits_and_logs_once_when_the_registry_write_fails(tmp):
+    from asyncio import sleep as real_sleep
+    from unittest import mock
+
+    def refuse(*_args):
+        raise NotADirectoryError("home")
+
+    async def script(client):
+        from discord_mb_lib import connector as c
+        c.write_extension_registry = refuse    # run() restores it
+        await real_sleep(0.3)    # many ticks of the 300 s loop, which is sped up below
+        client.closed = True
+    with mock.patch("asyncio.sleep", lambda delay, *a: real_sleep(0.01 if delay == 300 else delay, *a)):
+        client = _gateway.run(tmp, script, keep=("heartbeat_watcher",))
+    assert [e["event"] for e in client.events].count("heartbeat") == 1
+    assert client.log.count("heartbeat date not persisted: NotADirectoryError") == 1
+
+
 # ------------------------------------------------ installed-package drift
 # A connector imports the package once and then runs for days. When the wheel
 # is replaced underneath it, nothing in the process changes -- so the running
@@ -307,8 +324,7 @@ def test_no_event_while_the_installed_package_matches(tmp):
 def test_event_when_the_installed_version_moves_under_the_connector(tmp):
     m = _mod(tmp)
     ev = m.package_change_event("bob", {"version": "0.35.0", "digest": "a"}, {"version": "0.36.0", "digest": "b"})
-    assert ev == {"event": "version_changed", "identity": "bob",
-                  "running": "0.35.0", "installed": "0.36.0",
+    assert ev == {"event": "version_changed", "identity": "bob", "running": "0.35.0", "installed": "0.36.0",
                   "restart_required": True}, ev
 
 
@@ -316,9 +332,7 @@ def test_a_same_version_reinstall_says_so(tmp):
     """Two identical version strings cannot carry it, so the payload must."""
     m = _mod(tmp)
     ev = m.package_change_event("bob", {"version": "1.0.0", "digest": "a"}, {"version": "1.0.0", "digest": "b"})
-    assert ev["reinstalled"] is True, ev
-    assert ev["running"] == ev["installed"] == "1.0.0", ev
-    assert ev["restart_required"] is True, ev
+    assert ev["reinstalled"] is True and ev["running"] == ev["installed"] == "1.0.0" and ev["restart_required"] is True, ev
 
 
 def test_one_event_per_install_not_one_per_check(tmp):
@@ -406,15 +420,13 @@ def test_the_connector_captures_what_it_is_running_at_startup(_tmp):
 def test_the_heartbeat_carries_the_running_version(_tmp):
     body = _heartbeat_watcher_source()
     assert "'event': 'heartbeat'" in body, "heartbeat no longer emitted here"
-    assert "running_version" in body, (
-        "the heartbeat says nothing about which code emitted it")
+    assert "running_version" in body, "the heartbeat says nothing about which code emitted it"
 
 
 def test_the_connector_does_not_restart_itself_when_the_install_moves(_tmp):
     """Replacing a live gateway connection is the owning session's decision."""
     body = _version_watcher_source()
-    for forbidden in ("os.execv", "os.execl", "sys.exit", "client.close",
-                      "os._exit"):
+    for forbidden in ("os.execv", "os.execl", "sys.exit", "client.close", "os._exit"):
         assert forbidden not in body, f"{forbidden} in the version check"
 
 
@@ -432,22 +444,19 @@ def test_the_installed_package_is_checked_on_its_own_cadence(_tmp):
     body = _version_watcher_source()
     assert "package_change_event" in body, "the version watcher compares nothing"
     interval = _connector_source().split("PACKAGE_CHECK_SECONDS = ", 1)
-    assert len(interval) == 2 or "PACKAGE_CHECK_SECONDS" in body, (
-        "the cadence is not named, so it cannot be seen to differ from 300s")
+    assert len(interval) == 2 or "PACKAGE_CHECK_SECONDS" in body, "the cadence is not named, so it cannot be seen to differ from 300s"
 
 
 def test_the_package_check_stats_before_it_hashes(_tmp):
     """Hashing half a megabyte every few seconds in the gateway's own loop is
     the cost that makes a short interval unaffordable; the stat pass is not."""
     body = _version_watcher_source()
-    assert "package_stat_signature" in body, (
-        "the watcher hashes unconditionally instead of stat-gating the hash")
+    assert "package_stat_signature" in body, "the watcher hashes unconditionally instead of stat-gating the hash"
 
 
 def test_the_heartbeat_loop_no_longer_carries_the_package_check(_tmp):
     body = _heartbeat_watcher_source()
-    assert "package_change_event" not in body, (
-        "the package check is still on the daily heartbeat's cadence")
+    assert "package_change_event" not in body, "the package check is still on the daily heartbeat's cadence"
     assert "'event': 'heartbeat'" in body, "heartbeat no longer emitted here"
 
 
@@ -457,8 +466,7 @@ def test_extension_list_reports_the_running_and_installed_versions(_tmp):
     assert len(parts) == 2, "connector no longer serves extension-list"
     body = parts[1].split("\n    async def ", 1)[0]
     assert "running_version" in body, "extension list names no running version"
-    assert "installed_version" in body, (
-        "extension list cannot show a divergence without the installed version")
+    assert "installed_version" in body, "extension list cannot show a divergence without the installed version"
 
 
 # ------------------------------------------------------ ctx.on subscription
@@ -604,8 +612,7 @@ def test_spawn_tracks_the_task(tmp):
     async def body():
         tasks = []
         client = types.SimpleNamespace(loop=asyncio.get_running_loop())
-        ctx = m._ExtensionContext(client=client, identity="bob", flavor="claude",
-                                  log=lambda s: None, emit=lambda o: None, tasks=tasks)
+        ctx = m._ExtensionContext(client=client, identity="bob", flavor="claude", log=lambda s: None, emit=lambda o: None, tasks=tasks)
 
         async def forever():
             await asyncio.sleep(3600)
@@ -626,8 +633,7 @@ def test_reload_cancels_the_previous_generations_tasks(tmp):
     async def body():
         tasks = []
         client = types.SimpleNamespace(loop=asyncio.get_running_loop())
-        ctx = m._ExtensionContext(client=client, identity="bob", flavor="claude",
-                                  log=lambda s: None, emit=lambda o: None, tasks=tasks)
+        ctx = m._ExtensionContext(client=client, identity="bob", flavor="claude", log=lambda s: None, emit=lambda o: None, tasks=tasks)
         ticks = []
 
         async def loop_body():
@@ -675,10 +681,8 @@ def test_deliver_hands_a_relayed_message_to_the_inbox_pipeline(tmp):
         return await ctx.deliver("msg-42")
 
     path = _run(body())
-    assert delivered == [("msg-42", "extension")], (
-        f"deliver did not reach the inbox pipeline: {delivered}")
-    assert path == Path(tmp) / "inbox" / "msg-42.json", (
-        "deliver did not report where the record landed")
+    assert delivered == [("msg-42", "extension")], f"deliver did not reach the inbox pipeline: {delivered}"
+    assert path == Path(tmp) / "inbox" / "msg-42.json", "deliver did not report where the record landed"
 
 
 def test_deliver_without_a_connector_writer_fails_loudly(tmp):
@@ -706,16 +710,14 @@ def test_connector_supplies_its_real_inbox_writer_to_extensions(_tmp):
     start = source.split("async def _extension_start", 1)
     assert len(start) == 2, "connector no longer starts extensions here"
     construction = start[1].split("await setup(ctx)", 1)[0]
-    assert "deliver=write_inbox" in construction, (
-        "extensions are built without the connector's inbox writer, so "
-        "ctx.deliver cannot reach the arriving-message pipeline")
+    assert "deliver=write_inbox" in construction, ("extensions are built without the connector's inbox writer, so "
+                                                   "ctx.deliver cannot reach the arriving-message pipeline")
 
     writer = source.split("async def write_inbox", 1)
     assert len(writer) == 2, "connector no longer defines write_inbox"
     body = writer[1].split("\n    @client.event", 1)[0]
-    assert "return path" in body, (
-        "write_inbox reports nothing, so ctx.deliver cannot say where the "
-        "record landed")
+    assert "return path" in body, ("write_inbox reports nothing, so ctx.deliver cannot say where the "
+                                   "record landed")
 
 
 def main():
