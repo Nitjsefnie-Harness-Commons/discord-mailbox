@@ -523,7 +523,7 @@ python3 run_tests.py                                             # the suite
 git ls-files -co --exclude-standard '*.py' | xargs pylint        # lint
 git ls-files -co --exclude-standard '*.py' | xargs pycodestyle   # lint
 pyright                                                          # types
-for m in .github/workflows/requirements-*.txt requirements-*.txt; do
+for m in .github/workflows/requirements-*.txt; do
   pip-audit --disable-pip -r "$m"                                # audit
 done
 actionlint .github/workflows/*.yml && zizmor .github/workflows/  # workflows
@@ -533,11 +533,11 @@ The workflow lint needs the actionlint build the `actionlint` workflow
 installs, Nitjsefnie-OSC/actionlint v1.7.12-queue.3, for `queue: max` in
 `claim.yml` and the `$/` calls to the pull request guard.
 
-`pip install --require-hashes -r requirements-dev.txt` gets the
-pinned toolchain. Use `-co --exclude-standard`, not a bare `git ls-files`:
-a brand-new module is untracked until you stage it, and pylint would
-otherwise report a clean run over every file except the one you just
-wrote.
+`pip install --require-hashes -r .github/workflows/requirements-dev.txt`
+gets the pinned toolchain. Use `-co --exclude-standard`, not a bare
+`git ls-files`: a brand-new module is untracked until you stage it, and
+pylint would otherwise report a clean run over every file except the one
+you just wrote.
 
 Coverage:
 

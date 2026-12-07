@@ -6,10 +6,14 @@
 #
 # requirements-dev.txt is this file compiled with every transitive pin and
 # its hashes; CI installs it with --require-hashes. Regenerate it on Python
-# 3.11 with `pip-compile --generate-hashes requirements-dev.in`: Dependabot
-# compiles the sources in this directory on the lowest Python that
-# pyproject.toml's requires-python admits, so a lock compiled on any other
-# interpreter is rewritten by its next update.
+# 3.15 (the newest the tests matrix runs), from this directory:
+#   pip-compile --generate-hashes requirements-dev.in
+# It sits here, not beside pyproject.toml: Dependabot compiles a directory
+# holding pyproject.toml on the lowest Python its requires-python admits
+# (3.11), and compiles this directory on the Python the first lock header
+# it finds names, for every lock in it. Keep the dev, build and runtime
+# headers on the same Python, or a lock is compiled on a Python its own
+# header does not name.
 #
 # pip, which pip-api needs, stays out of the lock: the runner's pip
 # satisfies it, so installing the auditor never replaces the installer.

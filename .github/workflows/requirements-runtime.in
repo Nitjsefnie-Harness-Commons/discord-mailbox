@@ -16,7 +16,9 @@
 # This file sits here, not beside pyproject.toml, for the same reason:
 # Dependabot compiles a directory holding pyproject.toml on the lowest Python
 # its requires-python admits (3.11, which drops audioop-lts), and compiles
-# this directory on the Python the lock's own header names.
+# this directory on the Python the first lock header it finds names. The CI
+# toolchain locks (requirements-dev.in, requirements-build.in) sit beside it
+# for the same reason, and all three headers must name the same Python.
 discord.py
 psutil
 audioop-lts; python_version >= "3.13"

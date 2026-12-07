@@ -38,10 +38,6 @@
 !/discord_mb.py
 !/pyproject.toml
 !/pyrightconfig.json
-!/requirements-build.in
-!/requirements-build.txt
-!/requirements-dev.in
-!/requirements-dev.txt
 !/run_tests.py
 !/setup.cfg
 
@@ -71,6 +67,10 @@
 !/.github/workflows/pr-gate.yml
 !/.github/workflows/ratchet-push.yml
 !/.github/workflows/release.yml
+!/.github/workflows/requirements-build.in
+!/.github/workflows/requirements-build.txt
+!/.github/workflows/requirements-dev.in
+!/.github/workflows/requirements-dev.txt
 !/.github/workflows/requirements-runtime.in
 !/.github/workflows/requirements-runtime.txt
 !/.github/workflows/scorecard.yml

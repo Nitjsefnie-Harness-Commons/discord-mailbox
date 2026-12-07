@@ -55,10 +55,10 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: requirements-*.txt
+          cache-dependency-path: .github/workflows/requirements-dev.txt
 
       - name: Install linters
-        run: python -m pip install --require-hashes -r requirements-dev.txt
+        run: python -m pip install --require-hashes -r .github/workflows/requirements-dev.txt
 
       - name: pycodestyle
         run: git ls-files '*.py' | xargs pycodestyle
@@ -81,10 +81,10 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: requirements-*.txt
+          cache-dependency-path: .github/workflows/requirements-dev.txt
 
       - name: Install linters
-        run: python -m pip install --require-hashes -r requirements-dev.txt
+        run: python -m pip install --require-hashes -r .github/workflows/requirements-dev.txt
 
       - name: pylint
         run: git ls-files '*.py' | xargs pylint --rcfile=.pylintrc
