@@ -233,7 +233,8 @@ def test_heartbeat_goes_out_once_a_day_whether_or_not_the_registry_can_be_writte
     home.write_text("")    # a home no directory can be made under, as under a read-only one
     sent = {}
     assert [tick("2026-08-12", sent) for _ in range(3)] == [True, False, False]
-    assert len(logged) == 1 and "NotADirectoryError" in logged[0]
+    assert len(logged) == 1
+    assert logged[0].startswith("heartbeat date not persisted: ") and "discord" in logged[0]    # the class differs per platform
     assert tick("2026-08-13", sent) is True and len(logged) == 2    # a later day re-arms both
     home.unlink()
     assert [tick("2026-08-14", sent), tick("2026-08-14", sent)] == [True, False]
@@ -244,16 +245,20 @@ def test_the_heartbeat_watcher_emits_and_logs_once_when_the_registry_write_fails
     from asyncio import sleep as real_sleep
     from unittest import mock
 
-    def refuse(*_args):
+    writes, reads = [], []
+
+    def refuse(identity, _reg, flavor):
+        writes.append((identity, flavor))
         raise NotADirectoryError("home")
 
     async def script(client):
         from discord_mb_lib import connector as c
-        c.write_extension_registry = refuse    # run() restores it
-        await real_sleep(0.3)    # many ticks of the 300 s loop, which is sped up below
+        c.write_extension_registry, c.read_extension_registry = refuse, lambda *args: reads.append(args) or {}    # run() restores both
+        await real_sleep(0.3)    # ticks of the 300 s loop, sped up below
         client.closed = True
     with mock.patch("asyncio.sleep", lambda delay, *a: real_sleep(0.01 if delay == 300 else delay, *a)):
         client = _gateway.run(tmp, script, keep=("heartbeat_watcher",))
+    assert len(reads) >= 2 and writes == [("gate-test", "claude")]    # several ticks, one write
     assert [e["event"] for e in client.events].count("heartbeat") == 1
     assert client.log.count("heartbeat date not persisted: NotADirectoryError") == 1
 
