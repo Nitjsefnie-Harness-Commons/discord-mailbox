@@ -106,7 +106,7 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
             target.parent.mkdir(exist_ok=True)
             if reuse == "a model":
                 os.link(path, keep)
-            for slot in path.parent.glob("connector.log*"):
+            for slot in path.parent.glob("connector.log*" if where == "." else "*connector.log*"):
                 slot.unlink()
             if where == "back":  # any file put at the crashed log's own path
                 path.write_bytes(b"BACK\n")
