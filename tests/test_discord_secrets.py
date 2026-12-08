@@ -158,12 +158,12 @@ def test_the_real_connector_reads_a_patched_token_directory_with_its_flavor(tmp)
     m.TOKEN_DIR, m.state_dir, m._DeliveryGates = root, lambda _: root, types.SimpleNamespace(from_settings=reached)
     for identity, env, flavor in (("agent", "", "kimi"), ("unlisted", _value(), "codex")):
         try:
-            with _environ(DISCORD_TOKEN=env, DISCORD_MB_TEST_LOCK_ROOT=str(root / "locks")), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(Reached):
+            with _environ(DISCORD_TOKEN=env), _util.lock_root(m, root / "locks"), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(Reached):
                 m.connector_main(identity, claude_pid=os.getpid(), token=None, log_path=root / f"{identity}.log", flavor=flavor)
         except SystemExit as e:
             raise AssertionError(f"{identity}: the connector found no token (exit {e.code})") from None
         assert f"identity flavor: {flavor}\n" in (root / f"{identity}.log").read_text(encoding="utf-8"), identity
-    with _environ(DISCORD_MAILBOX_DISCORD_TOKEN="", DISCORD_TOKEN="", DISCORD_MB_TEST_LOCK_ROOT=str(root / "locks")), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
+    with _environ(DISCORD_MAILBOX_DISCORD_TOKEN="", DISCORD_TOKEN=""), _util.lock_root(m, root / "locks"), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
         m.connector_main("nobody", claude_pid=os.getpid(), token=None, log_path=root / "nobody.log", flavor="claude")
     assert "No token" in (log := (root / "nobody.log").read_text(encoding="utf-8")) and _only_prefixed(log), log
 

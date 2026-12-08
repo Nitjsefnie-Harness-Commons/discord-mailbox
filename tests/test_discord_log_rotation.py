@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _util  # noqa: E402
 
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
-TEST_LOCK_ROOT_ENV = "DISCORD_MB_TEST_LOCK_ROOT"
+TEST_LOCK_ROOT_ENV = "DISCORD_MAILBOX_LOCK_ROOT"
 
 
 def _mod():
@@ -1410,7 +1410,7 @@ def test_connector_main_preserves_writer_failure_when_process_owner_close_fails(
     class FakeDiscord:
         pass
 
-    with _patched(m, _ConnectorOwnership=lambda *args, **kwargs: FailingOwner(),
+    with _patched(m, _ConnectorOwnership=lambda *args, **kwargs: FailingOwner(), state_dir=lambda identity: Path(tmp),
                   _ConnectorLogWriter=FailingWriter), _patched(sys.modules, discord=FakeDiscord()):
         with contextlib.redirect_stderr(io.StringIO()) as stderr:
             with _refuses("writer startup failure was not raised", ValueError) as failure:

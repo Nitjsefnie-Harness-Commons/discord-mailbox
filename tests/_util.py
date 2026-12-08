@@ -48,6 +48,11 @@ def run_cli(call, answer):
     return code, out.getvalue(), err.getvalue(), sent
 
 
+def lock_root(module, root):
+    """Hold `module`'s connector lock root at `root`: read once at import, no later environment change moves it."""
+    return mock.patch.object(module._ConnectorOwnership, "_IDENTITY_LOCK_ROOT", Path(root))
+
+
 POSIX_MODES = os.name != "nt"
 """False where st_mode carries no group/other bits worth asserting on.
 

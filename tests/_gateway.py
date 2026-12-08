@@ -19,7 +19,6 @@ import _util
 BOT, ALICE = 940000000000000001, 940000000000000002
 GUILD, BRIDGE, DIRECTORY, ATTACHMENTS, CREDENTIALS = (950000000000000001 + i for i in range(5))
 T0 = 1_000_000.0                      # a monotonic-looking origin, never 0
-LOCK_ROOT_ENV = "DISCORD_MB_TEST_LOCK_ROOT"
 _OWN_GUILD = object()
 
 
@@ -182,20 +181,20 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
              "msg_cache_dir": lambda: root / "msgs", "pins_dir": lambda: root / "pins", "TOKEN_DIR": root / "tokens",
              "meta_in_dir": lambda identity: in_dir, "meta_out_dir": lambda identity: out_dir,
              "outbox_dir": lambda identity: out_box, "write_extension_registry": lambda *args: None}
-    for d in (in_dir, out_dir, out_box, root / "inbox", root / "msgs", root / "locks"):
+    for d in (in_dir, out_dir, out_box, root / "inbox", root / "msgs"):
         d.mkdir(parents=True, exist_ok=True)
     saved = {n: getattr(c, n) for n in swaps}
-    saved_env = {n: os.environ.get(n) for n in (*env, LOCK_ROOT_ENV)}
+    saved_env = {n: os.environ.get(n) for n in env}
     saved_client, saved_clock, saved_cache = discord.Client, _directory.monotonic, _settings._cache
     out, clients = io.StringIO(), []
     try:
         _settings._cache = {}
         for n, v in swaps.items():
             setattr(c, n, v)
-        os.environ.update({LOCK_ROOT_ENV: str(root / "locks"), **env})
+        os.environ.update(env)
         discord.Client = lambda *a, **k: clients.append(Client()) or clients[-1]
         _directory.monotonic = lambda: clients[-1].clock[0]
-        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(out):
+        with _util.lock_root(c, root / "locks"), contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(out):
             c.connector_main(identity, claude_pid=os.getpid(), token="unused",
                              log_path=root / "connector.log", flavor="claude")
     finally:
