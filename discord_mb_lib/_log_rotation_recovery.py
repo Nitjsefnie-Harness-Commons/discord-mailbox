@@ -22,7 +22,7 @@ class _RotationRecovery:
         A background rotation syncs its renames only after its swap: they persist in order
         only where metadata commits in order (ext4). Elsewhere a crash loses at most one backup
         and refuses nothing, as the prefix is staged first. One marked ``superseded`` that
-        cannot finish is dropped, once a torn tail is back in its own active.
+        cannot finish is dropped, a torn tail first written back.
         """
         journal = self._rotation_manifest_path()
         sidecar = self._rotation_sidecar(journal)
@@ -52,7 +52,6 @@ class _RotationRecovery:
             active = self._rotation_entries(manifest, root, log_name)[-1]
             data = active['destination'].read_bytes()
             if active['v5'] and not active['swapped'] and active['tail'].startswith(data):
-                # A torn tail write: the .swap holds its only copy, so it goes back into this inode first.
                 self._publish_in_place(active['destination'], None, *active['before'], active['tail'])
             if self._sha256_bytes(data[:active['cut']]) == active['prefix_sha256']:
                 self._cleanup_preparing_temps(manifest, root, 'rotate', log_name)

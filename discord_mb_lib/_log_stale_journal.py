@@ -41,7 +41,7 @@ class _StaleJournals:
             return None
 
     def _drop_journal(self: Any, journal: Path) -> None:
-        """Drop a journal, writing nothing outside the lock root."""
-        journal.unlink()  # its .swap goes after it, as an orphan, in this start's _recover_rotation
+        """Remove a journal and its marker from the lock root."""
+        journal.unlink()
         journal.with_suffix('.superseded').unlink(missing_ok=True)
         self._fsync_directory(journal.parent)
