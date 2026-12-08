@@ -152,8 +152,8 @@ def publish():
     try:
         runs = newest_runs(repo, sha)
         listed = runs.get(trigger['path'])
-        # The listing can lag the completion that started this run.
-        if listed and listed['id'] == trigger['id'] and (listed['status'] != 'completed' or listed['run_attempt'] < trigger['run_attempt']):
+        # Fix a lagging listing, never a re-run ahead; an older attempt is inert (jobs: id, filter=latest).
+        if listed and listed['id'] == trigger['id'] and (listed['run_attempt'] < trigger['run_attempt'] or listed['run_attempt'] == trigger['run_attempt'] and listed['status'] != 'completed'):
             runs[trigger['path']] = trigger
         for run in runs.values():
             if run['status'] == 'completed':
