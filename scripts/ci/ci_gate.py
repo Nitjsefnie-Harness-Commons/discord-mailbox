@@ -152,7 +152,7 @@ def publish():
     try:
         runs = newest_runs(repo, sha)
         listed = runs.get(trigger['path'])
-        # Fix a lagging listing, never a re-run ahead; an older attempt is inert (jobs: id, filter=latest).
+        # A listing at an older attempt, or this one unfinished, takes the event's run; a re-run ahead stays.
         if listed and listed['id'] == trigger['id'] and (listed['run_attempt'] < trigger['run_attempt'] or listed['run_attempt'] == trigger['run_attempt'] and listed['status'] != 'completed'):
             runs[trigger['path']] = trigger
         for run in runs.values():
