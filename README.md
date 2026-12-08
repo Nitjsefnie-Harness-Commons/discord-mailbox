@@ -280,7 +280,7 @@ cleans that directory on a host also removes what the product keeps there.
 | Leech log | `<temp>/discord-mailbox/<identity>/leech.log` and `leech.log.1` | each leech's status lines | none | 2 MiB per file, the active file and one backup |
 | Process files | in `<temp>/discord-mailbox/<identity>/`: `connector.pid`, `connector.state`, `leeches/`, `status-plugin/` (a copy of the installed status plugin), and the `.lock` files beside `connector.pid` and each log | process ids, gateway state, the status plugin | none | `connector.pid` and `connector.state` are rewritten at each start, a leech's file is removed once it has exited, `status-plugin/` at each start and shutdown and when the plugin is removed or fails; the `.lock` files stay, except that a start removes a `.connector.pid.lock` it cannot open once its connector is gone |
 | Root files | `<temp>/discord-mailbox/.agent-bundle-owner` and `.usage-status-gate-<server id>.json` | the directory's ownership marker; the last usage-board period claimed on this host | none | never pruned |
-| Lock root | `~/.discord-mailbox-log-locks/`, or the directory `DISCORD_MAILBOX_LOCK_ROOT` names ([Settings](#settings)) | lock files, the connector log's random staging key and its SQLite authority file, and, while a log migration or rotation runs, its journal (log paths, sizes and hashes); from a background rotation's swap until its cleanup, also up to about 1 MiB of the connector log's newest lines, which a crash leaves there until a start of that log file finishes or drops the journal; beside a crashed journal, an empty marker once a writer for another file at that log path started | as the connector log while it holds those lines (personal data: user ids), otherwise no personal data | never pruned |
+| Lock root | `~/.discord-mailbox-log-locks/`, or the directory `DISCORD_MAILBOX_LOCK_ROOT` names ([Settings](#settings)) | lock files, the connector log's random staging key and its SQLite authority file, and, while a log migration or rotation runs, its journal (log paths, sizes and hashes); from a background rotation's swap until its cleanup, also up to about 1 MiB of the connector log's newest lines, which a crash leaves there until a start of that log file finishes or drops the journal, or a start of another file that took the crashed file's inode number drops it (a file that start created, or any once nothing is left at the crashed log's path), and for good if neither comes; beside a crashed journal, an empty marker once a writer for another file at that log path started | as the connector log while it holds those lines (personal data: user ids), otherwise no personal data | never pruned |
 | Extension registry ([Extensions](#extensions)) | `~/.agent-bundle/discord/extensions/<identity>.json` | the registered extension's path, the date of the last daily heartbeat, and whatever the extension saves with `ctx.save()` | whatever the extension saves | never pruned |
 | Token files ([Token](#token)) | `~/.agent-bundle/discord/<identity>.token` | the bot token | secret | the operator writes and deletes them; the product only reads them |
 | Settings files ([Settings](#settings)) | the `env` blocks of the settings files [Delivery](#delivery) lists | channel and role names, allowed user and server ids, trusted user ids | Discord ids | the operator writes and deletes them; the product only reads them |
@@ -353,10 +353,13 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
    connector log, until the limits above drop them. To remove them now, stop the connector, delete its
    `events.*.jsonl` files, its `connector.log*` files and the hidden
    `.connector.log.*.tmp` files beside them (or its `--log` file, that file's
-   `.1` to `.3` backups and its hidden `.<name>.*.tmp` files), and the
-   `*.rotate.*` and `*.migrate.*` files in the [lock root](#stores-and-retention)
-   whose first line names that log in `root` and `log_name`, which a crash
-   leaves; then start it again: a start creates both afresh.
+   `.1` to `.3` backups and its hidden `.<name>.*.tmp` files), and what a crash
+   leaves in the [lock root](#stores-and-retention): each `<digest>.rotate.json`
+   or `<digest>.migrate.json` journal whose first line names that log in `root`
+   and `log_name`, with every file beside it named `<digest>.rotate.*` or
+   `<digest>.migrate.*`, such as the `.swap` record of the log's newest lines
+   and the empty `.superseded` marker; then start it again: a start creates
+   both afresh.
 5. Remove their id from `DISCORD_MAILBOX_ALLOWED_USER_IDS`,
    `DISCORD_MAILBOX_GATED_GUILDS`, `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` and what an extension saved in its
    registry file, then restart the connector so it reads the change.
