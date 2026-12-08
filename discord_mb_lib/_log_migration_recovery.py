@@ -19,11 +19,13 @@ class _MigrationRecovery:
         recovery idempotent and chronology-preserving.
         """
         journal = self._migration_manifest_path()
+        superseded = journal.with_suffix('.superseded')
         if not journal.exists():
             # Without a durable journal there is no ownership proof for any
             # staged pathname. Never sweep similarly named user files from
             # the log directory.
             self._cleanup_journal_temp(journal, 'migrate')
+            superseded.unlink(missing_ok=True)
             return
 
         manifest, root, log_name = self._journal_manifest(journal, 'migrate')
@@ -41,6 +43,7 @@ class _MigrationRecovery:
             self._cleanup_journal_temp(journal, 'migrate')
             self._fsync_directory(root)
             self._fsync_directory(journal.parent)
+            superseded.unlink(missing_ok=True)
             return
         try:
             raw_sources = manifest['sources']
@@ -92,7 +95,13 @@ class _MigrationRecovery:
                                  temporary_identity, temporary_entry_identity,
                                  before_size, before_digest, before_present))
 
-        self._validate_recovery_states(manifest, root, destinations, sources)
+        try:
+            self._validate_recovery_states(manifest, root, destinations, sources)
+        except RuntimeError:
+            if not superseded.exists():
+                raise
+            self._drop_journal(journal)  # another file's writer took the slots over; its temps stay
+            return
         destination_paths = {destination for destination, *_ in destinations}
         for index, (destination, temporary, _present, expected_size, expected_digest,
                     in_place, _before_identity, _before_entry_identity,
@@ -172,6 +181,7 @@ class _MigrationRecovery:
         self._cleanup_journal_temp(journal, 'migrate')
         self._fsync_directory(root)
         self._fsync_directory(journal.parent)
+        superseded.unlink(missing_ok=True)
 
     def _validate_recovery_states(self: Any, manifest, root, destinations,
                                   sources=(), kind=None):
