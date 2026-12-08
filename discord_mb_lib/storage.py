@@ -132,8 +132,8 @@ class _ConnectorOwnership:
         self._path_lock_paths = []
         self._identity_handle = None
         self._identity_path = None
-        self.identity = None
-        self.identity_token = None
+        self.identity = self.identity_token = None
+        self.created = False  # the start made the active: a journal at its reused inode number is not its own
         self._stable_identities = {}
         self.path = self.target.parent / f'.{self.target.name}.lock'
         self._acquire()
@@ -504,7 +504,7 @@ class _ConnectorOwnership:
                     self._snapshot_stable_identities()
                     return
 
-                identity = self._probe_identity()
+                self.created, identity = not os.path.lexists(self.target), self._probe_identity()
                 if identity is None:
                     # Stable path interlocks still provide safe ownership on
                     # filesystems that do not expose a usable file index.
