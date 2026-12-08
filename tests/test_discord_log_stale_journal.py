@@ -99,7 +99,7 @@ def _freed_inode_comes_next(directory, inode):
 def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing(tmp):
     """After the README's erasure a new log, there or elsewhere, can get the crashed inode number."""
     m = _mod()
-    for mode, at, where in (("bg", "record", "."), ("bg", ".1", "."), ("migrate", ".2", "."), ("bg", "record", "away"), ("bg", "record", "back"), ("bg", "record", "pre"), ("migrate", ".2", "pre")):
+    for mode, at, where in (("bg", "record", "."), ("bg", ".1", "."), ("migrate", ".2", "."), ("bg", "record", "away"), ("bg", "record", "back")):
         for reuse in ("the filesystem", "a model"):  # where no new file got the number back
             path = _crashed(Path(tmp) / f"{mode}{at}{where}-{reuse}", at, mode)
             target, keep, inode = path.parent / where / "connector.log", path.with_name("keep"), path.stat().st_ino
@@ -115,8 +115,6 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
                 keep.write_bytes(b"")
             elif not _freed_inode_comes_next(target.parent, inode):
                 continue
-            if where == "pre":  # made before the start
-                _ = keep.replace(target) if reuse == "a model" else target.touch()
 
             def create(file, flags, *args, keep=keep, target=target, real_open=os.open, **kwargs):
                 if flags & os.O_EXCL and keep.exists() and Path(file) == target:

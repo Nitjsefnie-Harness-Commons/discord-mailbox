@@ -10,17 +10,17 @@ from typing import Any
 class _StaleJournals:
 
     def _settle_stale_journals(self: Any, own: tuple) -> None:
-        """Drop this inode's stale journals; mark other files' superseded."""
+        """Drop this file's journals if the start made it; mark others' superseded."""
         created, self._owner.created = self._owner.created, False
         root = own[0].parent
-        with os.scandir(root) as entries:  # one listing per start
+        with os.scandir(root) as entries:
             found = {entry.name for entry in entries if entry.name.endswith(('.rotate.json', '.migrate.json', '.superseded'))}
         for journal in own:
             if journal.name not in found:
                 if f'{journal.stem}.superseded' in found:
                     (root / f'{journal.stem}.superseded').unlink(missing_ok=True)
-            elif created or not os.path.lexists(self._recorded_log(journal) or self._path):
-                self._drop_journal(journal)  # its log is gone: the number was reissued
+            elif created:  # only then: a moved log looks like a reused number
+                self._drop_journal(journal)
         for name in found.difference(journal.name for journal in own):
             if name.endswith('.json') and self._recorded_log(root / name) == self._path:
                 (root / name).with_suffix('.superseded').touch(0o600)
