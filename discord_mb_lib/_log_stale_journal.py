@@ -9,19 +9,22 @@ from typing import Any
 
 class _StaleJournals:
 
-    def _settle_stale_journals(self: Any) -> None:
+    def _settle_stale_journals(self: Any, own: tuple) -> None:
         """Drop this file's journals if the start made it; mark other files' superseded."""
-        own = (self._rotation_manifest_path(), self._migration_manifest_path())
         created, self._owner.created = self._owner.created, False
+        root = own[0].parent
+        with os.scandir(root) as entries:  # the start's one listing of the lock root
+            found = {entry.name for entry in entries if entry.name.endswith(('.rotate.json', '.migrate.json', '.superseded'))}
         for journal in own:
-            if created and journal.exists():
-                self._drop_journal(journal)
-        with os.scandir(own[0].parent) as entries:
-            for entry in entries:
-                other = Path(entry.path)
-                if entry.name.endswith(('.rotate.json', '.migrate.json')) and other not in own and self._names_this_log(other):
-                    other.with_suffix('.superseded').touch(0o600)
-                    self._fsync_directory(other.parent)
+            if journal.name in found:
+                if created:
+                    self._drop_journal(journal)
+            elif f'{journal.stem}.superseded' in found:
+                (root / f'{journal.stem}.superseded').unlink(missing_ok=True)
+        for name in found.difference(journal.name for journal in own):
+            if name.endswith('.json') and self._names_this_log(root / name):
+                (root / name).with_suffix('.superseded').touch(0o600)
+                self._fsync_directory(root)
 
     def _names_this_log(self: Any, journal: Path) -> bool:
         try:

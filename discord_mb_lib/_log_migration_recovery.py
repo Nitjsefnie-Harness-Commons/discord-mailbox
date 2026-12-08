@@ -19,14 +19,13 @@ class _MigrationRecovery:
         recovery idempotent and chronology-preserving.
         """
         journal = self._migration_manifest_path()
-        superseded = journal.with_suffix('.superseded')
         if not journal.exists():
             # Without a durable journal there is no ownership proof for any
             # staged pathname. Never sweep similarly named user files from
             # the log directory.
             self._cleanup_journal_temp(journal, 'migrate')
-            superseded.unlink(missing_ok=True)
             return
+        superseded = journal.with_suffix('.superseded')
 
         manifest, root, log_name = self._journal_manifest(journal, 'migrate')
         if manifest.get('state') == 'preparing':
