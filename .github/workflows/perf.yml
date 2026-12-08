@@ -85,6 +85,9 @@ jobs:
               args+=(--base-budget "$RUNNER_TEMP/base-perf-budget.json")
             fi
             args+=(--range "$(git merge-base HEAD^1 HEAD^2)..HEAD^2")
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            # A measured workload with no entry passes; the next step seeds it.
+            args+=(--seed-missing)
           fi
           python scripts/ci/perf_gate.py check --counts "$RUNNER_TEMP/perf-counts.json" \
             --budget .github/perf-budget.json "${args[@]}"

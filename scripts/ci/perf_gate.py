@@ -3,15 +3,19 @@
 measure: write {python, environment, workloads, failed}, where a workload's
 count is Ir(--repeat K) - Ir(--repeat 0), its own start-up subtracted.
 check: exit 1 when a workload is over budget * (1 + tolerance), missing,
-failed or unbudgeted. Against a base budget (a seed, whose base has none,
-is exempt) it also exits 1 when a commit in the range changes the budget
-file beside another file (a merge changes only the files that differ from
-every parent), or when a raise of the head over the base (a workload
-raised, added or dropped, the tolerance raised, the python changed) is not
-named by a Perf-Budget-Raise trailer of a budget-only commit in the range.
-It prints the table and the budget document re-recorded from the counts.
+failed or unbudgeted (the main run's --seed-missing passes it as pending
+re-seed). Against a base budget (a seed, whose base has none, is exempt) it
+also exits 1 when a commit in the range changes the budget file beside
+another file (a merge changes only the files that differ from every
+parent), or when a raise of the head over the base (a workload raised,
+added or dropped, the tolerance raised, the python changed) is not admitted
+by a Perf-Budget-Raise trailer of a budget-only commit in the range: a name
+only with a feat commit in the range, `re-seed <workload>` a dropped entry
+still measured (pending re-seed), python also once every base entry re-seeds.
+It prints the table and the budget re-recorded from the counts.
 tighten: write the budget lowered to every count below budget *
-(1 - tolerance) and exit 0, or write nothing and exit 3.
+(1 - tolerance) and seeded where missing, and exit 0, or write nothing and
+exit 3.
 Exit 2 on a malformed document or argument.
 """
 import argparse
@@ -27,6 +31,8 @@ from pathlib import Path
 
 BUDGET_FILE = '.github/perf-budget.json'
 TRAILER = 'Perf-Budget-Raise'
+RESEED = 're-seed '
+PASSING = ('ok', 'pending re-seed')
 REPEAT = 3
 WORKLOADS = Path(__file__).with_name('perf_workloads.py')
 ENV = {'PYTHONHASHSEED': '0', 'PYTHONDONTWRITEBYTECODE': '1', 'LC_ALL': 'C.UTF-8'}
@@ -62,15 +68,15 @@ def counts(document):
         raise ValueError(f'malformed counts document: {error!r}') from error
 
 
-def compare(measured, failed, budgets, tolerance):
-    """[(name, measured, budget, verdict)]; every verdict but 'ok' fails."""
+def compare(measured, failed, budgets, tolerance, pending=()):
+    """[(name, measured, budget, verdict)]; a verdict not in PASSING fails."""
     rows = []
     for name in sorted(set(measured) | set(budgets) | set(failed)):
         count, limit = measured.get(name), budgets.get(name)
         if name in failed:
             verdict = 'failed to measure'
         elif limit is None:
-            verdict = 'unbudgeted'
+            verdict = 'pending re-seed' if name in pending else 'unbudgeted'
         elif count is None:
             verdict = 'missing'
         else:
@@ -80,7 +86,7 @@ def compare(measured, failed, budgets, tolerance):
 
 
 def raises(head, base):
-    """The names of what the head budget raises over the base: workloads raised, added or dropped, 'tolerance', 'python'."""
+    """The head budget's raises over the base: workload names, 'tolerance', 'python'."""
     (workloads, tolerance, python), (base_workloads, base_tolerance, base_python) = head, base
     raised = {name for name, value in workloads.items() if value > base_workloads.get(name, 0)}
     raised |= set(base_workloads) - set(workloads)
@@ -98,32 +104,48 @@ def mixed_budget_commits(commits):
     return [commit['sha'] for commit in commits if BUDGET_FILE in commit['files'] and commit['files'] != [BUDGET_FILE]]
 
 
-def undeclared_raises(raised, commits):
-    """The raises no budget-only commit names in its trailer."""
-    named = {name for commit in commits if commit['files'] == [BUDGET_FILE] for name in commit['declares']}
-    return sorted(set(raised) - named)
+def _declared(commits):
+    return {value for commit in commits if commit['files'] == [BUDGET_FILE] for value in commit['declares']}
+
+
+def pending_reseeds(head, base, commits, measured):
+    """The dropped, measured entries a re-seed value names."""
+    named = {value.removeprefix(RESEED) for value in _declared(commits) if value.startswith(RESEED)}
+    return named & (set(base[0]) - set(head[0])) & set(measured)
+
+
+def undeclared_raises(raised, commits, pending, base_workloads):
+    """The raises the trailers do not admit."""
+    values = _declared(commits)
+    if any(commit['type'] == 'feat' for commit in commits):
+        named = {value for value in values if not value.startswith(RESEED)}
+    else:
+        named = values & {'python'} if set(base_workloads) <= pending else set()
+    return sorted(set(raised) - named - pending)
 
 
 def tighten(document, measured):
-    """The budget lowered to each count below budget * (1 - tolerance), or None."""
+    """The budget lowered as above and seeded where missing, or None."""
     workloads, tolerance, _ = budget(document)
-    lowered = {name: measured[name] for name, value in workloads.items()
-               if name in measured and _count(measured[name]) < value * (1 - tolerance)}
-    if not lowered:
+    moved = {name: count for name, count in measured.items()
+             if _count(count) and (name not in workloads or count < workloads[name] * (1 - tolerance))}
+    if not moved:
         return None
     document = copy.deepcopy(document)
-    document['workloads'].update(lowered)
+    document['workloads'].update(moved)
     return document
 
 
 def commits_in(revision_range, repo='.'):
-    """Each commit's sha, trailer names and changed files; a merge lists only files it changed against every parent."""
+    """Each commit's sha, trailer values, subject type and changed files."""
     def git(*args):
         return subprocess.run(['git', '-C', repo, *args], check=True, capture_output=True, text=True).stdout
     for sha in git('rev-list', revision_range).split():
         files = git('diff-tree', '-c', '-r', '--root', '--no-commit-id', '--name-only', '-z', sha).split('\0')
-        values = git('log', '-1', f'--format=%(trailers:key={TRAILER},valueonly,separator=%x2C)', sha)
-        yield {'sha': sha, 'files': [f for f in files if f], 'declares': [v.strip() for v in values.split(',') if v.strip()]}
+        subject, values = git('log', '-1', f'--format=%s%x00%(trailers:key={TRAILER},valueonly,separator=%x2C)', sha).split('\0')
+        kind = re.match(r'(\w+)(?:\([^()]*\))?!?: ', subject)
+        yield {'sha': sha, 'files': [f for f in files if f], 'declares': [v.strip() for v in values.split(',') if v.strip()],
+               'type': kind and kind.group(1)}
 
 
 def _instructions(name, repeat, work, env):
@@ -186,10 +208,10 @@ def _report(rows, tolerance, notes, document):
             summary.write(text)
 
 
-def check(counts_doc, head_doc, base_doc=None, commits=()):
+def check(counts_doc, head_doc, base_doc=None, commits=(), seed_missing=False):
     measured, failed, python, environment = counts(counts_doc)
     head = budget(head_doc)
-    notes, judged, tolerance = [], dict(head[0]), head[1]
+    notes, judged, tolerance, reseeds = [], dict(head[0]), head[1], set()
     if python != head[2]:
         notes.append(f'FAIL: measured on Python {python}, the budget records {head[2]}.')
     if environment != head_doc.get('environment'):
@@ -197,7 +219,8 @@ def check(counts_doc, head_doc, base_doc=None, commits=()):
         print(f"::notice::perf environment {environment} differs from the budget's")
     if base_doc is not None:
         base = budget(base_doc)
-        mixed, undeclared = mixed_budget_commits(commits), undeclared_raises(raises(head, base), commits)
+        reseeds = pending_reseeds(head, base, commits, measured)
+        mixed, undeclared = mixed_budget_commits(commits), undeclared_raises(raises(head, base), commits, reseeds, base[0])
         if mixed:
             notes.append(f'FAIL: these commits change {BUDGET_FILE} beside other files: {", ".join(mixed)}.')
         if undeclared:
@@ -206,10 +229,10 @@ def check(counts_doc, head_doc, base_doc=None, commits=()):
             judged[name] = min(v for v in (judged.get(name), base[0].get(name)) if v is not None)
         if 'tolerance' in undeclared:
             tolerance = min(tolerance, base[1])
-    rows = compare(measured, failed, judged, tolerance)
+    rows = compare(measured, failed, judged, tolerance, set(measured) if seed_missing else reseeds)
     document = {**copy.deepcopy(head_doc), 'python': python, 'environment': environment, 'workloads': measured}
     _report(rows, tolerance, notes, document)
-    return 1 if any(v != 'ok' for *_, v in rows) or any(n.startswith('FAIL') for n in notes) else 0
+    return 1 if any(v not in PASSING for *_, v in rows) or any(n.startswith('FAIL') for n in notes) else 0
 
 
 def _read(path):
@@ -227,6 +250,7 @@ def main(argv=None):
     gate.add_argument('--budget', required=True)
     gate.add_argument('--base-budget')
     gate.add_argument('--range')
+    gate.add_argument('--seed-missing', action='store_true')
     ratchet = commands.add_parser('tighten')
     ratchet.add_argument('--counts', required=True)
     ratchet.add_argument('--budget', required=True)
@@ -239,17 +263,17 @@ def main(argv=None):
             return 0
         if args.command == 'check':
             commits = list(commits_in(args.range)) if args.range else []
-            return check(_read(args.counts), _read(args.budget), args.base_budget and _read(args.base_budget), commits)
+            return check(_read(args.counts), _read(args.budget), args.base_budget and _read(args.base_budget), commits, args.seed_missing)
         measured, _, python, _ = counts(_read(args.counts))
         document = _read(args.budget)
         if python != budget(document)[2]:
             raise ValueError(f'counts measured on Python {python}, not the budget\'s')
         document = tighten(document, measured)
         if document is None:
-            print('no workload got cheaper by more than the tolerance')
+            print('no workload got cheaper by more than the tolerance or lacks a budget')
             return 3
         args.output.write_text(json.dumps(document, indent=2) + '\n', encoding='utf-8')
-        print(f"perf budgets lowered: {document['workloads']}")
+        print(f"perf budgets lowered or seeded: {document['workloads']}")
     except (OSError, ValueError, ArithmeticError, subprocess.SubprocessError) as error:
         print(f'perf gate: {error}', file=sys.stderr)
         return 2
