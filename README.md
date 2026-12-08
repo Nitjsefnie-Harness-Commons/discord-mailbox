@@ -287,7 +287,7 @@ On Discord, the product writes:
 
 | What | Where | Contents | Sensitivity | Written | Kept until |
 | --- | --- | --- | --- | --- | --- |
-| Directory entry ([Directory](#directory)) | directory channel | `**<identity>** · <@bot user id>`, then the host's `sys.platform`, the Python version and the local start time; `register` replaces all of it after the first line | host details | at connector startup when the bot has no entry there; by `register` | deleted |
+| Directory entry ([Directory](#directory)) | directory channel | `**<identity>** · <@bot user id>`, then the host's `sys.platform`, the Python version and the local start time; `register` replaces all of it after the first line | host details | at connector startup when the bot has no entry about itself there; by `register` | deleted |
 | Credentials entries ([Credentials](#credentials)) | credentials channel | domain, login and password, in plain text | secrets | by `creds add` | deleted |
 | Receipts ([Delivery](#delivery)) | each delivered message | a ✅ reaction | none | at each delivery | the message is deleted or `message unreact` removes it |
 | Usage board and lease ([Settings](#settings)) | voice channel names in a server with a usage board | usage figures; `claim · <identity>@<host> · <HH:MM>Z` | host name | when a figure or the lease changes, at most once per 5-minute period | the next rename, or the channel is deleted |
@@ -416,9 +416,11 @@ matters. The `conversation`, `attachments list`, `pins list`, `creds list`,
 record use the same label.
 
 Every read sees the whole channel, however old the entry. `register` edits
-the newest unpinned message the connector wrote there, and startup posts an
-entry only when the connector has none. The connector reads the channel at
-startup; a name it cannot resolve rereads it only when the last completed
+the newest unpinned entry the connector wrote there that mentions its own
+account, and posts a new one when there is none; an entry the connector wrote
+for another user, or a message that is no entry, is left as it is. Startup
+posts an entry only when the connector has no entry about itself. The
+connector reads the channel at startup; a name it cannot resolve rereads it only when the last completed
 read is at least 15 seconds old. A `send` or `send --dm` to a name registered
 within that window is kept in the outbox and retried every second until the
 window passes, then dropped as unknown if the reread still misses; `send --wait`,

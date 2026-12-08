@@ -26,13 +26,10 @@ def test_an_entry_names_its_first_mention_and_bold_token_or_separated_word(tmp):
         ("**alpha** · <@11>", ("alpha", 11), ("alpha", 11)),
         ("<@!11> then **alpha** and **beta**", ("alpha", 11), ("alpha", 11)),
         ("**alpha** <@11> <@22>", ("alpha", 11), ("alpha", 11)),
-        ("**alpha**", None, None),
-        (None, None, None),
-        ("** ** <@11>", None, None),
+        ("**alpha**", None, None), (None, None, None), ("** ** <@11>", None, None),
         ("alpha: <@11>", ("alpha", 11), ("alpha", 11)),
         ("\n  - alpha = x\n<@11>", ("alpha", 11), ("alpha", 11)),
-        ("no separator here\nalpha: <@11>", ("alpha", 11), ("alpha", 11)),
-        (": empty\nalpha: <@11>", ("alpha", 11), ("alpha", 11)),
+        ("no separator here\nalpha: <@11>", ("alpha", 11), ("alpha", 11)), (": empty\nalpha: <@11>", ("alpha", 11), ("alpha", 11)),
         # The one difference: only the map splits on the header's ' · '.
         ("alpha · <@11>", ("alpha", 11), None),
     ]
@@ -80,8 +77,8 @@ def test_a_newer_entry_from_another_account_does_not_take_a_name(tmp):
         on_message = client.handlers["on_message"]
         await on_message(_msg(101, MALLORY, f"<@{BOT}> hi", client.bridge, mentions=(BOT,)))
         await on_message(_msg(102, PROBE, f"<@{BOT}> hi", client.bridge, mentions=(BOT,)))
-        await client.ask({"mention": _send("probe"), "dm": _send("probe", dm=True),
-                          "helper": _send("helper"), "plain": _send("plain"), "raw": _send(str(RAW)), "²": _send("²"), "list": {"op": "list-agents"}})
+        await client.ask({"mention": _send("probe"), "dm": _send("probe", dm=True), "helper": _send("helper"), "plain": _send("plain"),
+                          "raw": _send(str(RAW)), "²": _send("²"), "list": {"op": "list-agents"}})
 
     client, log = _run(tmp, entries, script)
     assert _inbox(tmp, 101)["from"] == f"user:user{MALLORY}", _inbox(tmp, 101)
@@ -92,15 +89,13 @@ def test_a_newer_entry_from_another_account_does_not_take_a_name(tmp):
     assert r["dm"]["ok"] and list(client.dms) == [PROBE] and client.dms[PROBE].sent, (r, client.dms)
     assert [r[k].get("error", "").partition(": ")[2] for k in ("helper", "²")] == [f"unknown recipient identities [{k!r}]" for k in ("helper", "²")], r
     assert [(a["identity"], a["user_id"], a["author_id"]) for a in r["list"]["agents"]] == [
-        (str(RAW), str(PLAIN), str(PLAIN)), ("probe", str(MALLORY), str(MALLORY)), ("helper", str(PROBE), str(MALLORY)),
-        ("probe", str(PROBE), str(PROBE)), ("dir-test", str(BOT), str(BOT))], r["list"]
+        (str(RAW), str(PLAIN), str(PLAIN)), ("probe", str(MALLORY), str(MALLORY)), ("helper", str(PROBE), str(MALLORY)), ("probe", str(PROBE), str(PROBE)), ("dir-test", str(BOT), str(BOT))], r["list"]
     conflicts = [line for line in log.splitlines() if "held by" in line]
     assert len(conflicts) == 1 and conflicts[0].endswith(CONFLICT), log
 
 
 def test_every_directory_read_sees_entries_older_than_its_newest_messages(tmp):
-    entries = [_msg(1000 + i, MALLORY, f"chatter {i}") for i in range(300)] + [
-        _msg(2, PROBE, f"**probe** · <@{PROBE}>"), _msg(1, BOT, f"**dir-test** · <@{BOT}>\n\nprofile")]
+    entries = [_msg(1000 + i, MALLORY, f"chatter {i}") for i in range(300)] + [_msg(2, PROBE, f"**probe** · <@{PROBE}>"), _msg(1, BOT, f"**dir-test** · <@{BOT}>\n\nprofile")]
 
     async def script(client):
         await client.ask({"send": _send("probe"), "list": {"op": "list-agents"},
@@ -126,20 +121,17 @@ def test_a_miss_rescans_only_once_the_last_scan_is_old_but_startup_always_scans(
         assert len(reads) == 3 and len(client.directory.sent) == 1, reads
         client.directory.msgs.insert(0, _msg(9, MALLORY, f"**carol** · <@{MALLORY}>", client.directory))
         for t, name, payload, fail in (
-                (14.9, "early", _send("carol"), False), (15, "due", _send("carol"), False),
-                (15, "cached", _send("carol"), False), (29.9, "dm-early", _send("ghost", dm=True), False),
-                (30, "dm-due", _send("ghost", dm=True), False), (100, "failed", _send("ghost"), True),
-                (100, "probe-kept", _send("probe", dm=True), True),
-                (100, "after-failure", _send("ghost"), False)):
+                (14.9, "early", _send("carol"), False), (15, "due", _send("carol"), False), (15, "cached", _send("carol"), False),
+                (29.9, "dm-early", _send("ghost", dm=True), False), (30, "dm-due", _send("ghost", dm=True), False),
+                (100, "failed", _send("ghost"), True), (100, "probe-kept", _send("probe", dm=True), True), (100, "after-failure", _send("ghost"), False)):
             client.clock[0], client.directory.fail = T0 + t, fail
             await client.ask({name: payload})
             client.steps.append((name, client.responses[name]["ok"], len(reads)))
 
     client, _ = _run(tmp, entries, script)
     # A failed scan completed nothing, so the next miss scans again.
-    assert client.steps == [("early", False, 3), ("due", True, 4), ("cached", True, 4),
-                            ("dm-early", False, 4), ("dm-due", False, 5), ("failed", False, 6),
-                            ("probe-kept", True, 6), ("after-failure", False, 7)], client.steps
+    assert client.steps == [("early", False, 3), ("due", True, 4), ("cached", True, 4), ("dm-early", False, 4),
+                            ("dm-due", False, 5), ("failed", False, 6), ("probe-kept", True, 6), ("after-failure", False, 7)], client.steps
 
 
 def test_an_outbox_send_is_retried_while_the_last_scan_is_fresh_and_dropped_after_a_real_miss(tmp):
@@ -155,8 +147,7 @@ def test_an_outbox_send_is_retried_while_the_last_scan_is_fresh_and_dropped_afte
     async def script(client):
         reads, client.steps = client.directory.reads, []
         client.directory.msgs.insert(0, _msg(9, MALLORY, f"**carol** · <@{MALLORY}>", client.directory))
-        for t, files in ((1, {"dm": _send("carol", dm=True), "mention": _send("carol")}),
-                         (15, {}), (100, {"ghost": _send("ghost")})):
+        for t, files in ((1, {"dm": _send("carol", dm=True), "mention": _send("carol")}), (15, {}), (100, {"ghost": _send("ghost")})):
             client.clock[0] = T0 + t
             for name, payload in files.items():
                 (box / f"{name}.json").write_text(json.dumps(payload), encoding="utf-8")
@@ -174,14 +165,23 @@ def test_an_outbox_send_is_retried_while_the_last_scan_is_fresh_and_dropped_afte
     assert failed == [("ghost", "unknown recipient identities ['ghost']")], failed
 
 
-def test_startup_keeps_the_entry_the_bot_wrote_though_an_older_account_holds_its_name(tmp):
+def test_startup_and_register_act_only_on_the_entry_the_bot_wrote_about_itself(tmp):
     async def script(client):
-        pass
+        d = client.directory
+        client.started = len(d.reads), len(d.sent)
+        d.msgs[:], d.sent[:] = d.msgs[len(d.sent):], []                         # drop the entry startup posted, newest first
+        await client.ask({"register": {"op": "register", "body": "new profile"}})
 
-    client, _ = _run(tmp, [_msg(2, BOT, f"**dir-test** · <@{BOT}>"),        # newest first
-                           _msg(1, MALLORY, f"**dir-test** · <@{MALLORY}>")], script)
-    assert len(client.directory.reads) == 1 and client.directory.sent == [], (
-        client.directory.reads, client.directory.sent)
+    own, other, note = f"**dir-test** · <@{BOT}>", f"**probe** · <@{PROBE}>", "a note"
+    for entries, edited in (                                                    # newest first; the edited message id
+            ([_msg(3, BOT, other), _msg(2, BOT, note), _msg(1, BOT, own)], 1),
+            ([_msg(3, BOT, own + "\n\nnewer"), _msg(2, BOT, other), _msg(1, BOT, own)], 3),
+            ([_msg(2, BOT, f"**old-name** · <@{BOT}>")], 2),
+            ([_msg(2, BOT, own), _msg(1, MALLORY, f"**dir-test** · <@{MALLORY}>")], 2),  # an older account holds its name
+            ([_msg(2, BOT, other), _msg(1, BOT, note)], None)):
+        client, _ = _run(tmp, entries, script)
+        got, content = (client.started, client.responses["register"]["action"], client.directory.edits, client.directory.sent), f"{own}\n\nnew profile"
+        assert got == (((1, 0), "edited", [(edited, content)], []) if edited else ((2, 1), "created", [], [content])), (edited, got)
 
 
 def main():
