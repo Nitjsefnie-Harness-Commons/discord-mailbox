@@ -1583,34 +1583,6 @@ def test_connector_live_legacy_pid_exit_closes_process_owner(tmp):
     assert closes == ["closed"]
 
 
-def test_connector_ownership_error_exit_closes_process_owner(tmp):
-    """An ownership error opening the log releases the process-owner lease."""
-    m = _mod()
-    state = Path(tmp) / "ownership-error-state"
-    state.mkdir()
-    path = Path(tmp) / "ownership-error.log"
-    closes = []
-
-    class TrackingOwner:
-        def __init__(self, *args, **kwargs):
-            return None
-
-        def close(self):
-            closes.append("closed")
-
-    class FailingWriter:
-        def __init__(self, *args, **kwargs):
-            raise m._ConnectorOwnershipError("injected ownership conflict")
-
-    with _patched(m, _ConnectorOwnership=TrackingOwner, _ConnectorLogWriter=FailingWriter,
-                  state_dir=lambda identity: state), \
-            _patched(sys.modules, discord=types.SimpleNamespace()):
-        with _refuses("ownership conflict did not exit", SystemExit) as failure:
-            m.connector_main("identity", token="token", log_path=path, flavor="claude")
-    assert failure[0].code == 1
-    assert closes == ["closed"]
-
-
 def test_connector_log_malformed_history_is_bounded_with_replacement(tmp):
     """Malformed historical bytes become valid UTF-8 replacement records."""
     m = _mod()

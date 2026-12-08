@@ -69,7 +69,7 @@ def _anonymous_publication_available():
 # Kept local to avoid import cost for connectorless commands (send, leech, …).
 
 class _ConnectorOwnershipError(RuntimeError):
-    """The connector identity or log path is already owned by another process."""
+    """Ownership of a connector identity or log path was refused."""
 
 
 class _OwnershipContendedError(_ConnectorOwnershipError):
@@ -83,6 +83,10 @@ class _OwnershipAccessError(_ConnectorOwnershipError):
     is not another connector, and reporting it as "held" would send diagnosis
     after a connector that does not exist.
     """
+
+
+class _OwnershipLockRootError(_ConnectorOwnershipError):
+    """The shared lock root itself was refused (type, owner, mode, identity or creation), not another process."""
 
 
 class _TornNamedClaimRecord(FileExistsError):
@@ -221,23 +225,19 @@ class _ConnectorOwnership:
                 root.mkdir(mode=0o700, parents=False, exist_ok=False)
                 info_before = root.lstat()
             if _linklike(root) or not stat.S_ISDIR(info_before.st_mode):
-                raise _ConnectorOwnershipError(
-                    f'connector lock root is not a private directory: {root}')
+                raise _OwnershipLockRootError(f'connector lock root is not a private directory: {root}')
             if hasattr(os, 'geteuid'):
                 if info_before.st_uid != os.geteuid():
-                    raise _ConnectorOwnershipError(
-                        f'connector lock root is not owned by this user: {root}')
+                    raise _OwnershipLockRootError(f'connector lock root is not owned by this user: {root}')
                 if _posix_mode_exposed(info_before.st_mode):
-                    raise _ConnectorOwnershipError(
-                        f'connector lock root is too permissive: {root}')
+                    raise _OwnershipLockRootError(f'connector lock root is too permissive: {root}')
             info_after = root.lstat()
             before_identity = (getattr(info_before, 'st_dev', None),
                                getattr(info_before, 'st_ino', None))
             after_identity = (getattr(info_after, 'st_dev', None),
                               getattr(info_after, 'st_ino', None))
             if before_identity != after_identity or _linklike(root):
-                raise _ConnectorOwnershipError(
-                    f'connector lock root changed while validating: {root}')
+                raise _OwnershipLockRootError(f'connector lock root changed while validating: {root}')
         except _ConnectorOwnershipError:
             raise
         except FileExistsError:
@@ -245,8 +245,7 @@ class _ConnectorOwnership:
             # still required before the directory can be trusted.
             return cls._ensure_secure_lock_root(root)
         except OSError as exc:
-            raise _ConnectorOwnershipError(
-                f'cannot establish connector lock root {root}: {exc}') from exc
+            raise _OwnershipLockRootError(f'cannot establish connector lock root {root}: {exc}') from exc
         return root
 
     @classmethod
@@ -4536,6 +4535,7 @@ __all__ = [
     '_ConnectorOwnershipError',
     '_OwnershipAccessError',
     '_OwnershipContendedError',
+    '_OwnershipLockRootError',
     '_RotationJournal',
     '_RotationRecovery',
     '_RotationWorker',

@@ -20,7 +20,7 @@ from .storage import *
 # each one comes from.
 from .core import _ExtensionContext
 from .storage import (_ConnectorLogWriter, _ConnectorOwnership, _ConnectorOwnershipError, _EventStreamReader,
-                      _EventStreamWriter, _LeechLogWriter, _OwnershipAccessError, _OwnershipContendedError)
+                      _EventStreamWriter, _LeechLogWriter, _OwnershipAccessError, _OwnershipContendedError, _OwnershipLockRootError)
 from ._creds import _CredsTrust
 from ._delivery import _DeliveryGates
 from ._directory import _Directory
@@ -302,10 +302,10 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
     try:
         log_fh = _ConnectorLogWriter(log_path)
     except _ConnectorOwnershipError as e:
-        cleanup_error = cleanup_startup()
-        _report_cleanup_error(cleanup_error)
-        print(f'Connector log for {identity} is already owned ({e})',
-              file=sys.stderr, flush=True)
+        _report_cleanup_error(cleanup_startup())
+        why = ('is already owned' if isinstance(e, _OwnershipContendedError) else
+               'cannot use its lock root' if isinstance(e, _OwnershipLockRootError) else 'cannot be claimed')
+        print(f'Connector log for {identity} {why} ({e})', file=sys.stderr, flush=True)
         sys.exit(1)
     except BaseException as exc:
         raise_startup_failure(exc, sys.exc_info()[2])
