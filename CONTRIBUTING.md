@@ -45,8 +45,12 @@ other type on such a scope.
   `publish` or in `build`, which installs packages. `SHA256SUMS` is the
   integrity record.
 - `tag.yml` waits on every other check run of the commit rather than on one
-  aggregate, because `ci-gate.yml` runs on `pull_request` only: a commit on
-  main has no `ci-gate` check run.
+  aggregate, because `ci-gate` is published for pull request heads only:
+  `ci-gate-publish.yml` posts it as a commit status each time a covered
+  workflow's `pull_request` run completes, and `ci-gate.yml` runs only on a
+  pull request that changes the gate. A commit on main has no `ci-gate` check
+  run or status, and the publisher's own runs are `workflow_run` runs, whose
+  checks `tag.yml` does not count.
 - `ci-gate-publish.yml`'s job is `publish`, never `ci-gate`: a `workflow_run`
   job skipped by its `if:` still publishes a check named after it, on main's
   head. Its concurrency group is the pull request head's SHA, without
