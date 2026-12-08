@@ -28,6 +28,7 @@ from ._log_migration_recovery import _MigrationRecovery
 from ._log_rotation import _RotationJournal
 from ._log_rotation_recovery import _RotationRecovery
 from ._log_rotation_worker import _RotationWorker
+from ._log_stale_journal import _StaleJournals
 
 
 def _posix_mode_exposed(mode):
@@ -461,15 +462,22 @@ class _ConnectorOwnership:
             raise error
 
     def _probe_identity(self):
-        """Stat without locking/opening the active inode for writes."""
+        """Stat without locking/opening the active inode for writes; ``created`` if this call made it."""
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_BINARY', 0)
         try:
-            with open(self.target, 'a+b') as probe:
-                stat_result = os.fstat(probe.fileno())
-                device = getattr(stat_result, 'st_dev', None)
-                inode = getattr(stat_result, 'st_ino', None)
-                if device is None or inode in (None, 0):
-                    return None
-                return (str(device), str(inode))
+            try:  # an exclusive create first, so ``created`` cannot name a file put there meanwhile
+                fd, self.created = os.open(self.target, flags | os.O_EXCL, 0o666), True
+            except FileExistsError:
+                fd, self.created = os.open(self.target, flags | os.O_APPEND, 0o666), False
+            try:
+                stat_result = os.fstat(fd)
+            finally:
+                os.close(fd)
+            device = getattr(stat_result, 'st_dev', None)
+            inode = getattr(stat_result, 'st_ino', None)
+            if device is None or inode in (None, 0):
+                return None
+            return (str(device), str(inode))
         except OSError as exc:
             raise _ConnectorOwnershipError(
                 f'cannot inspect connector log {self.target}: {exc}') from exc
@@ -505,7 +513,7 @@ class _ConnectorOwnership:
                     self._snapshot_stable_identities()
                     return
 
-                self.created, identity = not os.path.lexists(self.target), self._probe_identity()
+                identity = self._probe_identity()
                 if identity is None:
                     # Stable path interlocks still provide safe ownership on
                     # filesystems that do not expose a usable file index.
@@ -719,7 +727,7 @@ class _ConnectorOwnership:
         self.close()
 
 
-class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, _MigrationRecovery):
+class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, _MigrationRecovery, _StaleJournals):
     """Line-buffered UTF-8 writer with a strict byte-sized rotation window.
 
     A logical line is encoded first, then written with one trailing newline.
@@ -3343,15 +3351,17 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         self._owner.revalidate()
         journal_paths = []
         journal_present = False
-        for journal, kind in (
-                (self._rotation_manifest_path(), 'rotate'),
-                (self._migration_manifest_path(), 'migrate')):
+        journals = ((self._rotation_manifest_path(), 'rotate'),
+                    (self._migration_manifest_path(), 'migrate'))
+        for journal, _kind in journals:
             # The journal pathname may already be published when cleanup is
             # interrupted.  Sweep its authenticated fixed proof/stage pair
             # before deciding whether there is a journal to recover; otherwise
             # a bounded orphan survives every normal open that needs no new
             # rotation or migration.
             self._recover_named_claim(journal, auth_key=self._staging_key_bytes)
+        self._settle_stale_journals()  # before any journal's slots are locked or read
+        for journal, kind in journals:
             records = self._lock_journal_stable_paths(journal, kind)
             if records is not None:
                 journal_present = True
@@ -4227,6 +4237,7 @@ __all__ = [
     '_MigrationRecovery',
     '_SharedFileLock',
     '_SharedLockError',
+    '_StaleJournals',
     '_TornNamedClaimRecord',
     '_anonymous_publication_available',
     '_event_segment_name',
