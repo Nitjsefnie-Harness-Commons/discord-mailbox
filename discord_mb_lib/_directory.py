@@ -58,6 +58,11 @@ class _Directory:
                           f'ignoring the later entry from user {uid}')
         return held
 
+    @classmethod
+    def is_entry_about(cls, content: str | None, user_id: int) -> bool:
+        entry = cls.parse_entry(content, cls.MAP_SEPARATORS)
+        return entry is not None and entry[1] == user_id
+
     @staticmethod
     def parse_entry(content: str | None, separators: tuple[str, ...]) -> tuple[str, int] | None:
         content = content or ''

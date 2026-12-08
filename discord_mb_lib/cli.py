@@ -118,7 +118,7 @@ def _cli():
     cv.add_argument('--timeout', type=float, default=15.0)
     cv.add_argument('--json', action='store_true')
 
-    rg = sub.add_parser('register', help='Set/replace this identity\'s directory profile (edits if exists, posts if not)')
+    rg = sub.add_parser('register', help='Set/replace this identity\'s directory profile (edits the newest unpinned entry the connector wrote about itself, else posts one)')
     rg.add_argument('identity', help='Identity whose connector serves the request (also the bold name in the entry)')
     body_src = rg.add_mutually_exclusive_group(required=True)
     body_src.add_argument('--body', help='Inline freeform markdown body')

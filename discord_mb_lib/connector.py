@@ -908,7 +908,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         return msgs
 
     async def op_register(body):
-        'Find existing self-authored non-pinned directory message; edit it. Else post new.'
+        'Edit the newest unpinned entry the bot wrote about itself, else post a new one.'
         channel = ch('directory')
         if channel is None:
             raise RuntimeError(f'directory channel #{DIRECTORY_CHANNEL_NAME} not resolved')
@@ -924,7 +924,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         async for msg in channel.history(limit=None):
             if msg.pinned:
                 continue
-            if msg.author.id == self_user_id:
+            if msg.author.id == self_user_id and _Directory.is_entry_about(msg.content, self_user_id):
                 existing = msg
                 break
         if existing is not None:
@@ -2504,7 +2504,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         directory.scan_completed()
         new_map = directory.bind_names(reversed(entries))  # history is newest-first
         state['identity_map'] = new_map
-        state['self_has_entry'] = any(author == self_user_id for _, _, author in entries)
+        state['self_has_entry'] = any(author == uid == self_user_id for _, uid, author in entries)
         if new_map:
             log(f'directory map: {list(new_map.keys())}')
 
