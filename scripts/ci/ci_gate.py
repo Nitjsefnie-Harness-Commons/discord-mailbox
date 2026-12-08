@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Fold every job of the covered gate workflows on a pull request head into one check.
+"""Fold every job of the covered gate workflows on a pull request head into one verdict.
 
-Every POLL_SECONDS it reads the head's pull_request runs; push runs on the same
-SHA, this workflow and pr-gate are never read. Green once the newest run of
-every COVERED workflow has completed and each of its jobs succeeded or is a
-skipped `guard / ` job. Red on any other job, a run with no jobs, a workflow
-not finished by the deadline, or an API read failing past its retries.
+It reads the head's pull_request runs, never push runs, the ci gate workflows
+or pr-gate. Green once the newest run of every COVERED workflow has completed
+and each of its jobs succeeded or is a skipped `guard / ` job. Red on any other
+job or a run with no jobs.
+
+Alone it polls, and is also red past the deadline or on an API read failing
+past its retries. --publish reads once, takes the triggering workflow_run's run
+when the listing lags it, and posts the `ci-gate` commit status: pending while
+a covered run is missing or unfinished, error on a read failing past retries.
 """
 import json
 import os
@@ -23,20 +27,21 @@ DEADLINE_MINUTES = 55
 RETRIES = 3
 RETRY_SECONDS = 10
 CALL_SECONDS = 30
+DESCRIPTION_MAX = 140
+TRIGGER_KEYS = ('id', 'path', 'status', 'conclusion', 'run_attempt', 'event')
 
 
 class GateError(Exception):
-    """An API read failed past its retries."""
+    """A `gh` call failed past its retries."""
 
 
-def api(endpoint):
-    command = ['gh', 'api', '-H', 'Cache-Control: no-cache', '--paginate', '--slurp', endpoint]
+def gh(arguments, what):
     reason = ''
     for attempt in range(RETRIES + 1):
         if attempt:
             time.sleep(RETRY_SECONDS)
         try:
-            done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=CALL_SECONDS)
+            done = subprocess.run(['gh', *arguments], capture_output=True, text=True, check=False, timeout=CALL_SECONDS)
             if done.returncode == 0:
                 return json.loads(done.stdout)
             reason = done.stderr.strip() or f'exit {done.returncode}'
@@ -44,8 +49,12 @@ def api(endpoint):
             reason = f'no answer within {CALL_SECONDS} s'
         except ValueError as error:
             reason = f'unreadable output: {error}'
-        print(f'ci-gate: {endpoint} failed (attempt {attempt + 1}): {reason}', file=sys.stderr)
-    raise GateError(f'{endpoint} failed {RETRIES + 1} times: {reason}')
+        print(f'ci-gate: {what} failed (attempt {attempt + 1}): {reason}', file=sys.stderr)
+    raise GateError(f'{what} failed {RETRIES + 1} times: {reason}')
+
+
+def api(endpoint):
+    return gh(['api', '-H', 'Cache-Control: no-cache', '--paginate', '--slurp', endpoint], endpoint)
 
 
 def newest_runs(repo, sha):
@@ -97,7 +106,9 @@ def report(runs, jobs, failures, note):
             summary.write(text)
 
 
-def main():
+def main(argv=None):
+    if argv == ['--publish']:
+        return publish()
     repo, sha = os.environ['DISCORD_MAILBOX_REPO'], os.environ['DISCORD_MAILBOX_HEAD_SHA']
     minutes = float(os.environ.get('DISCORD_MAILBOX_CI_GATE_DEADLINE_MINUTES', DEADLINE_MINUTES))
     deadline = time.monotonic() + 60 * minutes
@@ -121,5 +132,50 @@ def main():
     return 1 if failures else 0
 
 
+def described(lead, paths):
+    """`lead` and the paths' file names, the last cut to a count past DESCRIPTION_MAX."""
+    names = [os.path.basename(path) for path in paths]
+    text = f"{lead} {', '.join(names)}"
+    for shown in range(len(names) - 1, -1, -1):
+        if len(text) <= DESCRIPTION_MAX:
+            break
+        text = f"{lead} {', '.join(names[:shown])} (+{len(names) - shown} more)"
+    return text
+
+
+def publish():
+    repo, sha, url = (os.environ[f'DISCORD_MAILBOX_{name}'] for name in ('REPO', 'HEAD_SHA', 'RUN_URL'))
+    with open(os.environ['GITHUB_EVENT_PATH'], encoding='utf-8') as event:
+        payload = json.load(event)['workflow_run']
+    trigger = {key: payload[key] for key in TRIGGER_KEYS}
+    runs, jobs, failures = {}, {}, []
+    try:
+        runs = newest_runs(repo, sha)
+        listed = runs.get(trigger['path'])
+        # The listing can lag the completion that started this run.
+        if listed and listed['id'] == trigger['id'] and (listed['status'] != 'completed' or listed['run_attempt'] < trigger['run_attempt']):
+            runs[trigger['path']] = trigger
+        for run in runs.values():
+            if run['status'] == 'completed':
+                jobs[run['id']] = run_jobs(repo, run['id'])
+        failures = verdict(runs, jobs)[1]
+        waiting = [path for path in COVERED if path not in runs or runs[path]['status'] != 'completed']
+        failed = [path for path in COVERED if any(failure.startswith(f'{path}: ') for failure in failures)]
+        state, description = (('pending', described('Waiting on', waiting)) if waiting
+                              else ('failure', described('Failed:', failed)) if failed
+                              else ('success', 'Every covered workflow passed.'))
+        note = 'Not every covered workflow has finished.' if waiting else 'Every covered workflow finished.'
+    except (GateError, KeyError, TypeError) as error:
+        state, description = 'error', 'The Actions API read failed.'
+        note, failures = description, [*failures, f'Actions API: {error!r}']
+    report(runs, jobs, failures, note)
+    try:
+        gh(['api', '-X', 'POST', f'repos/{repo}/statuses/{sha}', '-f', f'state={state}', '-f', 'context=ci-gate',
+            '-f', f'description={description}', '-f', f'target_url={url}'], 'the status write')
+    except GateError:
+        return 1
+    return 0
+
+
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
