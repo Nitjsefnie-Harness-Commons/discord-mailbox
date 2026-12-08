@@ -224,7 +224,7 @@ def check(counts_doc, head_doc, base_doc=None, commits=(), seed_missing=False):
         if mixed:
             notes.append(f'FAIL: these commits change {BUDGET_FILE} beside other files: {", ".join(mixed)}.')
         if undeclared:
-            notes.append(f'FAIL: raised, added or dropped and not admitted by a {TRAILER} trailer of a budget-only commit (a named raise also needs a feat commit in the range): {", ".join(undeclared)}.')
+            notes.append(f'FAIL: raised, added or dropped and not admitted by a {TRAILER} trailer of a budget-only commit (a named raise also needs a feat commit in the range, or for python every base entry re-seeded): {", ".join(undeclared)}.')
         for name in set(undeclared) - {'tolerance', 'python'}:
             judged[name] = min(v for v in (judged.get(name), base[0].get(name)) if v is not None)
         if 'tolerance' in undeclared:
