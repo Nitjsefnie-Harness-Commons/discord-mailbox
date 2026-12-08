@@ -604,8 +604,8 @@ from the base and the workload is measured, the drop is admitted with no
 `feat` commit, the workload passes as `pending re-seed`, and the push to
 `main` seeds its entry from the landed tree's count. A changed `python`
 is also admitted without a `feat` commit when every entry of the base is
-dropped and declared for re-seed, since an interpreter change redefines
-every count. A raise not admitted fails, and its workload is judged at
+dropped and declared for re-seed and a trailer names `python`, since an
+interpreter change redefines every count. A raise not admitted fails, and its workload is judged at
 the lower of the base and head budgets. A pull request that seeds the
 budget file, against a base without one, is exempt from both rules.
 
