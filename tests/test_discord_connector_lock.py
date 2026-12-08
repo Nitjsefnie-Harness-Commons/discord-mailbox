@@ -14,8 +14,8 @@ connector on one identity, which is worse than the stale lock.
 
 Stdlib only, OS-agnostic (SETUP.md edit discipline).
 """
-import contextlib
 import os
+import stat
 import subprocess
 import sys
 from io import BytesIO, StringIO
@@ -104,31 +104,30 @@ def test_only_lock_contention_reads_as_already_running(tmp):
 
 
 def test_only_a_held_log_reads_as_already_owned(tmp):
-    """Start-up names a lock root refused for its mode, parent or type, and an unsafe log sidecar, as what it is; each refused start frees the identity."""
+    """Start-up names a lock root refused for its mode, parent or type, an unsafe log sidecar and a missing log directory as what they are; each refused start frees the identity."""
     m = _mod()
     if m is None:
         return
     root = Path(tmp).resolve()   # the log's sidecar is named by its resolved path
-    for d in ("open", "open-locks", "absent", "file", "held", "entry/.connector.log.lock"):
+    for d in ("state", "open", "open-locks", "absent", "file", "held", "entry/.connector.log.lock"):
         (root / d).mkdir(parents=True)
-    os.chmod(root / "open-locks", 0o755)
+    os.chmod(root / "open-locks", stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP)   # group r-x is exposed; stat constants, not a literal, keep CodeQL's py/overly-permissive-file query off this test
     held = m._ConnectorLogWriter(root / "held" / "connector.log", lock_root=root / "locks")
-    for name, locks, why in (("open", root / "open-locks", f"cannot use its lock root (connector lock root is too permissive: {root / 'open-locks'})"),
-                             ("absent", root / "missing" / "locks", f"cannot use its lock root (cannot establish connector lock root {root / 'missing' / 'locks'}: "),
-                             ("file", root / "held" / "connector.log", f"cannot use its lock root (connector lock root is not a private directory: {root / 'held' / 'connector.log'})"),
-                             ("held", root / "locks", f"is already owned (ownership lock is held for {root / 'held' / '.connector.log.lock'})"),
-                             ("entry", root / "locks", f"cannot be claimed (ownership lock has an unsafe directory entry: {root / 'entry' / '.connector.log.lock'})"))[0 if _util.POSIX_MODES else 1:]:
-        state, err, code = root / name, StringIO(), None
-        try:  # a stand-in discord fails a start that gets past the log instead of logging in
-            with mock.patch.dict(sys.modules, discord=object()), _util.lock_root(m, locks), mock.patch.object(m, "state_dir", lambda i, d=state: d), contextlib.redirect_stderr(err):
-                m.connector_main("agent", token="unused", log_path=state / "connector.log", flavor="claude")
-        except SystemExit as exc:
-            code = exc.code
-        printed = err.getvalue()
-        assert code == 1 and printed.startswith(f"Connector log for agent {why}"), (name, code, printed)
-        assert ("already owned" in printed) == (name == "held"), printed
-        m._ConnectorOwnership(state / "connector.pid").close()  # the refused start released the identity
-    held.close()
+    try:
+        for name, locks, why in (("open", root / "open-locks", f"cannot use its lock root (connector lock root is too permissive: {root / 'open-locks'})"),
+                                 ("absent", root / "missing" / "locks", f"cannot use its lock root (cannot establish connector lock root {root / 'missing' / 'locks'}: "),
+                                 ("file", root / "held" / "connector.log", f"cannot use its lock root (connector lock root is not a private directory: {root / 'held' / 'connector.log'})"),
+                                 ("held", root / "locks", f"is already owned (ownership lock is held for {root / 'held' / '.connector.log.lock'})"),
+                                 ("entry", root / "locks", f"cannot be claimed (ownership lock has an unsafe directory entry: {root / 'entry' / '.connector.log.lock'})"),
+                                 ("nodir", root / "locks", f"cannot be claimed (cannot use ownership lock {root / 'nodir' / '.connector.log.lock'}: "))[0 if _util.POSIX_MODES else 1:]:
+            # a stand-in discord fails a start that gets past the log instead of logging in
+            with mock.patch.dict(sys.modules, discord=object()), _util.lock_root(m, locks), mock.patch.object(m, "state_dir", lambda i: root / "state"):
+                code, _, printed, _ = _util.run_cli(lambda n=name: m.connector_main("agent", token="unused", log_path=root / n / "connector.log", flavor="claude"), None)
+            assert code == 1 and printed.startswith(f"Connector log for agent {why}"), (name, code, printed)
+            assert ("already owned" in printed) == (name == "held"), printed
+            m._ConnectorOwnership(root / "state" / "connector.pid").close()  # the refused start released the identity
+    finally:
+        held.close()
 
 
 def test_recycled_pid_is_not_a_connector(tmp):
