@@ -404,6 +404,10 @@ another account holds, and an untrusted member names only themselves. Those
 names are what `send`, `send --dm`, a `move` to a DM and `conversation --dm`
 resolve, and what the `from` and `author_identities` fields show.
 `list-agents` still lists every entry, with its `user_id` and `author_id`.
+Any message a trusted account posts there that mentions a user and names an
+identity binds like an entry, a `send --channel directory` frame
+(`<@id> **[a→b]** subject`) or a listed member's `<@id> **heads up**`
+included, so keep other messages out of the directory channel.
 
 An account that holds several names is labelled with its oldest bound name.
 A name beginning with `user:` (any case) is never bound, and neither is a name
