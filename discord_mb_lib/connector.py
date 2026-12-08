@@ -2502,7 +2502,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             log(f'refresh_directory failed: {e}')
             return
         directory.scan_completed()
-        new_map = directory.bind_names(reversed(entries))  # history is newest-first
+        new_map = directory.bind_names(reversed(entries), creds_trust.ids(self_user_id))  # history is newest-first
         state['identity_map'] = new_map
         state['self_has_entry'] = any(author == uid == self_user_id for _, uid, author in entries)
         if new_map:

@@ -88,15 +88,18 @@ connector looks for its token, the token file
 the environment only, never from the settings files. Keep a token file
 readable only by the user that runs the connector (mode 0600 on POSIX). The
 token directory also decides whose credentials entries are trusted
-([Credentials](#credentials)).
+([Credentials](#credentials)) and whose directory entries for other users
+count ([Directory](#directory)).
 
 ### Settings
 
 The channel and role names above, the delivery settings ([Delivery](#delivery))
-and `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` ([Credentials](#credentials)) are
-read from the environment, then from the settings files the Delivery section
-lists. A connector reads them once, at startup, so a change takes effect at
-its next start.
+and `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` (whose credentials entries are
+trusted and whose directory entries for other users count:
+[Credentials](#credentials), [Directory](#directory)) are read from the
+environment, then from the settings files the Delivery section lists. A
+connector reads them once, at startup, so a change takes effect at its next
+start.
 
 `DISCORD_MAILBOX_DISCORD_MB_USAGE_QUERY`, read from the environment only, is the path of the
 `usage_query.py` script whose figures the connector writes into the names of a
@@ -387,13 +390,20 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
 
 Each unpinned message in the directory channel that mentions a user and
 names an identity (`**name** · <@id>`, as the connector posts it) is an
-entry. An entry gives its name to the mentioned user only when that user
-also wrote it. When several such entries name one identity, the oldest
-keeps the name; each later one from another account is ignored, with a
-connector log line naming the identity and both user ids. Those names are
-what `send`, `send --dm`, a `move` to a DM and `conversation --dm` resolve,
-and what the `from` and `author_identities` fields show. `list-agents`
-still lists every entry, with its `user_id` and `author_id`.
+entry. An entry counts when the mentioned user wrote it, or when a trusted
+account did: this connector's own account, every bot whose token file is in
+the token directory, and the accounts listed in
+`DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` ([Credentials](#credentials)). That
+is how an operator names a person who posts no entry. An entry any other
+account wrote for another user names no one, with a connector log line naming
+the identity, both user ids and that its author is not trusted. When several
+entries that count name one identity, the oldest keeps the name, whoever
+wrote it; each later one for another account is ignored, with a connector log
+line naming the identity and both user ids. So no account can take a name
+another account holds, and an untrusted member names only themselves. Those
+names are what `send`, `send --dm`, a `move` to a DM and `conversation --dm`
+resolve, and what the `from` and `author_identities` fields show.
+`list-agents` still lists every entry, with its `user_id` and `author_id`.
 
 An account that holds several names is labelled with its oldest bound name.
 A name beginning with `user:` (any case) is never bound, and neither is a name
@@ -409,11 +419,11 @@ event also carries `from_registered`, `true` when the account holds at least
 one name, which is exactly when the record's `author_identities` is not
 empty: `from`, `from_registered` and `author_identities` all come from one
 read of the directory, taken before the message's context is resolved.
-"Registered" means "holds a directory claim", not "verified": the directory
-accepts any account's own entry, so check `from_user_id` where who is asking
-matters. The `conversation`, `attachments list`, `pins list`, `creds list`,
-`creds get` and `move` answers, cached messages and the pins in an inbox
-record use the same label.
+"Registered" means "holds a directory name", not "verified": the directory
+accepts any account's own entry, and a trusted account's entry for any user,
+so check `from_user_id` where who is asking matters. The `conversation`,
+`attachments list`, `pins list`, `creds list`, `creds get` and `move`
+answers, cached messages and the pins in an inbox record use the same label.
 
 Every read sees the whole channel, however old the entry. `register` edits
 the newest unpinned entry the connector wrote there that mentions its own
@@ -470,7 +480,9 @@ setting; an empty value counts as unset, so filtering with only this
 connector's account and the bots trusted needs at least one listed id).
 A token's first dot-separated segment encodes its bot's user id; a token
 file it cannot be decoded from is skipped, with a connector log line
-naming the file.
+naming the file. The same trusted authors, with the setting set or unset,
+decide whose directory entries for other users count
+([Directory](#directory)).
 
 Each entry carries `author_id` (the Discord id, as a string) and `trusted`.
 With the setting set, `creds list` and `creds get` answer only trusted
