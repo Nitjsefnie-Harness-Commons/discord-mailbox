@@ -995,6 +995,21 @@ def test_a_background_rotation_failure_is_reported_on_the_next_write(tmp):
                 assert not held and ("connector-log-rotation" in opens) == hasattr(os, "posix_fadvise"), (name, held, opens)  # closed after a stage failure and a rotation
 
 
+def _migration_crashing_after_replace(count):
+    """Return a child whose startup migration exits 119 just after its `count`th replace."""
+    return rf'''
+real_replace = os.replace
+calls = [0]
+def publish_then_crash(*args):
+    real_replace(*args)
+    calls[0] += 1
+    if calls[0] == {count}:
+        os._exit(119)
+os.replace = publish_then_crash
+mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
+'''
+
+
 def test_connector_log_migration_crash_loop_has_bounded_hidden_artifacts(tmp):
     """Repeated hard crashes do not accumulate migration temps unboundedly."""
     case = Path(tmp) / "crash-loop"
@@ -1002,20 +1017,9 @@ def test_connector_log_migration_crash_loop_has_bounded_hidden_artifacts(tmp):
     path = case / "loop.log"
     original = b"".join(f"{i:02d}\n".encode() for i in range(12))
     path.write_bytes(original)
-    child = r'''
-real_replace = os.replace
-calls = [0]
-def publish_then_crash(*args):
-    real_replace(*args)
-    calls[0] += 1
-    if calls[0] == 1:
-        os._exit(119)
-os.replace = publish_then_crash
-mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
-'''
     outcomes = []
     for _ in range(8):
-        crashed = _run_child(child, path)
+        crashed = _run_child(_migration_crashing_after_replace(1), path)
         assert crashed.returncode in (0, 119), crashed.stderr
         outcomes.append(crashed.returncode)
         if crashed.returncode == 0:
@@ -1923,18 +1927,6 @@ def test_connector_log_windows_hardlink_aliases_share_identity_lock(tmp):
 def test_connector_log_hardlink_recovery_is_filename_order_independent(tmp):
     """Journal recovery through a hard-link alias resumes the original generation, locking aliases in either filename order."""
     original = b"".join(f"{i:02d}\n".encode() for i in range(12))
-    child = r'''
-real_replace = os.replace
-calls = [0]
-def publish_then_crash(*args):
-    real_replace(*args)
-    calls[0] += 1
-    if calls[0] == 2:
-        os._exit(119)
-os.replace = publish_then_crash
-mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
-'''
-
     scenarios = (
         ("target-to-alias", "a-target.log", "z-alias.log"),
         ("alias-to-target", "z-alias.log", "a-target.log"),
@@ -1949,7 +1941,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
         if restart_path != crash_path:
             os.link(crash_path, restart_path)
 
-        _run_child(child, crash_path, code=119)
+        _run_child(_migration_crashing_after_replace(2), crash_path, code=119)
         _restart(restart_path, 16, 2)
         slots = [crash_path.with_name(f"{crash_name}.2"),
                  crash_path.with_name(f"{crash_name}.1"), crash_path]
@@ -2358,33 +2350,29 @@ def test_connector_named_claim_operations_preserve_forged_proof_shapes(tmp):
                         assert not destination.exists()
 
 
-def _partial_first_named_claim_child(kind, code):
-    """Return a child which exits during the first portable claim record."""
-    return rf'''
+# Ends a named-claim child: `open_by_kind()` starts the log argv[2] names, as kind argv[3], under lock root argv[5].
+_OPEN_BY_KIND = r'''
+def open_by_kind():
+    writer = mod._ConnectorLogWriter(sys.argv[2], max_bytes=16 if sys.argv[3] == "migrate" else 32, backup_count=1, lock_root=sys.argv[5])
+    if sys.argv[3] == "rotate":
+        writer.write("x")
+'''
+
+
+def _partial_first_named_claim_child():
+    """Return a child which exits with status argv[4] during the first portable claim record."""
+    return r'''
 mod.os.O_TMPFILE = None
 real_write = os.write
-armed = {{"value": True}}
+armed = {"value": True}
 def partial_claim(fd, data):
     if armed["value"] and b"DISCORD-MB-NAMED-CREATE-1" in bytes(data):
         armed["value"] = False
         real_write(fd, bytes(data)[:max(1, len(data) // 2)])
-        os._exit({code})
+        os._exit(int(sys.argv[4]))
     return real_write(fd, data)
 os.write = partial_claim
-kind = sys.argv[3]
-path = sys.argv[2]
-lock_root = sys.argv[4]
-if kind == "key":
-    mod._ConnectorLogWriter(path, max_bytes=32, backup_count=1,
-                            lock_root=lock_root)
-elif kind == "migrate":
-    mod._ConnectorLogWriter(path, max_bytes=16, backup_count=1,
-                            lock_root=lock_root)
-else:
-    writer = mod._ConnectorLogWriter(path, max_bytes=32, backup_count=1,
-                                     lock_root=lock_root)
-    writer.write("x")
-'''
+''' + _OPEN_BY_KIND + "open_by_kind()\n"
 
 
 def test_portable_publication_env_forces_the_named_path(tmp):
@@ -2413,46 +2401,20 @@ def test_connector_named_fallback_partial_first_claim_is_bounded_and_reclaimed(t
     """
     scenarios = (("key", 190), ("migrate", 191), ("rotate", 192))
     for kind, code in scenarios:
-        case = Path(tmp) / f"partial-first-claim-{kind}"
-        case.mkdir()
-        path = case / f"{kind}.log"
-        lock_root = case / "lock-root"
-        if kind == "migrate":
-            seed = _mod()._ConnectorLogWriter(
-                path, max_bytes=16, backup_count=1, lock_root=lock_root)
-            proof_destination = seed._migration_manifest_path()
-            seed.close()
-            path.write_bytes(b"history\n" * 8)
-        elif kind == "rotate":
-            seed = _mod()._ConnectorLogWriter(
-                path, max_bytes=32, backup_count=1, lock_root=lock_root)
-            proof_destination = seed._rotation_manifest_path()
-            seed.close()
-            path.write_bytes(b"A" * 31)
-        else:
-            proof_destination = lock_root / "connector-staging.key"
-
-        _run_child(_partial_first_named_claim_child(kind, code), path, kind, lock_root, code=code)
+        _case, path, lock_root, proof, _stage = _named_claim_scenario(tmp, kind)
+        _run_child(_partial_first_named_claim_child(), path, kind, code, lock_root, code=code)
 
         # The first claim is a fixed-name transaction, never a UUID family.
-        claim_residue = sorted(
-            item.name for item in lock_root.glob("*.create.*")
-        )
+        claim_residue = sorted(item.name for item in lock_root.glob("*.create.*"))
         assert len(claim_residue) <= 2, claim_residue
-        proof = _mod()._ConnectorLogWriter._named_claim_proof_path(
-            proof_destination)
         assert proof.exists()
         assert len(list(lock_root.glob("*.create-proof"))) == 1
 
         m = _mod()
         with _patched(m.os, O_TMPFILE=None):
             for attempt in range(2):
-                writer = m._ConnectorLogWriter(
-                    path, max_bytes=32 if kind == "rotate" else 16,
-                    backup_count=1, lock_root=lock_root)
-                writer.close()
-                assert not proof.exists(), (
-                    f"{kind} torn claim survived start {attempt}")
+                m._ConnectorLogWriter(path, max_bytes=32 if kind == "rotate" else 16, backup_count=1, lock_root=lock_root).close()
+                assert not proof.exists(), f"{kind} torn claim survived start {attempt}"
 
         assert not list(lock_root.glob("*.create-proof"))
         assert not list(lock_root.glob("*.create.*"))
@@ -3868,7 +3830,7 @@ if kind == "rotate":
 
 
 def _named_claim_scenario(tmp, kind):
-    """Seed one named-publication scenario and return its fixed destination."""
+    """Seed one named-publication scenario and return the claim proof and stage paths of its fixed destination."""
     case = Path(tmp) / f"named-claim-half-state-{kind}"
     case.mkdir()
     path = case / f"{kind}.log"
@@ -3878,18 +3840,34 @@ def _named_claim_scenario(tmp, kind):
         lock_root.chmod(0o700)
         destination = lock_root / "connector-staging.key"
     elif kind == "migrate":
-        seed = _mod()._ConnectorLogWriter(
-            path, max_bytes=16, backup_count=1, lock_root=lock_root)
+        seed = _mod()._ConnectorLogWriter(path, max_bytes=16, backup_count=1, lock_root=lock_root)
         destination = seed._migration_manifest_path()
         seed.close()
         path.write_bytes(b"history\n" * 8)
     else:
-        seed = _mod()._ConnectorLogWriter(
-            path, max_bytes=32, backup_count=1, lock_root=lock_root)
+        seed = _mod()._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
         destination = seed._rotation_manifest_path()
         seed.close()
         path.write_bytes(b"A" * 31)
-    return case, path, lock_root, destination
+    writer = _mod()._ConnectorLogWriter
+    return case, path, lock_root, writer._named_claim_proof_path(destination), writer._named_claim_staging_path(destination)
+
+
+def _restarts_clean_twice(case, path, kind, lock_root, proof, stage):
+    """Two starts in turn each open the log, a rotate one also writing, and leave no claim residue."""
+    for _ in range(2):
+        try:
+            restarted = _mod()._ConnectorLogWriter(
+                path, max_bytes=16 if kind == "migrate" else 32, backup_count=1, lock_root=lock_root)
+        except (OSError, RuntimeError) as exc:
+            raise AssertionError(f"{kind} restart was blocked: {exc}") from exc
+        if kind == "rotate":
+            restarted.write("x")
+        restarted.close()
+        assert not proof.exists(), (kind, proof)
+        assert not stage.exists(), (kind, stage)
+        assert not list(lock_root.glob("*.create.*")), sorted(item.name for item in lock_root.glob("*.create.*"))
+        assert not list(lock_root.glob("*.create-proof")), case
 
 
 def _proof_only_claim_child():
@@ -3901,20 +3879,7 @@ def interrupt_before_stage(source, destination, *args, **kwargs):
         os._exit(int(sys.argv[4]))
     return real_link(source, destination, *args, **kwargs)
 os.link = interrupt_before_stage
-kind = sys.argv[3]
-path = sys.argv[2]
-lock_root = sys.argv[5]
-if kind == "key":
-    mod._ConnectorLogWriter(path, max_bytes=32, backup_count=1,
-                            lock_root=lock_root)
-elif kind == "migrate":
-    mod._ConnectorLogWriter(path, max_bytes=16, backup_count=1,
-                            lock_root=lock_root)
-else:
-    writer = mod._ConnectorLogWriter(path, max_bytes=32, backup_count=1,
-                                     lock_root=lock_root)
-    writer.write("x")
-'''
+''' + _OPEN_BY_KIND + "open_by_kind()\n"
 
 
 def test_connector_named_claim_proof_only_restart_is_authenticated_or_fails_closed(tmp):
@@ -3926,31 +3891,12 @@ def test_connector_named_claim_proof_only_restart_is_authenticated_or_fails_clos
     starts instead of wedging every one of them.
     """
     scenarios = (("key", 193), ("migrate", 194), ("rotate", 195))
-    sizes = {"key": 32, "migrate": 16, "rotate": 32}
     for kind, code in scenarios:
-        case, path, lock_root, destination = _named_claim_scenario(tmp, kind)
-        proof = _mod()._ConnectorLogWriter._named_claim_proof_path(destination)
-        stage = _mod()._ConnectorLogWriter._named_claim_staging_path(destination)
+        case, path, lock_root, proof, stage = _named_claim_scenario(tmp, kind)
         _run_child(_proof_only_claim_child(), path, kind, code, lock_root, code=code)
         assert proof.exists(), (kind, "proof-only residue was not created")
         assert not stage.exists(), (kind, "stage link happened unexpectedly")
-
-        for _ in range(2):
-            try:
-                restarted = _mod()._ConnectorLogWriter(
-                    path, max_bytes=sizes[kind], backup_count=1,
-                    lock_root=lock_root)
-            except (OSError, RuntimeError) as exc:
-                raise AssertionError(
-                    f"{kind} restart was blocked: {exc}") from exc
-            if kind == "rotate":
-                restarted.write("x")
-            restarted.close()
-            assert not proof.exists(), (kind, proof)
-            assert not stage.exists(), (kind, stage)
-            assert not list(lock_root.glob("*.create.*")), sorted(
-                item.name for item in lock_root.glob("*.create.*"))
-            assert not list(lock_root.glob("*.create-proof")), case
+        _restarts_clean_twice(case, path, kind, lock_root, proof, stage)
 
 
 def _stage_validation_exception_child():
@@ -3972,20 +3918,9 @@ def fail_after_stage_link(cls, proof, *args, **kwargs):
     return real_read(proof, *args, **kwargs)
 mod._ConnectorLogWriter._read_named_claim_proof = classmethod(
     fail_after_stage_link)
-kind = sys.argv[3]
-path = sys.argv[2]
-lock_root = sys.argv[5]
+''' + _OPEN_BY_KIND + r'''
 try:
-    if kind == "key":
-        mod._ConnectorLogWriter(path, max_bytes=32, backup_count=1,
-                                lock_root=lock_root)
-    elif kind == "migrate":
-        mod._ConnectorLogWriter(path, max_bytes=16, backup_count=1,
-                                lock_root=lock_root)
-    else:
-        writer = mod._ConnectorLogWriter(path, max_bytes=32, backup_count=1,
-                                         lock_root=lock_root)
-        writer.write("x")
+    open_by_kind()
 except RuntimeError as exc:
     Path(sys.argv[6]).write_text(str(exc), encoding="utf-8")
 else:
@@ -4002,34 +3937,14 @@ def test_connector_named_claim_stage_validation_restart_is_authenticated_or_fail
     they reconcile a journal's.
     """
     scenarios = (("key", 196), ("migrate", 197), ("rotate", 198))
-    sizes = {"key": 32, "migrate": 16, "rotate": 32}
     for kind, code in scenarios:
-        case, path, lock_root, destination = _named_claim_scenario(tmp, kind)
+        case, path, lock_root, proof, stage = _named_claim_scenario(tmp, kind)
         marker = case / "validation-error.txt"
-        proof = _mod()._ConnectorLogWriter._named_claim_proof_path(destination)
-        stage = _mod()._ConnectorLogWriter._named_claim_staging_path(destination)
         _run_child(_stage_validation_exception_child(), path, kind, code, lock_root, marker, code=0)
-        assert marker.read_text(encoding="utf-8") == \
-            "injected post-link validation failure"
+        assert marker.read_text(encoding="utf-8") == "injected post-link validation failure"
         assert not proof.exists(), (kind, proof)
         assert stage.exists(), (kind, "stage-only residue was not created")
-
-        for _ in range(2):
-            try:
-                restarted = _mod()._ConnectorLogWriter(
-                    path, max_bytes=sizes[kind], backup_count=1,
-                    lock_root=lock_root)
-            except (OSError, RuntimeError) as exc:
-                raise AssertionError(
-                    f"{kind} restart was blocked: {exc}") from exc
-            if kind == "rotate":
-                restarted.write("x")
-            restarted.close()
-            assert not proof.exists(), (kind, proof)
-            assert not stage.exists(), (kind, stage)
-            assert not list(lock_root.glob("*.create.*")), sorted(
-                item.name for item in lock_root.glob("*.create.*"))
-            assert not list(lock_root.glob("*.create-proof")), case
+        _restarts_clean_twice(case, path, kind, lock_root, proof, stage)
 
 
 def _cleanup_interrupt_child():
@@ -4045,49 +3960,42 @@ def unlink_then_interrupt(candidate, *args, **kwargs):
     return result
 mod._ConnectorLogWriter._unlink_if_identity = staticmethod(
     unlink_then_interrupt)
-kind = sys.argv[3]
-path = sys.argv[2]
-lock_root = sys.argv[5]
-if kind == "key":
-    mod._ConnectorLogWriter(path, max_bytes=32, backup_count=1,
-                            lock_root=lock_root)
-elif kind == "migrate":
-    mod._ConnectorLogWriter(path, max_bytes=16, backup_count=1,
-                            lock_root=lock_root)
-else:
-    writer = mod._ConnectorLogWriter(path, max_bytes=32, backup_count=1,
-                                     lock_root=lock_root)
-    writer.write("x")
-'''
+''' + _OPEN_BY_KIND + "open_by_kind()\n"
 
 
 def test_connector_named_claim_cleanup_half_state_restart_is_recoverable(tmp):
     """An exit after stage cleanup cannot leave proof-only residue blocking open."""
     scenarios = (("key", 199), ("migrate", 200), ("rotate", 201))
-    sizes = {"key": 32, "migrate": 16, "rotate": 32}
     for kind, code in scenarios:
-        case, path, lock_root, destination = _named_claim_scenario(tmp, kind)
-        proof = _mod()._ConnectorLogWriter._named_claim_proof_path(destination)
-        stage = _mod()._ConnectorLogWriter._named_claim_staging_path(destination)
+        case, path, lock_root, proof, stage = _named_claim_scenario(tmp, kind)
         _run_child(_cleanup_interrupt_child(), path, kind, code, lock_root, stage, code=code)
         assert proof.exists(), (kind, "cleanup did not leave proof residue")
         assert not stage.exists(), (kind, "stage cleanup did not run")
+        _restarts_clean_twice(case, path, kind, lock_root, proof, stage)
 
-        for _ in range(2):
-            try:
-                restarted = _mod()._ConnectorLogWriter(
-                    path, max_bytes=sizes[kind], backup_count=1,
-                    lock_root=lock_root)
-            except (OSError, RuntimeError) as exc:
-                raise AssertionError(
-                    f"{kind} restart was blocked: {exc}") from exc
-            if kind == "rotate":
-                restarted.write("x")
-            restarted.close()
-            assert not proof.exists(), (kind, proof)
-            assert not list(lock_root.glob("*.create.*")), sorted(
-                item.name for item in lock_root.glob("*.create.*"))
-            assert not list(lock_root.glob("*.create-proof")), case
+
+def _torn_first_journal_child(kind, code, max_bytes, backup_count):
+    """Return a child which exits with `code` halfway through writing the first record of its `kind` journal."""
+    return rf'''
+real_write = os.write
+real_manifest = mod._ConnectorLogWriter._write_migration_manifest
+armed = {{"value": False}}
+def publish(self, manifest, kind="migrate", create=False):
+    if create and kind == "{kind}":
+        armed["value"] = True
+    return real_manifest(self, manifest, kind=kind, create=create)
+def partial_journal(fd, data):
+    if armed["value"]:
+        armed["value"] = False
+        real_write(fd, data[:max(1, len(data) // 2)])
+        os._exit({code})
+    return real_write(fd, data)
+mod._ConnectorLogWriter._write_migration_manifest = publish
+os.write = partial_journal
+writer = mod._ConnectorLogWriter(sys.argv[2], max_bytes={max_bytes}, backup_count={backup_count}, lock_root=sys.argv[3])
+if "{kind}" == "rotate":
+    writer.write("x")
+'''
 
 
 def test_connector_log_first_migration_journal_create_partial_restart_preserves_history(tmp):
@@ -4097,30 +4005,9 @@ def test_connector_log_first_migration_journal_create_partial_restart_preserves_
     path = case / "migration.log"
     lock_root = case / "lock-root"
     original = b"".join(f"{index:02d}\n".encode() for index in range(12))
-    seed = _mod()._ConnectorLogWriter(
-        path, max_bytes=16, backup_count=2, lock_root=lock_root)
-    seed.close()
+    _restart(path, 16, 2, lock_root=lock_root)  # the seed start
     path.write_bytes(original)
-    child = r'''
-real_write = os.write
-real_manifest = mod._ConnectorLogWriter._write_migration_manifest
-armed = {"value": False}
-def publish(self, manifest, kind="migrate", create=False):
-    if create and kind == "migrate":
-        armed["value"] = True
-    return real_manifest(self, manifest, kind=kind, create=create)
-def partial_journal(fd, data):
-    if armed["value"]:
-        armed["value"] = False
-        real_write(fd, data[:max(1, len(data) // 2)])
-        os._exit(184)
-    return real_write(fd, data)
-mod._ConnectorLogWriter._write_migration_manifest = publish
-os.write = partial_journal
-mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2,
-                        lock_root=sys.argv[3])
-'''
-    _run_child(child, path, lock_root, code=184)
+    _run_child(_torn_first_journal_child("migrate", 184, 16, 2), path, lock_root, code=184)
 
     for _ in range(4):
         _restart(path, 16, 2, lock_root=lock_root)
@@ -4139,31 +4026,9 @@ def test_connector_log_first_rotation_journal_create_partial_restart_is_bounded(
     case.mkdir()
     path = case / "rotation.log"
     lock_root = case / "lock-root"
-    seed = _mod()._ConnectorLogWriter(
-        path, max_bytes=32, backup_count=1, lock_root=lock_root)
-    seed.close()
+    _restart(path, 32, 1, lock_root=lock_root)  # the seed start
     path.write_bytes(b"A" * 31)
-    child = r'''
-real_write = os.write
-real_manifest = mod._ConnectorLogWriter._write_migration_manifest
-armed = {"value": False}
-def publish(self, manifest, kind="migrate", create=False):
-    if create and kind == "rotate":
-        armed["value"] = True
-    return real_manifest(self, manifest, kind=kind, create=create)
-def partial_journal(fd, data):
-    if armed["value"]:
-        armed["value"] = False
-        real_write(fd, data[:max(1, len(data) // 2)])
-        os._exit(185)
-    return real_write(fd, data)
-mod._ConnectorLogWriter._write_migration_manifest = publish
-os.write = partial_journal
-writer = mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1,
-                                 lock_root=sys.argv[3])
-writer.write("x")
-'''
-    _run_child(child, path, lock_root, code=185)
+    _run_child(_torn_first_journal_child("rotate", 185, 32, 1), path, lock_root, code=185)
 
     for _ in range(3):
         restarted = _mod()._ConnectorLogWriter(
