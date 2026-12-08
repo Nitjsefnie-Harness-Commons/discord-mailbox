@@ -176,7 +176,8 @@ def test_startup_and_register_act_only_on_the_entry_the_bot_wrote_about_itself(t
             ([_msg(3, BOT, own + "\n\nnewer"), _msg(2, BOT, other), _msg(1, BOT, own)], None, 3),
             ([_msg(9, BOT, own), _msg(2, BOT, f"**old-name** · <@{BOT}>")], 9, 2),
             ([_msg(2, BOT, own), _msg(1, MALLORY, f"**dir-test** · <@{MALLORY}>")], None, 2),  # an older account holds its name
-            ([_msg(3, PROBE, own), _msg(2, BOT, other), _msg(1, BOT, note)], None, None)):  # another account's entry about the bot
+            ([_msg(3, PROBE, own), _msg(2, BOT, other), _msg(1, BOT, note)], None, None),  # another account's entry about the bot
+            ([_msg(4, BOT, f"dir-test · <@{BOT}>")], None, 4)):                    # its own entry without the bold name
         client, _ = _run(tmp, entries, script)
         got = (client.started, client.responses["register"]["action"], client.directory.edits, client.directory.sent)
         assert got == (((1, 0), "edited", [(edited, content)], []) if edited else ((2, 1), "created", [], [content])), (edited, got)
