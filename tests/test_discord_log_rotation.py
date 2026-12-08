@@ -1117,8 +1117,7 @@ def test_connector_log_migration_refuses_live_in_place_destination_swap(tmp):
 
 def test_connector_log_rotation_refuses_live_atomic_destination_swap(tmp):
     """Rotation never replaces a backup rebound after staging validation."""
-    m = _mod()
-    path = Path(tmp) / "rotation-live-atomic.log"
+    m, path = _mod(), Path(tmp) / "rotation-live-atomic.log"
     path.write_bytes(b"A" * 31)
     destination = path.with_name("rotation-live-atomic.log.1")
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
