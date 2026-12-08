@@ -51,20 +51,26 @@ other type on such a scope.
   pull request that changes the gate. A commit on main has no `ci-gate` check
   run or status, and the publisher's own runs are `workflow_run` runs, whose
   checks `tag.yml` does not count.
-- `ci-gate-publish.yml`'s job is `publish`, never `ci-gate`: a `workflow_run`
-  job skipped by its `if:` still publishes a check named after it, on main's
-  head. Its concurrency group is the pull request head's SHA, without
+- `ci-gate-publish.yml`'s job is `publish`, never `ci-gate`: every `publish`
+  run's check run, skipped or not, lands on main's head commit, since a
+  `workflow_run` run belongs to the default branch. `tag.yml` and
+  `release.yml` count only `push` and `pull_request` runs, so they ignore
+  them. Its concurrency group is the pull request head's SHA, without
   `cancel-in-progress`: a newer pending run replaces an older one and reads
   fresher state, and no run is cancelled between its read and its write.
-  Each run reads the head's runs once, so a head left on `pending` after its
-  last covered run finished is settled by re-running the latest
-  `ci gate publish` run for that head.
+  Each run reads the head's runs once, so a status left `pending` after the
+  last covered run finished, an `error`, or a `failure` read while a covered
+  run's re-run was starting is settled by re-running the `ci gate publish`
+  run that the status's Details link names.
 - Main's `ci-gate-publish.yml` and `COVERED` judge every pull request,
   including one that changes the gate, whose own `ci-gate.yml` check must also
-  pass. A change that drops, renames or moves a covered workflow therefore
-  lands in two pull requests: the first removes it from `COVERED` in
-  `scripts/ci/ci_gate.py` and from the publisher's `workflows:`, and the second
-  changes the workflow file.
+  pass. Dropping a covered workflow from the gate is one pull request that
+  removes it from `COVERED` in `scripts/ci/ci_gate.py` and from the
+  publisher's `workflows:`; deleting its file waits for a later one, once
+  main no longer waits on it. Renaming or moving one, including a change to
+  its `name:` alone (the publisher matches workflows by name), takes two: the
+  first removes it from `COVERED` and `workflows:`, and the second changes the
+  workflow file and adds it back to both under its new path and `name:`.
 - `size-baseline.yml` holds both the merge-conflict marker check and the
   gate-freshness check, in one required job.
 
