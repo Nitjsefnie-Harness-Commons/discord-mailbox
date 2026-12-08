@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A rotation or migration journal a crash left never blocks a later start."""
 import contextlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -84,50 +85,65 @@ def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_disc
 
 def _freed_inode_comes_next(directory, inode):
     """Hold each lower free inode number until `inode` comes back, then free it for the next create."""
-    for n in range(64):
-        (probe := directory / f"probe-{n}").touch()
-        if probe.stat().st_ino == inode:
-            probe.unlink()
-            return True
-    return False
+    held = next((probe for n in range(1024) if ((probe := directory / f"probe-{n}").touch(), probe.stat().st_ino)[1] == inode), None)
+    return held is not None and not held.unlink()
 
 
 def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing(tmp):
-    """After the README's erasure a new log, there or elsewhere, can get the crashed inode number."""
-    m = _mod()
-    for mode, at, where in (("bg", "record", "."), ("bg", ".1", "."), ("migrate", ".2", "."), ("bg", "record", "away"), ("bg", "record", "back")):
-        for reuse in ("the filesystem", "a model"):  # where no new file got the number back
-            path = _crashed(Path(tmp) / f"{mode}{at}{where}-{reuse}", at, mode)
-            target, keep, inode = path.parent / where / "connector.log", path.with_name("keep"), path.stat().st_ino
-            target.parent.mkdir(exist_ok=True)
-            if reuse == "a model":
-                os.link(path, keep)
-            for slot in path.parent.glob("connector.log*" if where == "." else "*connector.log*"):
-                slot.unlink()
-            if where == "back":  # any file put at the crashed log's own path
-                path.write_bytes(b"BACK\n")
-            left = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
-            if reuse == "a model":  # the start's exclusive create gets the crashed inode, empty
-                keep.write_bytes(b"")
-            elif not _freed_inode_comes_next(target.parent, inode):
-                continue
+    """After the README's erasure a new log, there or elsewhere, made by the start or not, can get the crashed inode number."""
+    m, ran = _mod(), set()
+    rows = (("bg", "record", "."), ("bg", ".1", "."), ("bg", "torn", "."), ("sync", ".2", "."), ("migrate", ".2", "."), ("bg", "record", "away"), ("bg", "record", "back"), ("bg", "torn", "back"), ("migrate", ".2", "back"))
+    for (mode, at, where), reuse in ((row, reuse) for row in rows for reuse in ("the filesystem", "a model", "another program")):
+        if reuse == "a model" and (mode, at, where, "the filesystem") in ran:  # a model only where the start's create got no number back
+            continue
+        path = _crashed(Path(tmp) / f"{mode}{at}{where}-{reuse}", at, mode)
+        target, keep, inode = path.with_name("connector.log" if where == "." else f"{where}.log"), path.with_name("keep"), path.stat().st_ino
+        if at == "torn":  # superseded, so its tail is written back
+            _ = os.replace(path, aside := path.with_name("aside")), _rotate(path), os.replace(aside, path)
+        _ = reuse == "a model" and os.link(path, keep)
+        if where == "back":  # any file at the crashed path, renamed in: its number stays free
+            _rebind(path, b"" if at == "torn" else b"BACK\n")
+        _ = [slot.unlink() for slot in path.parent.glob("connector.log*" if where == "." else "*connector.log*") if slot != path or where != "back"]
+        left = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
+        if reuse == "a model":  # the start's exclusive create gets the crashed inode, empty
+            keep.write_bytes(b"")
+        elif not _freed_inode_comes_next(target.parent, inode):
+            continue
+        elif reuse == "another program":  # an empty file it creates takes the number
+            target.touch()
 
-            def create(file, flags, *args, keep=keep, target=target, real_open=os.open, **kwargs):
-                if flags & os.O_EXCL and keep.exists() and Path(file) == target:
-                    os.replace(keep, file)
-                    flags &= ~os.O_EXCL
-                return real_open(file, flags, *args, **kwargs)
-            with _patched(m.os, open=create):
-                writer = m._ConnectorLogWriter(target, max_bytes=LIMIT, backup_count=2)
-            with contextlib.closing(writer):
-                digest = writer._identity_digest
-                writer.write("fresh")
-            if target.stat().st_ino == inode:
-                break
-        assert target.stat().st_ino == inode, f"the new log did not take the crashed inode number by {reuse}"
-        _restart(target, LIMIT, 2)
-        now = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
-        assert target.read_bytes() == b"fresh\n" and not _journals(m._ConnectorOwnership._IDENTITY_LOCK_ROOT, digest) and now == left, (mode, at, where, reuse)
+        def create(file, flags, *args, keep=keep, target=target, real_open=os.open, **kwargs):
+            if flags & os.O_EXCL and keep.exists() and Path(file) == target:
+                os.replace(keep, file)
+                flags &= ~os.O_EXCL
+            return real_open(file, flags, *args, **kwargs)
+        with _patched(m.os, open=create):
+            writer = m._ConnectorLogWriter(target, max_bytes=LIMIT, backup_count=2)
+        with contextlib.closing(writer):
+            digest = writer._identity_digest
+            writer.write("fresh")
+        if target.stat().st_ino == inode:
+            ran.add((mode, at, where, reuse))
+            _restart(target, LIMIT, 2)
+            now = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
+            assert target.read_bytes() == b"fresh\n" and not _journals(m._ConnectorOwnership._IDENTITY_LOCK_ROOT, digest) and now == left, (mode, at, where, reuse)
+    # Where no freed number comes back here (not ext4) no other program's file can take it.
+    assert all({row + (reuse,) for reuse in ("the filesystem", "a model")} & ran and (row + ("another program",) in ran or {r[3] for r in ran} == {"a model"}) for row in rows), sorted(ran)
+
+
+def test_a_journal_is_dropped_only_for_a_file_born_after_its_own_or_of_another_generation(tmp):
+    """The crashed file recovers unless its journal records an earlier birth or another generation."""
+    for index, edit in enumerate(("same", "old", "unknown", "earlier", "later", "generation")):
+        path = _crashed(Path(tmp) / str(index), "torn", "bg")
+        journal = next(_mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.rotate.json"))
+        first, rest = journal.read_bytes().split(b"\n", 1)
+        born, generation = (record := json.loads(first)).pop("birth")
+        assert born is not None or not (hasattr(os, "statx") or hasattr(os.stat_result, "st_birthtime")), "a recorded birth time"
+        if edit in ("earlier", "later") and born is None or edit == "generation" and generation is None:
+            edit = "same"  # what this platform or file system does not record
+        birth = {"old": None, "unknown": [None, None], "earlier": [born and born + 1, generation], "later": [born and born - 1, generation]}.get(edit, [born, generation if edit != "generation" else generation ^ 1])
+        _ = journal.write_bytes(json.dumps(record if birth is None else {**record, "birth": birth}).encode() + b"\n" + rest), _restart(path, LIMIT, 2)
+        assert path.read_bytes() == (b"" if edit in ("later", "generation") else b"crash 0\ncrash 1\n") and not _journals(journal.parent), (edit, path.read_bytes())
 
 
 def test_a_crashed_log_moved_before_its_next_start_keeps_its_journal_until_it_returns(tmp):

@@ -1,8 +1,11 @@
 """Connector log journals no start can finish."""
 # pylint: disable=no-member
+import contextlib
 import json
 import os
 import stat
+import struct
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +13,7 @@ from typing import Any
 class _StaleJournals:
 
     def _settle_stale_journals(self: Any, own: tuple) -> None:
-        """Drop this file's journals if the start made it; mark others' superseded."""
+        """Drop this file's journals if it is not theirs; mark others' superseded."""
         created, self._owner.created = self._owner.created, False
         root = own[0].parent
         with os.scandir(root) as entries:
@@ -19,15 +22,39 @@ class _StaleJournals:
             if journal.name not in found:
                 if f'{journal.stem}.superseded' in found:
                     (root / f'{journal.stem}.superseded').unlink(missing_ok=True)
-            elif created:  # only then: a moved log looks like a reused number
+            elif created or self._reissued(self._recorded(journal)[1]):
                 self._drop_journal(journal)
         for name in found.difference(journal.name for journal in own):
-            if name.endswith('.json') and self._recorded_log(root / name) == self._path:
+            if name.endswith('.json') and self._recorded(root / name)[0] == self._path:
                 (root / name).with_suffix('.superseded').touch(0o600)
                 self._fsync_directory(root)
 
     @staticmethod
-    def _recorded_log(journal: Path) -> Path | None:
+    def _file_birth(fd: int, stat_result: os.stat_result) -> list:
+        """[birth time, inode generation], None where unknown."""
+        born, generation = getattr(stat_result, 'st_birthtime', None), None
+        if sys.platform.startswith('linux'):
+            with contextlib.suppress(OSError, AttributeError):
+                born = os.statx(fd, os.STATX_BTIME).stx_btime
+            if os.uname().machine in ('x86_64', 'aarch64'):  # where this is FS_IOC_GETVERSION
+                import fcntl
+                with contextlib.suppress(OSError):
+                    request = 0x80007601 | struct.calcsize('l') << 16
+                    generation = struct.unpack('i', fcntl.ioctl(fd, request, bytes(8))[:4])[0]
+        return [born, generation]
+
+    def _reissued(self: Any, recorded: Any) -> bool:
+        """Born after the recorded file or of another generation: not that file."""
+        try:
+            (born, generation), (now_born, now_generation) = recorded, self._owner.birth
+            return ((None not in (born, now_born) and now_born > born) or
+                    (None not in (generation, now_generation) and now_generation != generation))
+        except (TypeError, ValueError):
+            return False
+
+    @staticmethod
+    def _recorded(journal: Path) -> tuple:
+        """The log path and birth in a journal's first record."""
         try:
             fd = os.open(journal, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0) |
                          getattr(os, 'O_BINARY', 0))
@@ -36,9 +63,9 @@ class _StaleJournals:
             finally:
                 os.close(fd)
             first = json.loads(head.split(b'\n', 1)[0])
-            return Path(first['root'], first['log_name'])
+            return Path(first['root'], first['log_name']), first.get('birth')
         except (OSError, ValueError, KeyError, TypeError):
-            return None
+            return None, None
 
     def _drop_journal(self: Any, journal: Path) -> None:
         """Remove a journal and its marker from the lock root."""

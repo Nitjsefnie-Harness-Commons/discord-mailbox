@@ -134,7 +134,7 @@ class _ConnectorOwnership:
         self._path_lock_paths = []
         self._identity_handle = None
         self._identity_path = None
-        self.identity = self.identity_token = None
+        self.identity = self.identity_token = self.birth = None
         self.created = False  # the start made the active: a journal at its reused inode number is not its own
         self._stable_identities = {}
         self.path = self.target.parent / f'.{self.target.name}.lock'
@@ -469,8 +469,8 @@ class _ConnectorOwnership:
                 fd, self.created = os.open(self.target, flags | os.O_CREAT | os.O_EXCL, 0o600), True
             except FileExistsError:
                 fd, self.created = os.open(self.target, flags | os.O_APPEND), False
-            try:
-                stat_result = os.fstat(fd)
+            try:  # birth tells this file from a later one given its number
+                self.birth = _StaleJournals._file_birth(fd, stat_result := os.fstat(fd))
             finally:
                 os.close(fd)
             device = getattr(stat_result, 'st_dev', None)
@@ -3167,8 +3167,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         stale file at that legacy pathname is therefore never adopted or
         removed based on JSON-shaped contents.
         """
-        payload = (json.dumps(manifest, sort_keys=True, separators=(',', ':'))
-                   .encode('utf-8') + b'\n')
+        payload = (json.dumps({**manifest, 'birth': self._owner.birth} if create else manifest,
+                              sort_keys=True, separators=(',', ':')).encode('utf-8') + b'\n')
         journal = (self._migration_manifest_path() if kind == 'migrate'
                    else self._rotation_manifest_path())
         self._owner._ensure_secure_lock_root(self._owner.lock_root)
