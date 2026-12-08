@@ -463,12 +463,12 @@ class _ConnectorOwnership:
 
     def _probe_identity(self):
         """Stat without locking/opening the active inode for writes; ``created`` if this call made it."""
-        flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_BINARY', 0)
+        flags = os.O_RDWR | getattr(os, 'O_BINARY', 0)
         try:
             try:  # an exclusive create first, so ``created`` cannot name a file put there meanwhile
-                fd, self.created = os.open(self.target, flags | os.O_EXCL, 0o666), True
+                fd, self.created = os.open(self.target, flags | os.O_CREAT | os.O_EXCL, 0o600), True
             except FileExistsError:
-                fd, self.created = os.open(self.target, flags | os.O_APPEND, 0o666), False
+                fd, self.created = os.open(self.target, flags | os.O_APPEND), False
             try:
                 stat_result = os.fstat(fd)
             finally:
