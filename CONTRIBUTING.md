@@ -35,9 +35,10 @@ other type on such a scope.
   through the ratchet. Outside the suite matrix in `tests.yml` (3.14 and 3.15),
   every other job that sets up a Python, with `setup-python` or
   `dependency-audit`'s `python-version`, sets up 3.15. A job whose steps or
-  actions call `python3`, such as `tag.yml`, `ci-gate.yml`, `size-baseline.yml`,
-  `secrets.yml` and the CodeQL analysis, sets one up rather than use the one the
-  runner image ships, which changes with the image.
+  actions call `python3`, such as `tag.yml`, `ci-gate.yml`,
+  `ci-gate-publish.yml`, `size-baseline.yml`, `secrets.yml` and the CodeQL
+  analysis, sets one up rather than use the one the runner image ships, which
+  changes with the image.
 - `release.yml` attaches no provenance attestation. Only its `publish` job
   holds a write token and it runs no third-party code; attesting needs
   `id-token: write`, `attestations: write` and a third-party action in
@@ -46,6 +47,11 @@ other type on such a scope.
 - `tag.yml` waits on every other check run of the commit rather than on one
   aggregate, because `ci-gate.yml` runs on `pull_request` only: a commit on
   main has no `ci-gate` check run.
+- `ci-gate-publish.yml`'s job is `publish`, never `ci-gate`: a `workflow_run`
+  job skipped by its `if:` still publishes a check named after it, on main's
+  head. Its concurrency group is the pull request head's SHA, without
+  `cancel-in-progress`: a newer pending run replaces an older one and reads
+  fresher state, and no run is cancelled between its read and its write.
 - `size-baseline.yml` holds both the merge-conflict marker check and the
   gate-freshness check, in one required job.
 
