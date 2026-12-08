@@ -2,7 +2,7 @@ name: ci gate publish
 
 on:
   workflow_run:  # zizmor: ignore[dangerous-triggers]
-    # Runs no pull-request code, reads only the head SHA and run ids; the token reads Actions, writes statuses.
+    # Runs no pull-request code, reads only event run fields; the token reads Actions and contents, writes statuses.
     workflows: [tests, lint, types, audit, codeql, actionlint, secrets, perf]
     types: [completed]
 
