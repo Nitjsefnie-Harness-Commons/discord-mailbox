@@ -91,8 +91,8 @@ def verdict(runs, jobs):
     return final, failures
 
 
-def report(runs, jobs, failures, note):
-    lines = [f"## ci-gate: {'red' if failures else 'green'}", '', note, *(f'- {failure}' for failure in failures),
+def report(runs, jobs, failures, note, heading=None):
+    lines = [f"## ci-gate: {heading or ('red' if failures else 'green')}", '', note, *(f'- {failure}' for failure in failures),
              '', '| workflow | run | job | conclusion |', '| --- | --- | --- | --- |']
     for path in COVERED:
         run = runs.get(path)
@@ -168,7 +168,7 @@ def publish():
     except (GateError, KeyError, TypeError) as error:
         state, description = 'error', 'The Actions API read failed.'
         note, failures = description, [*failures, f'Actions API: {error!r}']
-    report(runs, jobs, failures, note)
+    report(runs, jobs, failures, note, state)
     try:
         gh(['api', '-X', 'POST', f'repos/{repo}/statuses/{sha}', '-f', f'state={state}', '-f', 'context=ci-gate',
             '-f', f'description={description}', '-f', f'target_url={url}'], 'the status write')
