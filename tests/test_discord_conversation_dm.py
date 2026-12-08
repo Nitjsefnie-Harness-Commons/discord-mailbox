@@ -25,7 +25,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _util  # noqa: E402
 
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
-LOCK_ROOT_ENV = "DISCORD_MB_TEST_LOCK_ROOT"
 
 BOT_ID = 910000000000000001
 ALICE_ID = 910000000000000002
@@ -134,7 +133,7 @@ def _run(c, discord, tmp, world, requests):
     root = Path(tmp)
     state = root / "state"
     in_dir, out_dir = state / "in", state / "out"
-    for d in (in_dir, out_dir, root / "msgs", root / "locks"):
+    for d in (in_dir, out_dir, root / "msgs"):
         d.mkdir(parents=True, exist_ok=True)
     guild = types.SimpleNamespace(
         id=1, name="guild", roles=[],
@@ -192,7 +191,6 @@ def _run(c, discord, tmp, world, requests):
     from discord_mb_lib import _directory
     saved = {n: getattr(c, n) for n in _SWAPPED}
     saved_client, saved_interval = discord.Client, _directory.MISS_REFRESH_INTERVAL
-    saved_env = os.environ.get(LOCK_ROOT_ENV)
     try:
         # Every lookup miss here comes after the startup scan's interval has passed.
         _directory.MISS_REFRESH_INTERVAL = 0
@@ -204,18 +202,13 @@ def _run(c, discord, tmp, world, requests):
         c.meta_in_dir = lambda identity: in_dir
         c.meta_out_dir = lambda identity: out_dir
         discord.Client = Client
-        os.environ[LOCK_ROOT_ENV] = str(root / "locks")
-        with contextlib.redirect_stderr(io.StringIO()):    # its log is in connector.log
+        with _util.lock_root(c, root / "locks"), contextlib.redirect_stderr(io.StringIO()):    # its log is in connector.log
             c.connector_main("dm-test", claude_pid=os.getpid(), token="unused",
                              log_path=root / "connector.log", flavor="claude")
     finally:
         for n, v in saved.items():
             setattr(c, n, v)
         discord.Client, _directory.MISS_REFRESH_INTERVAL = saved_client, saved_interval
-        if saved_env is None:
-            os.environ.pop(LOCK_ROOT_ENV, None)
-        else:
-            os.environ[LOCK_ROOT_ENV] = saved_env
     return responses
 
 
