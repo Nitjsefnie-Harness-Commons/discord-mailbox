@@ -21,16 +21,20 @@ class _RotationRecovery:
 
         A background rotation syncs its renames only after its swap: they persist in order
         only where metadata commits in order (ext4). Elsewhere a crash loses at most one backup
-        and refuses nothing, as the prefix is staged first.
+        and refuses nothing, as the prefix is staged first. One marked ``superseded`` that the
+        slots cannot finish is dropped, writing no slot.
         """
         journal = self._rotation_manifest_path()
-        sidecar = self._rotation_sidecar(journal)
+        sidecar, superseded = self._rotation_sidecar(journal), journal.with_suffix('.superseded')
+        self._recovering_created, self._owner.created = self._owner.created, False  # only the start's
+        self._supersede_other_journals(journal)
         if not journal.exists():
             # Without a durable journal there is no ownership proof for any
             # staged pathname. Never sweep similarly named user files from
             # the log directory.
             self._cleanup_journal_temp(journal, 'rotate')
             sidecar.unlink(missing_ok=True)
+            superseded.unlink(missing_ok=True)
             return
         manifest, root, log_name = self._journal_manifest(journal, 'rotate')
         plan = None
@@ -44,6 +48,12 @@ class _RotationRecovery:
         except (KeyError, TypeError, ValueError) as exc:
             raise RuntimeError(
                 f'cannot recover connector log journal {journal}: {exc}') from exc
+        except RuntimeError:
+            if not superseded.exists():
+                raise
+            active = self._rotation_entries(manifest, root, log_name)[-1]
+            if self._sha256_bytes(active['destination'].read_bytes()[:active['cut']]) == active['prefix_sha256']:
+                self._cleanup_preparing_temps(manifest, root, 'rotate', log_name)
         if plan is not None:
             self._apply_rotation(plan)
             self._adopt_rotated_identities(
@@ -53,6 +63,19 @@ class _RotationRecovery:
         self._fsync_directory(root)
         self._fsync_directory(journal.parent)
         sidecar.unlink(missing_ok=True)  # a marker never outlives its record
+        superseded.unlink(missing_ok=True)
+
+    def _supersede_other_journals(self: Any, own: Path) -> None:
+        """Mark each journal another file left for this log superseded."""
+        for other in own.parent.glob('*.rotate.json'):
+            try:
+                first = json.loads(other.read_bytes().split(b'\n', 1)[0])
+                ours = Path(first['root'], first['log_name']) == self._path
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if ours and other != own:
+                other.with_suffix('.superseded').touch(0o600)
+                self._fsync_directory(own.parent)
 
     @staticmethod
     def _rotation_record(manifest: dict, sidecar: Path) -> dict:
@@ -232,7 +255,9 @@ class _RotationRecovery:
                 exact = (data[cut:] == tail and len(data) == cut + len(tail) and
                          self._sha256_bytes(data[:cut]) == entry['prefix_sha256'])
                 whole = exact and holds_prefix
-                if data == tail:
+                if self._recovering_created:
+                    outcome = 'keep'
+                elif data == tail:
                     outcome = 'complete'
                 elif not swapped and (whole or (entry['v5'] and holds_prefix and tail.startswith(data))):
                     # Or a crash inside the tail's in-place write.
