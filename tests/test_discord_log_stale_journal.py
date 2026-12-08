@@ -20,8 +20,9 @@ if sys.argv[4] == "bg":
     W._publish_in_place = staticmethod(lambda path, temporary, *args, **kwargs: real_publish(path, temporary, *args, **kwargs) if temporary or sys.argv[3] != "torn" else (open(path, "r+b").truncate(0), os._exit(178)))
 os.replace = lambda source, destination, **kwargs: (real_replace(source, destination, **kwargs), os.fspath(destination).endswith(sys.argv[3]) and os._exit(178))
 writer = W(sys.argv[2], max_bytes=32, backup_count=2)
-for i in range(9):
-    writer.write(f"crash {i}")
+with writer._thread_lock:  # a swap takes this lock, so whichever thread swaps does it after "crash 1": a torn tail is both lines
+    _ = [writer.write(f"crash {i}") for i in range(2)]
+_ = [writer.write(f"crash {i}") for i in range(2, 9)]
 '''
 
 
@@ -132,8 +133,7 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
 def test_a_crashed_log_moved_before_its_next_start_keeps_its_journal_until_it_returns(tmp):
     """A torn rotation's tail is only in the .swap record: a start at the moved file's path refuses, writing nothing."""
     lock_root, path, moved = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, _crashed(Path(tmp), "torn", "bg"), Path(tmp) / "b" / "connector.log"
-    moved.parent.mkdir()
-    os.replace(path, moved)
+    _ = moved.parent.mkdir(), os.replace(path, moved)
     journals, slots = sorted(_journals(lock_root)), [p.read_bytes() for p in _window(path)]
     with _refuses("a start at the moved file's path dropped its journal", OSError):
         _restart(moved, LIMIT, 2)
