@@ -20,7 +20,7 @@ if sys.argv[4] == "bg":
     W._publish_in_place = staticmethod(lambda path, temporary, *args, **kwargs: real_publish(path, temporary, *args, **kwargs) if temporary or sys.argv[3] != "torn" else (open(path, "r+b").truncate(0), os._exit(178)))
 os.replace = lambda source, destination, **kwargs: (real_replace(source, destination, **kwargs), os.fspath(destination).endswith(sys.argv[3]) and os._exit(178))
 writer = W(sys.argv[2], max_bytes=32, backup_count=2)
-with writer._thread_lock:  # a swap takes this lock, so whichever thread swaps does it after "crash 1": a torn tail is both lines
+with writer._thread_lock:  # a swap takes this lock and "crash 1" keeps the active within max_bytes (24 + 8 = 32), so the swap comes after it: a torn tail is both lines
     _ = [writer.write(f"crash {i}") for i in range(2)]
 _ = [writer.write(f"crash {i}") for i in range(2, 9)]
 '''
