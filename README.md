@@ -430,12 +430,13 @@ the newest unpinned entry the connector wrote there that mentions its own
 account, and posts a new one when there is none; an entry the connector wrote
 for another user, or a message that is no entry, is left as it is. Startup
 posts an entry only when the connector has no entry about itself. The
-connector reads the channel at startup; a name it cannot resolve rereads it only when the last completed
-read is at least 15 seconds old. A `send` or `send --dm` to a name registered
-within that window is kept in the outbox and retried every second until the
-window passes, then dropped as unknown if the reread still misses; `send --wait`,
-`conversation --dm` and a `move` to a DM answer an unknown-identity error, so a
-name registered in the last 15 seconds may need a retry for those.
+connector reads the channel at startup; a name it cannot resolve rereads it
+only when the last completed read is at least 15 seconds old. A `send` or
+`send --dm` to a name registered within that window is kept in the outbox and
+retried every second until the window passes, then dropped as unknown if the
+reread still misses; `send --wait`, `conversation --dm` and a `move` to a DM
+answer an unknown-identity error, so a name registered in the last 15 seconds
+may need a retry for those.
 
 ## Conversation
 
