@@ -46,7 +46,7 @@ other type on such a scope.
   integrity record.
 - `tag.yml` waits on every other check run of the commit rather than on one
   aggregate, because `ci-gate` is published for pull request heads only:
-  `ci-gate-publish.yml` posts it as a commit status each time a covered
+  `ci-gate-publish.yml` posts it as a commit status after a covered
   workflow's `pull_request` run completes, and `ci-gate.yml` runs only on a
   pull request that changes the gate. A commit on main has no `ci-gate` check
   run or status, and the publisher's own runs are `workflow_run` runs, whose
@@ -56,6 +56,15 @@ other type on such a scope.
   head. Its concurrency group is the pull request head's SHA, without
   `cancel-in-progress`: a newer pending run replaces an older one and reads
   fresher state, and no run is cancelled between its read and its write.
+  Each run reads the head's runs once, so a head left on `pending` after its
+  last covered run finished is settled by re-running the latest
+  `ci gate publish` run for that head.
+- Main's `ci-gate-publish.yml` and `COVERED` judge every pull request,
+  including one that changes the gate, whose own `ci-gate.yml` check must also
+  pass. A change that drops, renames or moves a covered workflow therefore
+  lands in two pull requests: the first removes it from `COVERED` in
+  `scripts/ci/ci_gate.py` and from the publisher's `workflows:`, and the second
+  changes the workflow file.
 - `size-baseline.yml` holds both the merge-conflict marker check and the
   gate-freshness check, in one required job.
 
