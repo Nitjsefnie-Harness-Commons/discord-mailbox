@@ -37,8 +37,7 @@ def _crashed(case, at, mode):
 
 def _rotate(path, lines=9):
     with contextlib.closing(_mod()._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2)) as writer:
-        for i in range(lines):
-            writer.write(f"other {i}")
+        _ = [writer.write(f"other {i}") for i in range(lines)]
 
 
 def _journals(lock_root, digest=""):
@@ -48,7 +47,7 @@ def _journals(lock_root, digest=""):
 def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_discarded(tmp):
     """Moved aside, another file logged to, then put back: it starts, writing no slot."""
     lock_root = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    rows = (("sync", ".2", False), ("sync", ".2", True), ("sync", ".1", False), ("bg", "record", False), ("bg", ".1", False), ("migrate", ".2", False), ("migrate", ".2", False, "idle"))
+    rows = (("sync", ".2", False), ("sync", ".2", True), ("sync", ".1", False), ("bg", "record", False), ("bg", ".1", False), ("bg", "torn", False), ("migrate", ".2", False), ("migrate", ".2", False, "idle"))
     for mode, at, edited, *idle in rows:
         path = _crashed(Path(tmp) / f"{mode}{at}-{edited}{idle}", at, mode)
         aside, temps = path.with_name("aside"), _hidden(path.parent)
@@ -56,22 +55,19 @@ def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_disc
         _rotate(path, 0 if idle else 9)  # idle: moves no slot
         if edited:  # the staged copy is then the only one
             aside.write_bytes(b"EDITED\n")
-        before = [aside.read_bytes(), *(p.read_bytes() for p in _window(path)[1:])]
-        os.replace(path, path.with_name("other.log"))
-        os.replace(aside, path)
+        before = [b"crash 0\ncrash 1\n" if at == "torn" else aside.read_bytes(), *(p.read_bytes() for p in _window(path)[1:])]  # torn: the tail written back
+        _ = os.replace(path, path.with_name("other.log")), os.replace(aside, path)
         with contextlib.closing(_mod()._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2)) as writer:
             # A crashed migration leaves the active oversized: any start repacks it.
             assert (mode == "migrate" or [p.read_bytes() for p in _window(path)] == before) and not _journals(lock_root), (mode, at, edited, idle, _journals(lock_root))
             writer.write("back")
-            for journal in (writer._rotation_manifest_path(), writer._migration_manifest_path()):
-                journal.with_suffix(".superseded").touch()  # with no journal
+            _ = [journal.with_suffix(".superseded").touch() for journal in (writer._rotation_manifest_path(), writer._migration_manifest_path())]  # with no journal
         _restart(path, LIMIT, 2)
         assert path.read_bytes().endswith(b"back\n") and not _journals(lock_root), (mode, at, edited)
         assert _hidden(path.parent) == (temps if (edited or mode == "migrate") and not idle else []), (mode, at, edited, temps, _hidden(path.parent))
     for index, other in enumerate(("other.log", "elsewhere/connector.log")):  # another log's writer
         path = _crashed(Path(tmp) / str(index), ".2", "sync")
-        (path.parent / other).parent.mkdir(exist_ok=True)
-        _rotate(path.parent / other)
+        _ = (path.parent / other).parent.mkdir(exist_ok=True), _rotate(path.parent / other)
         _rebind(path.with_name("connector.log.1"), b"FOREIGN\n")
         with _refuses(f"{other}: a writer on another log superseded this log's journal") as caught:
             _restart(path, LIMIT, 2)
@@ -80,10 +76,8 @@ def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_disc
     path = _crashed(Path(tmp) / "turns", ".2", "sync")
     os.replace(path, aside := path.with_name("aside"))
     os.replace(_crashed(Path(tmp) / "turns", ".2", "sync"), path.with_name("second"))
-    os.replace(aside, path)
-    _rotate(path)
-    os.replace(path, aside)
-    os.replace(path.with_name("second"), path)
+    _ = os.replace(aside, path), _rotate(path)
+    _ = os.replace(path, aside), os.replace(path.with_name("second"), path)
     _restart(path, LIMIT, 2)  # refuses unless the first file's start marked this journal
 
 
@@ -144,8 +138,14 @@ def test_a_crashed_log_moved_before_its_next_start_keeps_its_journal_until_it_re
     with _refuses("a start at the moved file's path dropped its journal", OSError):
         _restart(moved, LIMIT, 2)
     assert sorted(_journals(lock_root)) == journals and journals[-1].endswith(".swap") and [moved.read_bytes(), *(p.read_bytes() for p in _window(path))] == [b"", *slots], journals
-    os.replace(moved, path)
-    _restart(path, LIMIT, 2)
+    _rotate(path)  # another file logs at the vacant path, superseding the journal; then the crashed file returns
+    _ = os.replace(path, path.with_name("other.log")), os.replace(moved, path)
+    journals, real = sorted(_journals(lock_root)), (m := _mod())._ConnectorLogWriter._classify_rotation
+    race = _patched(m._ConnectorLogWriter, _classify_rotation=lambda self, entries: (os.replace(path, moved), path.write_bytes(b""), real(self, entries))[2])
+    with race, _refuses("the start wrote the torn tail into an empty file put at the log path meanwhile") as caught:
+        m._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2)
+    assert "in-place publish" in str(caught[0]) and sorted(_journals(lock_root)) == journals and path.read_bytes() == moved.read_bytes() == b"", (caught, journals)
+    _ = os.replace(moved, path), _restart(path, LIMIT, 2)
     assert path.read_bytes() == b"crash 0\ncrash 1\n" and not _journals(lock_root), path.read_bytes()
 
 
