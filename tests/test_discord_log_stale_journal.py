@@ -10,12 +10,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _util  # noqa: E402
 from test_discord_log_rotation import LIMIT, _fixture_lock_root, _hidden, _mod, _patched, _rebind, _refuses, _restart, _run_child, _window  # noqa: E402
 
-# Exits 178 once the slot ending in argv[3] is replaced, the swap record ("record") is written, or the active is emptied ("torn").
+# Exits 178 once the slot ending in argv[3] is replaced, the swap record is written ("record"), the active is emptied ("torn") or the journal says swapped.
 CRASH_ROTATION = r'''
 W, real_replace = mod._ConnectorLogWriter, os.replace
 if sys.argv[4] == "bg":
     W._BACKGROUND_ROTATION_MIN_BYTES, W._BACKGROUND_ROTATION_HEADROOM, real_record, real_publish = 0, 16, W._write_rotation_record, W._publish_in_place
     W._write_rotation_record = lambda self, context: (real_record(self, context), sys.argv[3] == "record" and os._exit(178))
+    W._drop_rotation_journal = lambda self, journal, real=W._drop_rotation_journal: os._exit(178) if sys.argv[3] == "swapped" else real(self, journal)
     W._publish_in_place = staticmethod(lambda path, temporary, *args, **kwargs: real_publish(path, temporary, *args, **kwargs) if temporary or sys.argv[3] != "torn" else (open(path, "r+b").truncate(0), os._exit(178)))
 os.replace = lambda source, destination, **kwargs: (real_replace(source, destination, **kwargs), os.fspath(destination).endswith(sys.argv[3]) and os._exit(178))
 writer = W(sys.argv[2], max_bytes=32, backup_count=2)
@@ -29,8 +30,7 @@ def _crashed(case, at, mode):
     case.mkdir(parents=True, exist_ok=True)
     lines = [f"line {i:02d}\n".encode() for i in range(10)]  # two active lines let a background rotation start
     seed = (("connector.log", lines),) if mode == "migrate" else (("connector.log", lines[8:]), ("connector.log.1", lines[4:8]), ("connector.log.2", lines[:4]))
-    for name, data in seed:
-        (case / name).write_bytes(b"".join(data))
+    _ = [(case / name).write_bytes(b"".join(data)) for name, data in seed]
     _run_child(CRASH_ROTATION, case / "connector.log", at, mode, code=178)
     return case / "connector.log"
 
@@ -47,14 +47,14 @@ def _journals(lock_root, digest=""):
 def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_discarded(tmp):
     """Moved aside, another file logged to, then put back: it starts, writing no slot."""
     lock_root = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    rows = (("sync", ".2", False), ("sync", ".2", True), ("sync", ".1", False), ("bg", "record", False), ("bg", ".1", False), ("bg", "torn", False), ("migrate", ".2", False), ("migrate", ".2", False, "idle"))
+    rows = (("sync", ".2", None), ("sync", ".2", b"EDITED\n"), ("sync", ".1", None), ("bg", "record", None), ("bg", ".1", None), ("bg", "torn", None), ("bg", "swapped", b""), ("migrate", ".2", None), ("migrate", ".2", None, "idle"))
     for mode, at, edited, *idle in rows:
-        path = _crashed(Path(tmp) / f"{mode}{at}-{edited}{idle}", at, mode)
+        path = _crashed(Path(tmp) / f"{mode}{at}-{edited is None}{idle}", at, mode)
         aside, temps = path.with_name("aside"), _hidden(path.parent)
         os.replace(path, aside)
         _rotate(path, 0 if idle else 9)  # idle: moves no slot
-        if edited:  # the staged copy is then the only one
-            aside.write_bytes(b"EDITED\n")
+        if edited is not None:  # the staged copy is then the only one; swapped: cut short after its tail was synced, not torn
+            aside.write_bytes(edited)
         before = [b"crash 0\ncrash 1\n" if at == "torn" else aside.read_bytes(), *(p.read_bytes() for p in _window(path)[1:])]  # torn: the tail written back
         _ = os.replace(path, path.with_name("other.log")), os.replace(aside, path)
         with contextlib.closing(_mod()._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2)) as writer:
