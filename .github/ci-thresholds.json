@@ -2,9 +2,9 @@
   "schema_version": 1,
   "coverage": {
     "python": {
-      "floor": 71.7,
+      "floor": 71.9,
       "gap": 1.5,
-      "measured": 73.2
+      "measured": 73.4
     }
   }
 }
