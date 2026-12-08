@@ -83,10 +83,13 @@ def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_disc
     _restart(path, LIMIT, 2)  # refuses unless the first file's start marked this journal
 
 
-def _freed_inode_comes_next(directory, inode):
-    """Hold each lower free inode number until `inode` comes back, then free it for the next create."""
-    held = next((probe for n in range(1024) if ((probe := directory / f"probe-{n}").touch(), probe.stat().st_ino)[1] == inode), None)
-    return held is not None and not held.unlink()
+def _freed_inode_comes_next(directory, inode, name=None):
+    """Hold each lower free inode number until `inode` comes back: as `name` if given, else freed for the next create."""
+    for n in range(1024):
+        if ((probe := directory / (name or f"probe-{n}")).touch(), probe.stat().st_ino)[1] == inode:
+            return name is not None or not probe.unlink()
+        _ = name and os.replace(probe, directory / f"probe-{n}")
+    return False
 
 
 def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing(tmp):
@@ -107,10 +110,8 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
         left = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
         if reuse == "a model":  # the start's exclusive create gets the crashed inode, empty
             keep.write_bytes(b"")
-        elif not _freed_inode_comes_next(target.parent, inode):
+        elif not _freed_inode_comes_next(target.parent, inode, reuse == "another program" and target.name):  # its empty file takes the number
             continue
-        elif reuse == "another program":  # an empty file it creates takes the number
-            target.touch()
 
         def create(file, flags, *args, keep=keep, target=target, real_open=os.open, **kwargs):
             if flags & os.O_EXCL and keep.exists() and Path(file) == target:
