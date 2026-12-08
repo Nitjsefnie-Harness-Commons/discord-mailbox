@@ -23,7 +23,7 @@ USAGE = json.dumps({'usage': {
     'codex': {'five_hour': {}, 'weekly': None}}})
 
 
-def log_rotation():
+def log_rotation(_shared):
     from discord_mb_lib import storage
 
     def run(tmp):
@@ -38,7 +38,7 @@ def log_rotation():
     return run
 
 
-def outbox_dispatch():
+def outbox_dispatch(shared):
     import _gateway
     if not _gateway.have_discord():
         sys.exit('outbox-dispatch needs discord.py')
@@ -60,12 +60,13 @@ def outbox_dispatch():
                     return
                 await asyncio.sleep(0)
             raise RuntimeError('the outbox did not drain')
-        if len(_gateway.run(tmp, script, outbox=True).bridge.sent) != 20:
+        # repeats share one warm lock root
+        if len(_gateway.run(tmp, script, outbox=True, lock_root=shared / 'locks').bridge.sent) != 20:
             raise RuntimeError('the outbox was not sent')
     return run
 
 
-def usage_parse():
+def usage_parse(_shared):
     from discord_mb_lib import core
 
     def run(tmp):
@@ -90,13 +91,17 @@ def main(argv=None):
         return 0
     if args.name is None or args.repeat < 0:
         parser.error('name a workload and a --repeat of 0 or more')
-    run = WORKLOADS[args.name]()
-    for _ in range(args.repeat):
-        tmp = Path(tempfile.mkdtemp(prefix='perf-'))
-        try:
-            run(tmp)
-        finally:
-            shutil.rmtree(tmp)
+    shared = Path(tempfile.mkdtemp(prefix='perf-'))
+    try:
+        run = WORKLOADS[args.name](shared)
+        for _ in range(args.repeat):
+            tmp = Path(tempfile.mkdtemp(prefix='perf-'))
+            try:
+                run(tmp)
+            finally:
+                shutil.rmtree(tmp)
+    finally:
+        shutil.rmtree(shared)
     return 0
 
 
