@@ -1,7 +1,7 @@
 """Who holds which agent-directory name, and when to rescan the channel."""
 import re
 from time import monotonic
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Container, Iterable
 
 MISS_REFRESH_INTERVAL = 15.0  # seconds a lookup miss reuses the last scan's map
 FALLBACK_PREFIX = 'user:'
@@ -39,11 +39,17 @@ class _Directory:
     def label_of(cls, identity_map: dict[str, int], user: Any) -> str:
         return cls.label_for(cls.names_held(identity_map, user.id), user)
 
-    def bind_names(self, entries: Iterable[tuple[str, int, int]]) -> dict[str, int]:
-        """(name, mentioned id, author id), oldest first -> {name: id}."""
+    def bind_names(self, entries: Iterable[tuple[str, int, int]], trusted: Container[int]) -> dict[str, int]:
+        """(name, mentioned id, author id), oldest first -> {name: id}.
+
+        An entry counts when the mentioned user or a `trusted` account wrote it;
+        the oldest counting entry for a name holds it, whoever wrote the later ones.
+        """
         held: dict[str, int] = {}
         for name, uid, author in entries:
-            if uid != author:
+            if uid != author and author not in trusted:
+                self._log(f'directory: ignoring the entry {name!r} for user {uid} '
+                          f'from user {author}: its author is not trusted')
                 continue
             if name.casefold().startswith(FALLBACK_PREFIX):
                 self._log(f'directory: ignoring the entry {name!r} for user {uid}: '
