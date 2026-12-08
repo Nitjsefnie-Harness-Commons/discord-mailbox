@@ -10,12 +10,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _util  # noqa: E402
 from test_discord_log_rotation import LIMIT, _fixture_lock_root, _hidden, _mod, _patched, _rebind, _refuses, _restart, _run_child, _window  # noqa: E402
 
-# Exits 178 once the slot ending in argv[3] is replaced, or the swap record ("record") is written.
+# Exits 178 once the slot ending in argv[3] is replaced, the swap record ("record") is written, or the active is emptied ("torn").
 CRASH_ROTATION = r'''
 W, real_replace = mod._ConnectorLogWriter, os.replace
 if sys.argv[4] == "bg":
-    W._BACKGROUND_ROTATION_MIN_BYTES, W._BACKGROUND_ROTATION_HEADROOM, real_record = 0, 16, W._write_rotation_record
+    W._BACKGROUND_ROTATION_MIN_BYTES, W._BACKGROUND_ROTATION_HEADROOM, real_record, real_publish = 0, 16, W._write_rotation_record, W._publish_in_place
     W._write_rotation_record = lambda self, context: (real_record(self, context), sys.argv[3] == "record" and os._exit(178))
+    W._publish_in_place = staticmethod(lambda path, temporary, *args, **kwargs: real_publish(path, temporary, *args, **kwargs) if temporary or sys.argv[3] != "torn" else (open(path, "r+b").truncate(0), os._exit(178)))
 os.replace = lambda source, destination, **kwargs: (real_replace(source, destination, **kwargs), os.fspath(destination).endswith(sys.argv[3]) and os._exit(178))
 writer = W(sys.argv[2], max_bytes=32, backup_count=2)
 for i in range(9):
@@ -132,6 +133,20 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
         _restart(target, LIMIT, 2)
         now = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
         assert target.read_bytes() == b"fresh\n" and not _journals(m._ConnectorOwnership._IDENTITY_LOCK_ROOT, digest) and now == left, (mode, at, where, reuse)
+
+
+def test_a_crashed_log_moved_before_its_next_start_keeps_its_journal_until_it_returns(tmp):
+    """A torn rotation's tail is only in the .swap record: a start at the moved file's path refuses, writing nothing."""
+    lock_root, path, moved = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, _crashed(Path(tmp), "torn", "bg"), Path(tmp) / "b" / "connector.log"
+    moved.parent.mkdir()
+    os.replace(path, moved)
+    journals, slots = sorted(_journals(lock_root)), [p.read_bytes() for p in _window(path)]
+    with _refuses("a start at the moved file's path dropped its journal", OSError):
+        _restart(moved, LIMIT, 2)
+    assert sorted(_journals(lock_root)) == journals and journals[-1].endswith(".swap") and [moved.read_bytes(), *(p.read_bytes() for p in _window(path))] == [b"", *slots], journals
+    os.replace(moved, path)
+    _restart(path, LIMIT, 2)
+    assert path.read_bytes() == b"crash 0\ncrash 1\n" and not _journals(lock_root), path.read_bytes()
 
 
 def test_a_failed_rotation_in_an_active_the_start_created_is_recovered(tmp):

@@ -1927,26 +1927,17 @@ def test_connector_log_windows_hardlink_aliases_share_identity_lock(tmp):
 def test_connector_log_hardlink_recovery_is_filename_order_independent(tmp):
     """Journal recovery through a hard-link alias resumes the original generation, locking aliases in either filename order."""
     original = b"".join(f"{i:02d}\n".encode() for i in range(12))
-    scenarios = (
-        ("target-to-alias", "a-target.log", "z-alias.log"),
-        ("alias-to-target", "z-alias.log", "a-target.log"),
-        ("same-name-control", "a-target.log", "a-target.log"),
-    )
+    scenarios = (("target-to-alias", "a-target.log", "z-alias.log"), ("alias-to-target", "z-alias.log", "a-target.log"), ("same-name-control", "a-target.log", "a-target.log"))
     for name, crash_name, restart_name in scenarios:
-        case = Path(tmp) / name
-        case.mkdir()
-        crash_path = case / crash_name
-        restart_path = case / restart_name
+        (case := Path(tmp) / name).mkdir()
+        crash_path, restart_path = case / crash_name, case / restart_name
         crash_path.write_bytes(original)
         if restart_path != crash_path:
             os.link(crash_path, restart_path)
-
         _run_child(_migration_crashing_after_replace(2), crash_path, code=119)
         _restart(restart_path, 16, 2)
-        slots = [crash_path.with_name(f"{crash_name}.2"),
-                 crash_path.with_name(f"{crash_name}.1"), crash_path]
-        assert b"".join(slot.read_bytes() for slot in slots if slot.exists()) == original
-        assert restart_path.read_bytes() == crash_path.read_bytes()
+        slots = [crash_path.with_name(f"{crash_name}.2"), crash_path.with_name(f"{crash_name}.1"), crash_path]
+        assert b"".join(slot.read_bytes() for slot in slots if slot.exists()) == original and restart_path.read_bytes() == crash_path.read_bytes(), name
 
 
 def test_connector_log_exact_temp_collision_is_never_adopted_or_deleted(tmp):
@@ -3811,10 +3802,8 @@ if kind == "rotate":
 
 def _named_claim_scenario(tmp, kind):
     """Seed one named-publication scenario and return the claim proof and stage paths of its fixed destination."""
-    case = Path(tmp) / f"named-claim-half-state-{kind}"
-    case.mkdir()
-    path = case / f"{kind}.log"
-    lock_root = case / "lock-root"
+    (case := Path(tmp) / f"named-claim-half-state-{kind}").mkdir()
+    path, lock_root = case / f"{kind}.log", case / "lock-root"
     if kind == "key":
         lock_root.mkdir(mode=0o700)
         lock_root.chmod(0o700)
@@ -3837,15 +3826,13 @@ def _restarts_clean_twice(case, path, kind, lock_root, proof, stage):
     """Two starts in turn each open the log, a rotate one also writing, and leave no claim residue."""
     for _ in range(2):
         try:
-            restarted = _mod()._ConnectorLogWriter(
-                path, max_bytes=16 if kind == "migrate" else 32, backup_count=1, lock_root=lock_root)
+            restarted = _mod()._ConnectorLogWriter(path, max_bytes=16 if kind == "migrate" else 32, backup_count=1, lock_root=lock_root)
         except (OSError, RuntimeError) as exc:
             raise AssertionError(f"{kind} restart was blocked: {exc}") from exc
         if kind == "rotate":
             restarted.write("x")
         restarted.close()
-        assert not proof.exists(), (kind, proof)
-        assert not stage.exists(), (kind, stage)
+        assert not proof.exists() and not stage.exists(), (kind, proof.exists(), stage.exists())
         assert not list(lock_root.glob("*.create.*")), sorted(item.name for item in lock_root.glob("*.create.*"))
         assert not list(lock_root.glob("*.create-proof")), case
 
