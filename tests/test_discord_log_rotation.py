@@ -2402,6 +2402,8 @@ def test_connector_named_fallback_partial_first_claim_is_bounded_and_reclaimed(t
     scenarios = (("key", 190), ("migrate", 191), ("rotate", 192))
     for kind, code in scenarios:
         _case, path, lock_root, proof, _stage = _named_claim_scenario(tmp, kind)
+        if kind == "key":  # the first claim of a lock root not made yet
+            lock_root.rmdir()
         _run_child(_partial_first_named_claim_child(), path, kind, code, lock_root, code=code)
 
         # The first claim is a fixed-name transaction, never a UUID family.
@@ -3346,8 +3348,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1,
 
     expected_key = None
     for _ in range(4):
-        restarted = _mod()._ConnectorLogWriter(
-            path, max_bytes=32, backup_count=1, lock_root=lock_root)
+        restarted = _mod()._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
         current_key = key_path.read_bytes()
         assert len(current_key) == 32
         if expected_key is None:
@@ -3458,8 +3459,7 @@ def test_connector_staging_key_authority_is_durable_and_matches_published_key(tm
     path = case / "connector.log"
     lock_root = case / "lock-root"
     m = _mod()
-    writer = m._ConnectorLogWriter(
-        path, max_bytes=32, backup_count=1, lock_root=lock_root)
+    writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
     key = writer._current_staging_key()
     writer.close()
 
@@ -3468,15 +3468,13 @@ def test_connector_staging_key_authority_is_durable_and_matches_published_key(tm
     assert authority.parent == lock_root, authority
     assert authority.exists(), sorted(item.name for item in lock_root.iterdir())
     if _util.POSIX_MODES:
-        assert not (authority.stat().st_mode & 0o077), oct(
-            authority.stat().st_mode)
+        assert not (authority.stat().st_mode & 0o077), oct(authority.stat().st_mode)
     assert len(key) == 32
     assert key_path.read_bytes() == key
     assert m._ConnectorLogWriter._authority_staging_key(authority) == key
 
     key_path.unlink()
-    restarted = m._ConnectorLogWriter(
-        path, max_bytes=32, backup_count=1, lock_root=lock_root)
+    restarted = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
     assert restarted._current_staging_key() == key
     restarted.close()
     assert key_path.read_bytes() == key
@@ -3496,8 +3494,7 @@ def test_connector_staging_key_authority_adopts_a_preexisting_raw_key_file(tmp):
     key_path.chmod(0o600)
 
     m = _mod()
-    writer = m._ConnectorLogWriter(
-        path, max_bytes=32, backup_count=1, lock_root=lock_root)
+    writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
     assert writer._current_staging_key() == legacy
     writer.write("legacy key still signs staged payloads\n")
     writer.close()
@@ -3533,15 +3530,12 @@ def test_connector_staging_key_authority_seeds_from_raw_key_after_torn_creation(
     m = _mod()
     legacy = bytes(range(31, 63))
     for torn in ("zero-byte", "valid-empty-database"):
-        path, lock_root, key_path = _legacy_key_lock_root(
-            Path(tmp) / f"torn-authority-{torn}", legacy)
+        path, lock_root, key_path = _legacy_key_lock_root(Path(tmp) / f"torn-authority-{torn}", legacy)
         authority = m._ConnectorLogWriter._staging_key_authority_path(key_path)
         if torn == "zero-byte":
-            os.close(os.open(str(authority),
-                             os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600))
+            os.close(os.open(str(authority), os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600))
         else:
-            os.close(os.open(str(authority),
-                             os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600))
+            os.close(os.open(str(authority), os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600))
             connection = sqlite3.connect(str(authority))
             try:
                 connection.execute(
@@ -3553,20 +3547,17 @@ def test_connector_staging_key_authority_seeds_from_raw_key_after_torn_creation(
                 connection.close()
         assert authority.exists(), torn
 
-        writer = m._ConnectorLogWriter(
-            path, max_bytes=32, backup_count=1, lock_root=lock_root)
+        writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
         assert writer._current_staging_key() == legacy, torn
         writer.close()
         assert key_path.read_bytes() == legacy, torn
-        assert m._ConnectorLogWriter._authority_staging_key(
-            authority) == legacy, torn
+        assert m._ConnectorLogWriter._authority_staging_key(authority) == legacy, torn
 
         # The raw file disappearing is the event that turns an unseeded
         # authority into a wedged deployment: the republished key must still
         # be the one every existing journal residue was signed with.
         key_path.unlink()
-        restarted = m._ConnectorLogWriter(
-            path, max_bytes=32, backup_count=1, lock_root=lock_root)
+        restarted = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
         assert restarted._current_staging_key() == legacy, torn
         restarted.close()
         assert key_path.read_bytes() == legacy, torn
@@ -3576,15 +3567,12 @@ def test_connector_staging_key_raw_file_wins_over_a_disagreeing_authority(tmp):
     """Adoption never overwrites a seeded authority, and the file still wins."""
     m = _mod()
     legacy = bytes(range(63, 95))
-    path, lock_root, key_path = _legacy_key_lock_root(
-        Path(tmp) / "authority-disagrees", legacy)
+    path, lock_root, key_path = _legacy_key_lock_root(Path(tmp) / "authority-disagrees", legacy)
     authority = m._ConnectorLogWriter._staging_key_authority_path(key_path)
-    seeded = m._ConnectorLogWriter._authority_staging_key(
-        authority, adopt=b"S" * 32)
+    seeded = m._ConnectorLogWriter._authority_staging_key(authority, adopt=b"S" * 32)
     assert seeded == b"S" * 32
 
-    writer = m._ConnectorLogWriter(
-        path, max_bytes=32, backup_count=1, lock_root=lock_root)
+    writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
     assert writer._current_staging_key() == legacy
     writer.close()
     assert key_path.read_bytes() == legacy
@@ -3635,8 +3623,7 @@ def _restart_bootstrap_twice(m, path, lock_root, key_path):
     keys = set()
     listings = []
     for _ in range(2):
-        writer = m._ConnectorLogWriter(
-            path, max_bytes=32, backup_count=1, lock_root=lock_root)
+        writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
         keys.add(writer._current_staging_key())
         writer.close()
         assert len(key_path.read_bytes()) == 32
@@ -3664,8 +3651,7 @@ def test_connector_staging_key_bootstrap_transaction_residue_recovers_twice(tmp)
     with _patched(m.os, O_TMPFILE=None):
         _key, listings = _restart_bootstrap_twice(m, path, lock_root, key_path)
     assert not proof.exists() and not stage.exists()
-    assert not list(lock_root.glob("*.create.*")), sorted(
-        item.name for item in lock_root.glob("*.create.*"))
+    assert not list(lock_root.glob("*.create.*")), sorted(item.name for item in lock_root.glob("*.create.*"))
     assert not list(lock_root.glob("*.create-proof"))
     assert listings[0] == listings[1], listings
 
@@ -3689,8 +3675,7 @@ def test_connector_staging_key_bootstrap_partial_payload_recovers_twice(tmp):
     with _patched(m.os, O_TMPFILE=None):
         key, listings = _restart_bootstrap_twice(m, path, lock_root, key_path)
     assert not payload_path.exists()
-    assert not list(lock_root.glob("*.create.*")), sorted(
-        item.name for item in lock_root.glob("*.create.*"))
+    assert not list(lock_root.glob("*.create.*")), sorted(item.name for item in lock_root.glob("*.create.*"))
     assert not list(lock_root.glob("*.create-proof"))
     assert key_path.read_bytes() == key
     assert listings[0] == listings[1], listings
@@ -3708,8 +3693,7 @@ def test_connector_staging_key_bootstrap_preserves_unauthenticated_residue(tmp):
             lock_root.mkdir(mode=0o700)
             lock_root.chmod(0o700)
             key_path = lock_root / "connector-staging.key"
-            authority = m._ConnectorLogWriter._staging_key_authority_path(
-                key_path)
+            authority = m._ConnectorLogWriter._staging_key_authority_path(key_path)
             key = m._ConnectorLogWriter._authority_staging_key(authority)
             assert len(key) == 32
             proof = m._ConnectorLogWriter._named_claim_proof_path(key_path)
@@ -3792,8 +3776,7 @@ if kind == "rotate":
             seed.close()
             path.write_bytes(b"history\n" * 8)
         else:
-            seed = _mod()._ConnectorLogWriter(
-                path, max_bytes=32, backup_count=1, lock_root=lock_root)
+            seed = _mod()._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
             journal_name = seed._rotation_manifest_path().name
             seed.close()
             path.write_bytes(b"A" * 31)
@@ -3802,8 +3785,7 @@ if kind == "rotate":
             _run_child(child, path, kind, code, lock_root, code=code)
         residue = sorted(lock_root.glob(pattern))
         assert not residue, [item.name for item in residue]
-        claim_residue = sorted(
-            item.name for item in lock_root.glob(f".{journal_name}.create.*"))
+        claim_residue = sorted(item.name for item in lock_root.glob(f".{journal_name}.create.*"))
         assert claim_residue == [
             f".{journal_name}.create.claim",
             f".{journal_name}.create.claim.tmp",
@@ -3813,16 +3795,14 @@ if kind == "rotate":
 
         if kind == "key":
             for _ in range(2):
-                restarted = _mod()._ConnectorLogWriter(
-                    path, max_bytes=32, backup_count=1, lock_root=lock_root)
+                restarted = _mod()._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
                 assert len(restarted._current_staging_key()) == 32
                 restarted.close()
             assert len((lock_root / journal_name).read_bytes()) == 32
         elif kind == "migrate":
             _restart(path, 16, 1, lock_root=lock_root)
         else:
-            restarted = _mod()._ConnectorLogWriter(
-                path, max_bytes=32, backup_count=1, lock_root=lock_root)
+            restarted = _mod()._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
             restarted.write("x")
             restarted.close()
         assert not list(lock_root.glob(f".{journal_name}.create.*"))
@@ -4011,8 +3991,7 @@ def test_connector_log_first_migration_journal_create_partial_restart_preserves_
 
     for _ in range(4):
         _restart(path, 16, 2, lock_root=lock_root)
-        slots = [path.with_name("migration.log.2"),
-                 path.with_name("migration.log.1"), path]
+        slots = [path.with_name("migration.log.2"), path.with_name("migration.log.1"), path]
         assert b"".join(slot.read_bytes() for slot in slots if slot.exists()) == original
 
     assert not list(lock_root.glob("*.migrate.json"))
@@ -4031,8 +4010,7 @@ def test_connector_log_first_rotation_journal_create_partial_restart_is_bounded(
     _run_child(_torn_first_journal_child("rotate", 185, 32, 1), path, lock_root, code=185)
 
     for _ in range(3):
-        restarted = _mod()._ConnectorLogWriter(
-            path, max_bytes=32, backup_count=1, lock_root=lock_root)
+        restarted = _mod()._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
         restarted.write("x")
         restarted.close()
         assert path.stat().st_size <= 32
