@@ -243,8 +243,7 @@ def test_patching_sys_modules_restores_only_the_named_keys(tmp):
 
 def test_connector_log_rotates_with_bounded_backups(tmp):
     """Continuous writes keep the active file plus exactly two backups."""
-    m = _mod()
-    path = Path(tmp) / "custom-connector.log"
+    m, path = _mod(), Path(tmp) / "custom-connector.log"
     writer = m._ConnectorLogWriter(path, max_bytes=96, backup_count=2)
     try:
         for i in range(80):
@@ -288,8 +287,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1).write("x" * 2
 
 def test_connector_log_is_line_buffered_and_reopens_after_rollover(tmp):
     """A write is visible immediately, including after a close/reopen cycle."""
-    m = _mod()
-    path = Path(tmp) / "connector.log"
+    m, path = _mod(), Path(tmp) / "connector.log"
     writer = m._ConnectorLogWriter(path, max_bytes=48, backup_count=2)
     writer.write("first human log line")
     assert path.read_text(encoding="utf-8") == "first human log line\n"
@@ -307,8 +305,7 @@ def test_connector_log_is_line_buffered_and_reopens_after_rollover(tmp):
 
 def test_connector_log_byte_ceiling_is_utf8_bytes_and_chunks_long_lines(tmp):
     """UTF-8 records and oversized logical lines never exceed the byte cap."""
-    m = _mod()
-    path = Path(tmp) / "utf8.log"
+    m, path = _mod(), Path(tmp) / "utf8.log"
     limit = 17
     writer = m._ConnectorLogWriter(path, max_bytes=limit, backup_count=3)
     try:
@@ -331,8 +328,7 @@ def test_connector_log_byte_ceiling_is_utf8_bytes_and_chunks_long_lines(tmp):
 
 def test_connector_log_migrates_preexisting_oversized_active_file(tmp):
     """Opening a historical oversized active log bounds it before any write."""
-    m = _mod()
-    path = Path(tmp) / "historical.log"
+    m, path = _mod(), Path(tmp) / "historical.log"
     historical = ("pré-existing status update\n" * 20).encode("utf-8")
     path.write_bytes(historical)
 
@@ -355,8 +351,7 @@ def test_connector_log_migrates_preexisting_oversized_active_file(tmp):
 
 def test_connector_log_migration_streams_history_without_whole_file_reads(tmp):
     """Migration keeps chronology while reading history in bounded chunks."""
-    m = _mod()
-    path = Path(tmp) / "streaming-history.log"
+    m, path = _mod(), Path(tmp) / "streaming-history.log"
     backup = path.with_name("streaming-history.log.1")
     backup.write_bytes(b"OLD0000\nOLD0001\n")
     path.write_bytes(b"NEW0000\nNEW0001\nNEW0002\n")
@@ -383,8 +378,7 @@ def test_connector_log_bounded_window_check_streams_instead_of_reading_whole_fil
     "is this valid UTF-8 within the ceiling", so it must not pull a whole
     ceiling-sized file (10 MiB in production) into memory to do it.
     """
-    m = _mod()
-    path = Path(tmp) / "bounded-window.log"
+    m, path = _mod(), Path(tmp) / "bounded-window.log"
     backup = path.with_name("bounded-window.log.1")
     backup.write_bytes("héritage\n".encode("utf-8"))
     path.write_bytes("courant\n".encode("utf-8"))
@@ -438,8 +432,7 @@ def test_connector_log_in_place_publish_requires_a_verified_staged_payload(tmp):
 
 def test_connector_log_append_retries_short_writes(tmp):
     """A short file write is completed before accounting the record."""
-    m = _mod()
-    path = Path(tmp) / "short-write.log"
+    m, path = _mod(), Path(tmp) / "short-write.log"
     writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
     written = bytearray()
 
@@ -463,8 +456,7 @@ def test_connector_log_append_retries_short_writes(tmp):
 
 def test_connector_log_append_rejects_zero_progress_write(tmp):
     """A zero-byte file write fails without advancing the byte counter."""
-    m = _mod()
-    path = Path(tmp) / "zero-write.log"
+    m, path = _mod(), Path(tmp) / "zero-write.log"
     writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
 
     class ZeroWriteHandle:
@@ -486,8 +478,7 @@ def test_connector_log_append_rejects_zero_progress_write(tmp):
 
 def test_connector_log_numeric_backups_require_canonical_positive_suffixes(tmp):
     """Only canonical positive backup suffixes participate in rotation."""
-    m = _mod()
-    path = Path(tmp) / "canonical-suffix.log"
+    m, path = _mod(), Path(tmp) / "canonical-suffix.log"
     path.write_bytes(b"active\n")
     suffix_zero = path.with_name("canonical-suffix.log.0")
     suffix_padded = path.with_name("canonical-suffix.log.01")
@@ -508,8 +499,7 @@ def test_connector_log_numeric_backups_require_canonical_positive_suffixes(tmp):
 
 def test_connector_log_migration_keeps_backup_chronology(tmp):
     """Historical .N -> .1 ordering is retained, newest content stays active."""
-    m = _mod()
-    path = Path(tmp) / "chronological.log"
+    m, path = _mod(), Path(tmp) / "chronological.log"
     path.write_text("active-newest\n", encoding="utf-8")
     path.with_name("chronological.log.1").write_text(
         "backup-newer\n", encoding="utf-8")
@@ -529,8 +519,7 @@ def test_connector_log_migration_keeps_backup_chronology(tmp):
 
 def test_connector_log_migration_packs_the_full_bounded_window(tmp):
     """Migration packs multiple historical records into every bounded slot."""
-    m = _mod()
-    path = Path(tmp) / "packed.log"
+    m, path = _mod(), Path(tmp) / "packed.log"
     lines = [f"{i:02d}\n" for i in range(12)]
     # write_bytes, not write_text: the latter translates \n to \r\n on
     # Windows, and the assertions below compare exact bytes.
@@ -1038,8 +1027,7 @@ def test_connector_log_migration_crash_loop_has_bounded_hidden_artifacts(tmp):
 
 def test_connector_log_migration_uses_validated_payload_after_temp_rebound(tmp):
     """A staged pathname swap cannot publish foreign bytes into the active inode."""
-    m = _mod()
-    path = Path(tmp) / "publish-rebound.log"
+    m, path = _mod(), Path(tmp) / "publish-rebound.log"
     original = b"".join(f"{i:02d}\n".encode() for i in range(12))
     path.write_bytes(original)
 
@@ -1064,8 +1052,7 @@ def test_connector_log_migration_uses_validated_payload_after_temp_rebound(tmp):
 
 def test_connector_log_migration_refuses_live_atomic_destination_swap(tmp):
     """Migration never replaces a backup rebound after staging validation."""
-    m = _mod()
-    path = Path(tmp) / "migration-live-atomic.log"
+    m, path = _mod(), Path(tmp) / "migration-live-atomic.log"
     path.write_bytes(b"AAAAAAA\nBBBBBBB\nCCCCCCC\n")
     destination = path.with_name("migration-live-atomic.log.1")
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
@@ -1080,8 +1067,7 @@ def test_connector_log_migration_refuses_live_atomic_destination_swap(tmp):
 
 def test_connector_log_atomic_stage_swap_never_truncates_external_hardlink(tmp):
     """A staged atomic slot swap cannot mutate an unrelated hard-linked inode."""
-    m = _mod()
-    path = Path(tmp) / "migration-stage-hardlink.log"
+    m, path = _mod(), Path(tmp) / "migration-stage-hardlink.log"
     path.write_bytes(b"AAAAAAA\nBBBBBBB\nCCCCCCC\n")
     destination = path.with_name("migration-stage-hardlink.log.1")
     external = Path(tmp) / "external-stage-owner.log"
@@ -1099,8 +1085,7 @@ def test_connector_log_atomic_stage_swap_never_truncates_external_hardlink(tmp):
 
 def test_connector_log_atomic_stage_swap_after_prepare_keeps_journal(tmp):
     """A staged swap after preparation is refused before atomic publication."""
-    m = _mod()
-    path = Path(tmp) / "migration-stage-after-prepare.log"
+    m, path = _mod(), Path(tmp) / "migration-stage-after-prepare.log"
     path.write_bytes(b"AAAAAAA\nBBBBBBB\nCCCCCCC\n")
     destination = path.with_name("migration-stage-after-prepare.log.1")
     external = Path(tmp) / "external-after-prepare.log"
@@ -1119,8 +1104,7 @@ def test_connector_log_atomic_stage_swap_after_prepare_keeps_journal(tmp):
 
 def test_connector_log_migration_refuses_live_in_place_destination_swap(tmp):
     """Migration checks the opened active inode before truncating it."""
-    m = _mod()
-    path = Path(tmp) / "migration-live-in-place.log"
+    m, path = _mod(), Path(tmp) / "migration-live-in-place.log"
     path.write_bytes(b"AAAAAAA\nBBBBBBB\nCCCCCCC\n")
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
     with _swap_on_open(m, path) as swapped:
