@@ -34,9 +34,9 @@ def _crashed(case, at, mode):
     return case / "connector.log"
 
 
-def _rotate(path):
+def _rotate(path, lines=9):
     with contextlib.closing(_mod()._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2)) as writer:
-        for i in range(9):
+        for i in range(lines):
             writer.write(f"other {i}")
 
 
@@ -47,12 +47,12 @@ def _journals(lock_root, digest=""):
 def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_discarded(tmp):
     """Moved aside, another file logged to, then put back: it starts, writing no slot."""
     lock_root = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    rows = (("sync", ".2", False), ("sync", ".2", True), ("sync", ".1", False), ("bg", "record", False), ("bg", ".1", False), ("migrate", ".2", False))
-    for mode, at, edited in rows:
-        path = _crashed(Path(tmp) / f"{mode}{at}-{edited}", at, mode)
+    rows = (("sync", ".2", False), ("sync", ".2", True), ("sync", ".1", False), ("bg", "record", False), ("bg", ".1", False), ("migrate", ".2", False), ("migrate", ".2", False, "idle"))
+    for mode, at, edited, *idle in rows:
+        path = _crashed(Path(tmp) / f"{mode}{at}-{edited}{idle}", at, mode)
         aside, temps = path.with_name("aside"), _hidden(path.parent)
         os.replace(path, aside)
-        _rotate(path)
+        _rotate(path, 0 if idle else 9)  # idle: moves no slot
         if edited:  # the staged copy is then the only one
             aside.write_bytes(b"EDITED\n")
         before = [aside.read_bytes(), *(p.read_bytes() for p in _window(path)[1:])]
@@ -60,13 +60,13 @@ def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_disc
         os.replace(aside, path)
         with contextlib.closing(_mod()._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2)) as writer:
             # A crashed migration leaves the active oversized: any start repacks it.
-            assert (mode == "migrate" or [p.read_bytes() for p in _window(path)] == before) and not _journals(lock_root), (mode, at, edited)
+            assert (mode == "migrate" or [p.read_bytes() for p in _window(path)] == before) and not _journals(lock_root), (mode, at, edited, idle, _journals(lock_root))
             writer.write("back")
             for journal in (writer._rotation_manifest_path(), writer._migration_manifest_path()):
                 journal.with_suffix(".superseded").touch()  # with no journal
         _restart(path, LIMIT, 2)
         assert path.read_bytes().endswith(b"back\n") and not _journals(lock_root), (mode, at, edited)
-        assert _hidden(path.parent) == (temps if edited or mode == "migrate" else []), (mode, at, edited, temps, _hidden(path.parent))
+        assert _hidden(path.parent) == (temps if (edited or mode == "migrate") and not idle else []), (mode, at, edited, temps, _hidden(path.parent))
     for index, other in enumerate(("other.log", "elsewhere/connector.log")):  # another log's writer
         path = _crashed(Path(tmp) / str(index), ".2", "sync")
         (path.parent / other).parent.mkdir(exist_ok=True)
