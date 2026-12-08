@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-# A literal: gate_base_freshness.py reads it from the tree.
+# Literal paths: the freshness action follows a workflow a script names by its path.
 COVERED = ('.github/workflows/tests.yml', '.github/workflows/lint.yml', '.github/workflows/types.yml',
            '.github/workflows/audit.yml', '.github/workflows/codeql.yml', '.github/workflows/actionlint.yml',
            '.github/workflows/secrets.yml', '.github/workflows/perf.yml')
