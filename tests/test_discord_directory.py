@@ -47,7 +47,7 @@ def test_a_name_is_held_once_and_never_as_a_user_prefix(tmp):
     # Oldest first; an entry counts when its own user or a trusted author (RAW, PROBE) wrote it, and a holder repeating it is no conflict.
     entries = [("probe", PROBE, PROBE), ("probe", MALLORY, MALLORY), ("probe", PROBE, PROBE), ("user:eve", PROBE, MALLORY),
                ("USER:eve", MALLORY, MALLORY), ("user", PROBE, PROBE), ("12", MALLORY, MALLORY), ("alice", PLAIN, RAW),
-               ("alice", MALLORY, MALLORY), ("probe", PLAIN, RAW), ("user:x", PLAIN, RAW), ("7", PLAIN, RAW)]
+               ("alice", MALLORY, MALLORY), ("probe", PLAIN, RAW), ("user:x", PLAIN, RAW), ("7", PLAIN, RAW), ("alice", PLAIN, PROBE)]
     assert D(logs.append).bind_names(entries, {RAW, PROBE}) == {"probe": PROBE, "user": PROBE, "alice": PLAIN}, "a name went to the wrong user"
     assert logs == [CONFLICT, f"directory: ignoring the entry 'user:eve' for user {PROBE} from user {MALLORY}: its author is not trusted",
                     user.format("USER:eve", MALLORY), digits.format("12", MALLORY), held("alice", PLAIN, MALLORY), held("probe", PROBE, PLAIN),
@@ -89,7 +89,9 @@ def test_every_read_binds_own_and_trusted_entries_however_old_and_a_newer_entry_
 
     client, log = _run(tmp, entries, script, env={"DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS": str(RAW)})
     r, mentioned = client.responses, sorted(s.split(" ", 1)[0] for s in client.bridge.sent)  # the watcher's order is free
-    assert set(client.directory.reads) == {None} and [_inbox(tmp, i)["from"] for i in (101, 102, 103)] == [f"user:user{MALLORY}", "probe", "alice"]
+    assert set(client.directory.reads) == {None}, client.directory.reads
+    labels = [_inbox(tmp, i)["from"] for i in (101, 102, 103)]
+    assert labels == [f"user:user{MALLORY}", "probe", "alice"], labels
     assert all(r[k]["ok"] for k in ("probe", "plain", str(RAW), "alice", "ann", "tom")), r
     assert mentioned == [f"<@{u}>" for u in (PROBE, PLAIN, RAW, ANN, ANN, ANN)], mentioned
     assert r["dm"]["ok"] and r["alice-dm"]["ok"] and sorted(client.dms) == [PROBE, ANN] and all(c.sent for c in client.dms.values()), (r, client.dms)
@@ -101,7 +103,7 @@ def test_every_read_binds_own_and_trusted_entries_however_old_and_a_newer_entry_
     conflicts = [line for line in log.splitlines() if "held by" in line]
     assert len(conflicts) == 1 and conflicts[0].endswith(CONFLICT) and f"user {PROBE} from user {MALLORY}: its author is not trusted" in log, log
     assert r["register"] == {"op": "register", "ok": True, "action": "edited", "msg_id": "1"} and client.directory.sent == [], r
-    assert client.directory.edits == [(1, f"**dir-test** · <@{BOT}>\n\nnew profile")]
+    assert client.directory.edits == [(1, f"**dir-test** · <@{BOT}>\n\nnew profile")], client.directory.edits
 
 
 def test_a_miss_rescans_only_once_the_last_scan_is_old_but_startup_always_scans(tmp):
