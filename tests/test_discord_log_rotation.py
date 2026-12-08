@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _util  # noqa: E402
 
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
-TEST_LOCK_ROOT_ENV = "DISCORD_MAILBOX_LOCK_ROOT"
+LOCK_ROOT_ENV = "DISCORD_MAILBOX_LOCK_ROOT"
 
 
 def _mod():
@@ -198,16 +198,16 @@ def _hidden(case):
 def _fixture_lock_root(test):
     """Give this suite and its children a private connector journal root."""
     def run(tmp):
-        old_lock_root = os.environ.get(TEST_LOCK_ROOT_ENV)
+        old_lock_root = os.environ.get(LOCK_ROOT_ENV)
         private_root = Path(tmp) / ".connector-lock-root"
-        os.environ[TEST_LOCK_ROOT_ENV] = str(private_root)
+        os.environ[LOCK_ROOT_ENV] = str(private_root)
         try:
             return test(tmp)
         finally:
             if old_lock_root is None:
-                os.environ.pop(TEST_LOCK_ROOT_ENV, None)
+                os.environ.pop(LOCK_ROOT_ENV, None)
             else:
-                os.environ[TEST_LOCK_ROOT_ENV] = old_lock_root
+                os.environ[LOCK_ROOT_ENV] = old_lock_root
 
     run.__name__ = test.__name__
     run.__doc__ = test.__doc__
@@ -629,7 +629,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
 '''
     _run_child(child, path, code=176)
 
-    lock_root = Path(os.environ[TEST_LOCK_ROOT_ENV])
+    lock_root = Path(os.environ[LOCK_ROOT_ENV])
     journals = list(lock_root.glob("*.migrate.json"))
     assert len(journals) == 1, [item.name for item in journals]
     manifest = json.loads(journals[0].read_text(encoding="utf-8").splitlines()[-1])
@@ -3189,7 +3189,7 @@ def test_connector_log_lock_namespace_is_tmpdir_independent_with_injection(tmp):
     m = _mod()
     roots = []
     for name in ("tmp-a", "tmp-b"):
-        env = {key: value for key, value in os.environ.items() if key != TEST_LOCK_ROOT_ENV}
+        env = {key: value for key, value in os.environ.items() if key != LOCK_ROOT_ENV}
         env["TMPDIR"] = str(Path(tmp) / name)
         Path(env["TMPDIR"]).mkdir()
         result = _run_child("print(mod._ConnectorOwnership._IDENTITY_LOCK_ROOT, flush=True)", env=env, text=True, code=0)
@@ -3201,7 +3201,7 @@ def test_connector_log_lock_namespace_is_tmpdir_independent_with_injection(tmp):
     alias = Path(tmp) / "tmpdir-contention-alias.log"
     path.write_bytes(b"")
     os.link(path, alias)
-    env = {key: value for key, value in os.environ.items() if key != TEST_LOCK_ROOT_ENV}
+    env = {key: value for key, value in os.environ.items() if key != LOCK_ROOT_ENV}
     env["TMPDIR"] = str(Path(tmp) / "tmp-a")
     with _held_in_child(path, 1, lock_root, env=env), mock.patch.dict(os.environ, TMPDIR=str(Path(tmp) / "tmp-b")):
         with _refuses("TMPDIR split an explicit identity lock root"):
