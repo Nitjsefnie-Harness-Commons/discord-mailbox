@@ -157,7 +157,7 @@ def test_a_failed_rotation_in_an_active_the_start_created_is_recovered(tmp):
         with _patched(writer, _publish_in_place=mock.Mock(side_effect=OSError("injected"))), _refuses("the rotation ran past its fault", OSError):
             writer.write("y" * 20)  # faults at the truncate, after the stage published .1
         writer.write("z")
-    assert [p.read_bytes() for p in _window(path)] == [b"z\n", b"x" * 20 + b"\n"], _window(path)
+    assert [p.read_bytes() for p in _window(path)] == [b"z\n", b"x" * 20 + b"\n"] and (not _util.POSIX_MODES or path.stat().st_mode & 0o777 == 0o600), (_window(path), oct(path.stat().st_mode))
 
 
 def main():
