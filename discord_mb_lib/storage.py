@@ -292,8 +292,8 @@ class _ConnectorOwnership:
         flags = (os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0) |
                  getattr(os, 'O_BINARY', 0))
         fd = None
-        # Only the OS lock call itself reports contention; every earlier
-        # failure is an access error on the lock file.
+        # Only the lock call refused for a holder is contention (flock
+        # EWOULDBLOCK, fcntl or CRT EACCES); else an access error.
         contending = False
         try:
             try:
@@ -402,9 +402,9 @@ class _ConnectorOwnership:
                             fh.close()
                 except BaseException:
                     pass
-            if contending and not locals().get('locked', False):
-                raise _OwnershipContendedError(
-                    f'ownership lock is held for {lock_path}') from exc
+            if (contending and not locals().get('locked', False) and
+                    getattr(exc, 'errno', None) in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK)):
+                raise _OwnershipContendedError(f'ownership lock is held for {lock_path}') from exc
             raise _OwnershipAccessError(
                 f'cannot use ownership lock {lock_path}: {exc}') from exc
 

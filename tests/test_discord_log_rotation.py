@@ -13,6 +13,7 @@ import os
 import stat
 import sys
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -67,7 +68,7 @@ def _fake_windows(m, probe=None):
         key = os.fstat(fd).st_ino
         if mode == fake_msvcrt.LK_NBLCK:
             if key in locked:
-                raise OSError("already locked")
+                raise OSError(errno.EACCES, "already locked")   # the CRT's errno for a held region
             locked.add(key)
         else:
             locked.discard(key)
@@ -1813,7 +1814,7 @@ def test_connector_log_ownership_uses_windows_byte_lock_api(tmp):
     path = Path(tmp) / "windows-owned.log"
     with _fake_windows(m):
         with contextlib.closing(m._ConnectorOwnership(path)):
-            with _refuses("Windows byte lock admitted a second owner"):
+            with _refuses("Windows byte lock admitted a second owner", m._OwnershipContendedError):
                 m._ConnectorOwnership(path)
         m._ConnectorOwnership(path).close()
 
