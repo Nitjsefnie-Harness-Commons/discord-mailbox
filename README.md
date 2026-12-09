@@ -50,6 +50,10 @@ Each permission, by its discord.py name, with every operation that needs it:
 | `create_expressions` | `emoji upload`, and `emoji delete` or `rename` of an emoji the bot uploaded |
 | `manage_expressions` | `emoji delete` or `rename` of any other emoji |
 
+`forum tag-create` reads the forum's tags from Discord just before it adds
+one, and Discord's edit replaces the forum's whole tag list, so a tag someone
+else adds between that read and the edit is lost.
+
 ### Server
 
 When it connects, the connector looks up these channels and its broadcast
@@ -376,8 +380,8 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
    channels you keep, the ✅ receipts, reactions, pins and topics the bot left
    stay until you undo them with `message unreact`, `pins unpin`,
    `thread unpin` and `topic set`. Delete the broadcast
-   role in Discord: no command removes a role. Delete the forum tags
-   `forum tag-create` made in each forum's settings in Discord, for the same
+   role in Discord: no command removes a role. Delete, in each forum's
+   settings in Discord, the tags `forum tag-create` made, for the same
    reason, unless their forum is deleted anyway. The audit-log entries naming
    each identity stay for Discord's 45 days.
 2. Stop every connector ([Starting and stopping](#starting-and-stopping)); a
