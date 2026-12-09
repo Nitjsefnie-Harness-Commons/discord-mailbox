@@ -45,7 +45,7 @@ Each permission, by its discord.py name, with every operation that needs it:
 | `mention_everyone` | a `send` to `all`, unless the broadcast role is mentionable |
 | `pin_messages` | `pins pin`, `pins unpin` and `send --pin` |
 | `manage_messages` | `message delete` and `move` of a message another account wrote |
-| `manage_channels` | `setup`, `channels create`, `channels delete` and `edit` of a channel or category, `topic set`, and renaming the usage-board and lease voice channels |
+| `manage_channels` | `setup`, `channels create`, `channels delete` and `edit` of a channel or category, `topic set`, `forum tag-create` of a tag the forum does not have yet, and renaming the usage-board and lease voice channels |
 | `manage_threads` | `forum delete` and `channels delete` of a thread, and every edit of a thread (`thread`, or `channels edit` given a thread) except renaming or archiving a thread the bot started and unarchiving a thread that is not locked |
 | `create_expressions` | `emoji upload`, and `emoji delete` or `rename` of an emoji the bot uploaded |
 | `manage_expressions` | `emoji delete` or `rename` of any other emoji |
@@ -294,7 +294,7 @@ On Discord, the product writes:
 | Receipts ([Delivery](#delivery)) | each delivered message | a ✅ reaction | none | at each delivery | the message is deleted or `message unreact` removes it |
 | Usage board and lease ([Settings](#settings)) | voice channel names in a server with a usage board | usage figures; `claim · <identity>@<host> · <HH:MM>Z` | host name | when a figure or the lease changes, at most once per 5-minute period | the next rename, or the channel is deleted |
 | Presence | the bot's status | the text the installed status plugin sets | what the plugin shows | while the plugin runs | the plugin is removed or fails; after its `run()` returns, the last text stays until the connector stops |
-| What a command creates | the channel or server the command names | messages and files (`send`, `attachments upload`, `move`), forum posts, pins, reactions, topics, channels and categories (`setup`, `channels create`), emoji | personal data when the content is | by that command | deleted |
+| What a command creates | the channel or server the command names | messages and files (`send`, `attachments upload`, `move`), forum posts, forum tags (`forum tag-create`), pins, reactions, topics, channels and categories (`setup`, `channels create`), emoji | personal data when the content is | by that command | deleted |
 | Audit-log reasons | the server's audit log | the reason on each logged change: `… by <identity>` for a command's change (`pinned via discord_mb by <identity>`, `pinned on send by <identity>`), `discord_mb.py setup`, `usage status lease`, `usage status refresh` | the identity name | by that change | 45 days, by Discord; no command removes an entry |
 
 The product deletes on Discord only through `message delete`, `move`,

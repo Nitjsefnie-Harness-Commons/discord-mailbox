@@ -591,6 +591,9 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             elif op == 'forum-create':
                 resp.update(await op_forum_create(req.get('channel'), req.get('name', ''), req.get('content', ''), tags=req.get('tags')))
                 resp['ok'] = True
+            elif op == 'forum-tag-create':
+                resp.update(await op_forum_tag_create(req.get('channel'), req.get('name', '')))
+                resp['ok'] = True
             elif op == 'forum-delete':
                 resp.update(await op_forum_delete(req.get('channel')))
                 resp['ok'] = True
@@ -1127,6 +1130,17 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         thread, starter = tm.thread, tm.message
         return {'thread_id': str(thread.id), 'name': thread.name, 'forum_id': str(forum.id),
                 'starter_msg_id': str(starter.id) if starter else None, 'jump_url': getattr(thread, 'jump_url', None)}
+
+    async def op_forum_tag_create(channel_ref, name):
+        'Create a forum tag, or report the one the forum has by that name.'
+        name = (name or '').strip()
+        if not name:
+            raise ValueError('name (tag name) required')
+        forum = _as_forum(await resolve_channel_ref(channel_ref))
+        tag = _tags_by_name(forum).get(name.lower())
+        if created := tag is None:
+            tag = await forum.create_tag(name=name, reason=f'forum tag created via discord_mb by {identity}')
+        return {'forum_id': str(forum.id), 'tag_id': str(tag.id), 'name': tag.name, 'created': created}
 
     async def op_forum_delete(channel_ref):
         'Delete a forum post (its thread). Deleting the starter message does NOT remove a post — this does.'
