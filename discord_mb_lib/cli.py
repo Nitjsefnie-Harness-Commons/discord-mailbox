@@ -172,7 +172,7 @@ def _cli():
     cx.add_argument('--timeout', type=float, default=30.0)
     cx.add_argument('--json', action='store_true', help='Emit the full resolved JSON instead of a summary')
 
-    fm = sub.add_parser('forum', help='Forum channels — list / create posts (threads)')
+    fm = sub.add_parser('forum', help='Forum channels — list / create posts (threads), create tags')
     fm.add_argument('identity', help='Identity whose connector serves the request')
     fm.add_argument('--timeout', type=float, default=20.0)
     fm_sub = fm.add_subparsers(dest='forum_action', required=True)
@@ -185,7 +185,10 @@ def _cli():
     fm_cr.add_argument('--channel', dest='channel', required=True, help='Forum channel id/name')
     fm_cr.add_argument('name', help='Post title')
     fm_cr.add_argument('content', help='Starter message body')
-    fm_cr.add_argument('--tags', default=None, help='Comma-separated forum tag names to apply (must exist in the forum)')
+    fm_cr.add_argument('--tags', default=None, help='Comma-separated forum tag names to apply (must exist in the forum: see tag-create)')
+    fm_tc = fm_sub.add_parser('tag-create', help='Create a forum tag (a name the forum already has is reported, not created)')
+    fm_tc.add_argument('--channel', dest='channel', required=True, help='Forum channel id/name (or a post in it)')
+    fm_tc.add_argument('name', help='Tag name (stripped; compared case-insensitively, as --tags compares)')
     fm_del = fm_sub.add_parser('delete', help='Delete a forum post (its thread)')
     fm_del.add_argument('--channel', dest='channel', required=True, help='Forum post (thread) id/name to delete')
 
@@ -247,7 +250,7 @@ def _cli():
     th_rn = th_sub.add_parser('rename', help='Rename a thread/post')
     th_rn.add_argument('name')
     th_rn.add_argument('--channel', dest='channel', required=True, help='Thread/post id or name')
-    th_tg = th_sub.add_parser('tags', help="Set a forum post's applied tags (must exist in the forum)")
+    th_tg = th_sub.add_parser('tags', help="Set a forum post's applied tags (must exist in the forum: see forum tag-create)")
     th_tg.add_argument('tags', help='Comma-separated tag names')
     th_tg.add_argument('--channel', dest='channel', required=True, help='Forum post id or name')
 

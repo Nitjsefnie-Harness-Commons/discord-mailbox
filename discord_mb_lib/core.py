@@ -1675,6 +1675,8 @@ def forum_cli(args):
             sys.exit(2)
         tags = [t for t in (args.tags.split(',') if args.tags else []) if t.strip()]
         req = {'op': 'forum-create', 'channel': args.channel, 'name': args.name, 'content': args.content, 'tags': tags}
+    elif act == 'tag-create':
+        req = {'op': 'forum-tag-create', 'channel': args.channel, 'name': args.name}
     else:
         req = {'op': 'forum-delete', 'channel': args.channel}
     try:
@@ -1699,6 +1701,9 @@ def forum_cli(args):
     elif act == 'create':
         print(f"created forum post: thread_id={resp.get('thread_id')} "
               f"starter_msg_id={resp.get('starter_msg_id')}  {resp.get('jump_url')}")
+    elif act == 'tag-create':
+        name, tag_id = resp.get('name'), resp.get('tag_id')
+        print(f'created forum tag {name} tag_id={tag_id}' if resp.get('created') else f'forum tag {name} already exists tag_id={tag_id}')
     else:
         print(f"deleted forum post thread_id={resp.get('thread_id')}")
 
