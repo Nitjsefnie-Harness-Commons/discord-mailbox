@@ -34,7 +34,7 @@ class _RotationJournal:
             if mode is not None:
                 try:
                     os.fchmod(fd, mode)
-                except (AttributeError, OSError):
+                except OSError:
                     os.chmod(str(name), mode)
             # A durable claim before any byte makes a torn write reclaimable by identity.
             self._claim_rotation_temp(name, identity)
@@ -67,7 +67,7 @@ class _RotationJournal:
             if mode is not None:
                 try:
                     os.fchmod(fd, mode)
-                except (AttributeError, OSError):
+                except OSError:
                     pass
             self._write_fd_bytes(fd, data)
             os.fsync(fd)
