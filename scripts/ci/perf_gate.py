@@ -2,15 +2,19 @@
 
 measure: write {python, environment, workloads, failed}, where a workload's
 count is Ir(--repeat K) - Ir(--repeat 0), its own start-up subtracted.
-check: exit 1 when a workload is over budget * (1 + tolerance), missing,
-failed or unbudgeted (the main run's --seed-missing passes it as pending
-seed). Against a base budget (a seed, whose base has none, is exempt) it
-also exits 1 when a commit in the range changes the budget file beside
-another file (a merge changes only the files that differ from every
-parent), or when a raise of the head over the base (a workload raised,
-added or dropped, the tolerance raised, the python changed) is not named
-by a Perf-Budget-Raise trailer of a budget-only commit in a range that
-holds a feat commit. It prints the table and the budget re-recorded from
+check: exit 1 on counts measured on another python than the budget's, or
+when a workload is over budget * (1 + tolerance), missing, failed or
+unbudgeted (the main run's --seed-missing passes it as pending seed).
+Against a base budget (a seed, whose base has none, is exempt) it also exits
+1 when a commit in the range changes the budget file beside another file (a
+merge changes only the files that differ from every parent), when a raised
+or added workload or a raised tolerance is not named by a Perf-Budget-Raise
+trailer of a budget-only commit in a range with a feat commit, or when the
+python changed while the head keeps a base entry. A dropped entry is a
+removal row, no raise: it passes gone from the counts (each measured
+workload in neither budget then is pending seed) or with the measurement
+changed (a MEASUREMENT file in the range, the python or the environment),
+else fails as a breach. It prints the table and the budget re-recorded from
 the counts.
 tighten: write the budget lowered to every count below budget *
 (1 - tolerance) and seeded where missing, and exit 0, or write nothing and
@@ -30,7 +34,8 @@ from pathlib import Path
 
 BUDGET_FILE = '.github/perf-budget.json'
 TRAILER = 'Perf-Budget-Raise'
-PASSING = ('ok', 'pending seed')
+PASSING = ('ok', 'pending seed', 'removed: gone from the tree', 'removed: measurement changed')
+MEASUREMENT = {'scripts/ci/perf_workloads.py', 'scripts/ci/perf_gate.py', '.github/workflows/perf.yml'}
 REPEAT = 3
 WORKLOADS = Path(__file__).with_name('perf_workloads.py')
 ENV = {'PYTHONHASHSEED': '0', 'PYTHONDONTWRITEBYTECODE': '1', 'LC_ALL': 'C.UTF-8'}
@@ -66,13 +71,15 @@ def counts(document):
         raise ValueError(f'malformed counts document: {error!r}') from error
 
 
-def compare(measured, failed, budgets, tolerance, pending=()):
+def compare(measured, failed, budgets, tolerance, pending=(), removed=None):
     """[(name, measured, budget, verdict)]; a verdict not in PASSING fails."""
-    rows = []
+    rows, removed = [], removed or {}
     for name in sorted(set(measured) | set(budgets) | set(failed)):
         count, limit = measured.get(name), budgets.get(name)
         if name in failed:
             verdict = 'failed to measure'
+        elif name in removed:
+            verdict = removed[name]
         elif limit is None:
             verdict = 'pending seed' if name in pending else 'unbudgeted'
         elif count is None:
@@ -84,12 +91,10 @@ def compare(measured, failed, budgets, tolerance, pending=()):
 
 
 def raises(head, base):
-    """The head budget's raises over the base: workload names, 'tolerance', 'python'."""
-    (workloads, tolerance, python), (base_workloads, base_tolerance, base_python) = head, base
+    """The head budget's raises over the base: raised or added workloads, 'tolerance'."""
+    (workloads, tolerance, _), (base_workloads, base_tolerance, _) = head, base
     raised = {name for name, value in workloads.items() if value > base_workloads.get(name, 0)}
-    raised |= set(base_workloads) - set(workloads)
-    raised |= {'tolerance'} if tolerance > base_tolerance else set()
-    return raised | ({'python'} if python != base_python else set())
+    return raised | ({'tolerance'} if tolerance > base_tolerance else set())
 
 
 def spent(base, total):
@@ -199,7 +204,7 @@ def _report(rows, tolerance, notes, document):
 def check(counts_doc, head_doc, base_doc=None, commits=(), seed_missing=False):
     measured, failed, python, environment = counts(counts_doc)
     head = budget(head_doc)
-    notes, judged, tolerance = [], dict(head[0]), head[1]
+    notes, judged, tolerance, pending, removed = [], dict(head[0]), head[1], set(measured) if seed_missing else set(), {}
     if python != head[2]:
         notes.append(f'FAIL: measured on Python {python}, the budget records {head[2]}.')
     if environment != head_doc.get('environment'):
@@ -211,12 +216,24 @@ def check(counts_doc, head_doc, base_doc=None, commits=(), seed_missing=False):
         if mixed:
             notes.append(f'FAIL: these commits change {BUDGET_FILE} beside other files: {", ".join(mixed)}.')
         if undeclared:
-            notes.append(f'FAIL: raised, added or dropped and not admitted by a {TRAILER} trailer of a budget-only commit (a named raise also needs a feat commit in the range): {", ".join(undeclared)}.')
-        for name in set(undeclared) - {'tolerance', 'python'}:
+            notes.append(f'FAIL: raised or added and not admitted by a {TRAILER} trailer of a budget-only commit (a named raise also needs a feat commit in the range): {", ".join(undeclared)}.')
+        for name in set(undeclared) - {'tolerance'}:
             judged[name] = min(v for v in (judged.get(name), base[0].get(name)) if v is not None)
         if 'tolerance' in undeclared:
             tolerance = min(tolerance, base[1])
-    rows = compare(measured, failed, judged, tolerance, set(measured) if seed_missing else ())
+        dropped, kept = set(base[0]) - set(head[0]), sorted(set(base[0]) & set(head[0]))
+        touched = head[2] != base[2] or head_doc.get('environment') != base_doc.get('environment') or any(MEASUREMENT & set(c['files']) for c in commits)
+        for name in dropped - failed:
+            removed[name] = ('removed: gone from the tree' if name not in measured else
+                             'removed: measurement changed' if touched else 'removed: breach')
+        judged.update({name: base[0][name] for name in dropped})
+        if 'removed: gone from the tree' in removed.values():
+            pending |= set(measured)
+        if breaches := sorted(name for name, verdict in removed.items() if verdict == 'removed: breach'):
+            notes.append(f'FAIL: dropped while still measured, with no change in the range to the measurement, the python or the environment: {", ".join(breaches)}.')
+        if head[2] != base[2] and kept:
+            notes.append(f'FAIL: the python changed while the head budget keeps base entries: {", ".join(kept)}.')
+    rows = compare(measured, failed, judged, tolerance, pending, removed)
     document = {**copy.deepcopy(head_doc), 'python': python, 'environment': environment, 'workloads': measured}
     _report(rows, tolerance, notes, document)
     return 1 if any(v not in PASSING for *_, v in rows) or any(n.startswith('FAIL') for n in notes) else 0
