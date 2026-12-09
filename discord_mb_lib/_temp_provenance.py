@@ -38,17 +38,13 @@ def _marker_for(path: Path) -> Path:
 def _linklike(path: Path) -> bool:
     """Recognize symlinks and Windows junction/reparse points."""
     try:
-        if path.is_symlink():
-            return True
-        is_junction = getattr(path, "is_junction", None)
-        if is_junction is not None and is_junction():
+        if path.is_symlink() or path.is_junction():
             return True
         info = path.lstat()
     except OSError:
         return False
     attributes = getattr(info, "st_file_attributes", 0)
-    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-    return bool(attributes & reparse)
+    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def owned_temp_scope(path: str | os.PathLike[str]) -> str | None:
