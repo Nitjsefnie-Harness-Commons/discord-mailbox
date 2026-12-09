@@ -177,9 +177,10 @@ def _empty_tail(sidecar):
 
 def test_a_journal_is_dropped_for_another_generation_or_a_later_birth_without_its_bytes(tmp):
     """The crashed file recovers unless its generation differs, or it reads as born later and holds no non-empty state its journal recorded."""
-    lock_root, window = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, [b"".join(f"line {i:02d}\n".encode() for i in range(*span)) for span in ((8, 10), (4, 8), (0, 4))]
-    writes = {"other": b"OTHER\n", "empty tail": b"OTHER\n", "a start of the tail": b"crash 0\n", "the tail then more": b"crash 0\ncrash 1\nnext\n", "published": window[0], "a backup's": window[2]}
-    rows = [("torn", "bg", edit, None) for edit in ("same", "old", "unknown", "earlier", "later")] + [("record", "bg", edit, None) for edit in ("later", "later?", "generation")] + [("record", "bg", "later", content) for content in ("other", "empty tail", "a start of the tail", "the tail then more", "unreadable", "no slots")]
+    seen, lock_root, window = [], (m := _mod())._ConnectorOwnership._IDENTITY_LOCK_ROOT, [b"".join(f"line {i:02d}\n".encode() for i in range(*span)) for span in ((8, 10), (4, 8), (0, 4))]
+    writes = {"other": b"OTHER\n", "empty tail": b"OTHER\n", "a start of the tail": b"crash 0\n", "the tail then more": b"crash 0\ncrash 1\nnext\n", "published": window[0], "a backup's": window[2], "a long foreign file": b"OTHER\n" * 2000, "its prefix, the tail and more": window[0] + b"crash 0\ncrash 1\nmore\n"}
+    rows = [("torn", "bg", edit, None) for edit in ("same", "old", "unknown", "earlier", "later")] + [("record", "bg", edit, None) for edit in ("later", "later?", "generation")] + [("record", "bg", "later", content) for content in ("other", "empty tail", "a start of the tail", "the tail then more", "unreadable", "no slots", "a long foreign file", "its prefix, the tail and more")]
+    m._ConnectorLogWriter._rewrite_matches = lambda self, entry, data, real=m._ConnectorLogWriter._rewrite_matches: seen.append(len(data)) or real(self, entry, data)  # a read past the tail and one byte fails the long row
     for index, (at, mode, edit, content) in enumerate(rows + [(".2", "migrate", "later", content) for content in (None, "other", "published", "a backup's")] + [(".2", "migrate", "later?", None)]):  # later?: the generation unknown; torn: empty
         path = _crashed(Path(tmp) / str(index), at, mode)
         first, rest = (journal := next(lock_root.glob("*.json"))).read_bytes().split(b"\n", 1)
@@ -191,9 +192,9 @@ def test_a_journal_is_dropped_for_another_generation_or_a_later_birth_without_it
             edit, content = "same", None  # what this platform or file system does not record
         birth = {"old": None, "unknown": [None, None], "earlier": [born and born + 1, generation], "later": [born and born - 1, generation], "later?": [born and born - 1, None]}.get(edit, [born, generation if edit != "generation" else generation ^ 1])
         _ = journal.write_bytes(json.dumps(record if birth is None else {**record, "birth": birth}).encode() + b"\n" + rest + {"unreadable": b"{}\n", "no slots": json.dumps({**record, "destinations": [], "sidecar": None}).encode() + b"\n"}.get(content, b"")), content in writes and path.write_bytes(writes[content]), content == "empty tail" and _empty_tail(journal.with_suffix(".swap"))
-        before, dropped = [p.read_bytes() for p in _window(path)], edit == "generation" or edit.startswith("later") and (at == "torn" or content in ("other", "empty tail", "a backup's", "unreadable", "no slots"))
-        _restart(path, LIMIT, 2)  # kept: a start of the tail is written back, the tail then more stays
-        assert [p.read_bytes() for p in _window(path)] == (before if dropped else window if mode == "migrate" else [max(writes.get(content, b""), b"crash 0\ncrash 1\n", key=len), *window[:2]]) and not _journals(lock_root), (at, mode, edit, content, [p.read_bytes() for p in _window(path)])
+        before, dropped = [p.read_bytes() for p in _window(path)], edit == "generation" or edit.startswith("later") and (at == "torn" or content in ("other", "empty tail", "a backup's", "unreadable", "no slots", "a long foreign file", "its prefix, the tail and more"))
+        m._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2).close()  # kept: a start of the tail is written back, the tail then more stays
+        assert max(seen, default=0) < len(writes["a long foreign file"]) and (len(writes.get(content, b"")) > LIMIT or [p.read_bytes() for p in _window(path)] == (before if dropped else window if mode == "migrate" else [max(writes.get(content, b""), b"crash 0\ncrash 1\n", key=len), *window[:2]])) and not _journals(lock_root), (at, mode, edit, content, [p.read_bytes() for p in _window(path)])
 
 
 def test_a_crashed_log_moved_before_its_next_start_keeps_its_journal_until_it_returns(tmp):
