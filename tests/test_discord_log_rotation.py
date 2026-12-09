@@ -416,8 +416,7 @@ def test_connector_log_in_place_publish_requires_a_verified_staged_payload(tmp):
     so this is the fail-open default that a future caller would inherit.  It
     has to fail closed like every other path in this design.
     """
-    m = _mod()
-    case = Path(tmp) / "in-place-unverified"
+    m, case = _mod(), Path(tmp) / "in-place-unverified"
     case.mkdir()
     destination = case / "active.log"
     destination.write_bytes(b"LIVE")
@@ -1207,8 +1206,7 @@ def test_connector_log_rotation_propagates_backup_deletion_failure(tmp):
 
 def test_connector_log_preserves_symlink_target_and_bounded_metadata(tmp):
     """A bounded symlink target is not replaced or rewritten on open."""
-    m = _mod()
-    target = Path(tmp) / "target.log"
+    m, target = _mod(), Path(tmp) / "target.log"
     alias = Path(tmp) / "custom-alias.log"
     target.write_text("already bounded\n", encoding="utf-8")
     target.chmod(0o600)
@@ -1228,8 +1226,7 @@ def test_connector_log_preserves_symlink_target_and_bounded_metadata(tmp):
 
 def test_connector_log_rotation_preserves_target_mode(tmp):
     """Rotating a custom target keeps its restrictive mode on the new active."""
-    m = _mod()
-    target = Path(tmp) / "rotate-target.log"
+    m, target = _mod(), Path(tmp) / "rotate-target.log"
     alias = Path(tmp) / "rotate-alias.log"
     target.write_text("", encoding="utf-8")
     target.chmod(0o600)
@@ -1247,8 +1244,7 @@ def test_connector_log_rotation_preserves_target_mode(tmp):
 
 def test_connector_log_symlink_aliases_share_canonical_lock(tmp):
     """Aliases of one target cannot acquire independent ownership locks."""
-    m = _mod()
-    target = Path(tmp) / "canonical.log"
+    m, target = _mod(), Path(tmp) / "canonical.log"
     alias = Path(tmp) / "alias.log"
     alias.symlink_to(target)
     with contextlib.closing(m._ConnectorLogWriter(alias, max_bytes=32, backup_count=1)):
@@ -1258,8 +1254,7 @@ def test_connector_log_symlink_aliases_share_canonical_lock(tmp):
 
 def test_connector_log_hardlink_aliases_share_ownership_across_processes(tmp):
     """Two writers using hard-link names contend on one inode ownership key."""
-    m = _mod()
-    target = Path(tmp) / "inode-target.log"
+    m, target = _mod(), Path(tmp) / "inode-target.log"
     alias = Path(tmp) / "inode-alias.log"
     target.write_bytes(b"")
     os.link(target, alias)
@@ -1278,8 +1273,7 @@ def test_connector_log_hardlink_aliases_share_ownership_across_processes(tmp):
 
 def test_connector_log_hardlink_alias_stays_bounded_during_migration(tmp):
     """Migration updates a shared active inode instead of orphaning its alias."""
-    m = _mod()
-    target = Path(tmp) / "inode-migration-target.log"
+    m, target = _mod(), Path(tmp) / "inode-migration-target.log"
     alias = Path(tmp) / "inode-migration-alias.log"
     target.write_bytes(("historical status\n" * 20).encode("utf-8"))
     os.link(target, alias)
@@ -1293,8 +1287,7 @@ def test_connector_log_hardlink_alias_stays_bounded_during_migration(tmp):
 
 def test_connector_log_hardlink_alias_stays_bounded_after_rotation(tmp):
     """Rotation preserves the shared active inode and its byte ceiling."""
-    m = _mod()
-    target = Path(tmp) / "inode-rotation-target.log"
+    m, target = _mod(), Path(tmp) / "inode-rotation-target.log"
     alias = Path(tmp) / "inode-rotation-alias.log"
     target.write_bytes(b"")
     os.link(target, alias)
@@ -1408,8 +1401,7 @@ def test_connector_main_preserves_writer_failure_when_process_owner_close_fails(
 
 def test_connector_startup_cleanup_preserves_original_and_releases_process_owner(tmp):
     """Startup cleanup attempts all releases and preserves the primary error."""
-    m = _mod()
-    state = Path(tmp) / "state"
+    m, state = _mod(), Path(tmp) / "state"
     state.mkdir()
     pidfile, path, writers = state / "connector.pid", Path(tmp) / "cleanup-startup.log", []
 
@@ -1444,8 +1436,7 @@ def test_connector_startup_cleanup_preserves_original_and_releases_process_owner
 
 def test_connector_shutdown_sweep_baseexception_does_not_skip_cleanup(tmp):
     """Shutdown sweep SystemExit/KeyboardInterrupt still releases all locks."""
-    m = _mod()
-    state = Path(tmp) / "state"
+    m, state = _mod(), Path(tmp) / "state"
     state.mkdir()
     pidfile = state / "connector.pid"
     path = Path(tmp) / "shutdown-sweep.log"
@@ -1490,8 +1481,7 @@ def test_connector_shutdown_sweep_baseexception_does_not_skip_cleanup(tmp):
 
 def test_connector_stale_pid_startup_log_failure_closes_every_acquired_resource(tmp):
     """A stale-PID warning write failure still closes writer, lock, and pidfile."""
-    m = _mod()
-    state = Path(tmp) / "stale-state"
+    m, state = _mod(), Path(tmp) / "stale-state"
     state.mkdir()
     pidfile = state / "connector.pid"
     path = Path(tmp) / "stale-startup.log"
@@ -1541,8 +1531,7 @@ except RuntimeError as exc:
 
 def test_connector_live_legacy_pid_exit_closes_process_owner(tmp):
     """The live legacy-PID early exit releases its process-owner lease."""
-    m = _mod()
-    state = Path(tmp) / "live-legacy-state"
+    m, state = _mod(), Path(tmp) / "live-legacy-state"
     state.mkdir()
     pidfile = state / "connector.pid"
     pidfile.write_text(str(os.getpid() + 1), encoding="utf-8")
@@ -1706,8 +1695,7 @@ def test_connector_log_rotation_preserves_rebound_sparse_destination(tmp):
 
 def test_connector_log_failed_staging_key_cleanup_preserves_rebound_path(tmp):
     """A failed key write cannot remove a replacement at the key pathname."""
-    m = _mod()
-    path = Path(tmp) / "failed-staging.key"
+    m, path = _mod(), Path(tmp) / "failed-staging.key"
     original_write = m.os.write
     swapped = []
 
@@ -1762,8 +1750,7 @@ def test_connector_log_failed_staging_temp_cleanup_preserves_rebound_path(tmp):
 
 def test_connector_log_exact_boundary_accepts_newline_record(tmp):
     """A record exactly equal to the byte limit is retained without rollover."""
-    m = _mod()
-    path = Path(tmp) / "boundary.log"
+    m, path = _mod(), Path(tmp) / "boundary.log"
     writer = m._ConnectorLogWriter(path, max_bytes=4, backup_count=1)
     writer.write("abc")
     writer.close()
@@ -1773,8 +1760,7 @@ def test_connector_log_exact_boundary_accepts_newline_record(tmp):
 
 def test_connector_log_embedded_newlines_do_not_gain_blank_records(tmp):
     """Embedded newlines are emitted once, with one terminator per physical line."""
-    m = _mod()
-    path = Path(tmp) / "embedded.log"
+    m, path = _mod(), Path(tmp) / "embedded.log"
     writer = m._ConnectorLogWriter(path, max_bytes=4, backup_count=2)
     writer.write("ab\nc")
     writer.close()
@@ -1785,8 +1771,7 @@ def test_connector_log_embedded_newlines_do_not_gain_blank_records(tmp):
 
 def test_connector_log_ownership_uses_windows_byte_lock_api(tmp):
     """The Windows source path uses a CRT byte lock and releases it cleanly."""
-    m = _mod()
-    path = Path(tmp) / "windows-owned.log"
+    m, path = _mod(), Path(tmp) / "windows-owned.log"
     with _fake_windows(m):
         with contextlib.closing(m._ConnectorOwnership(path)):
             with _refuses("Windows byte lock admitted a second owner", m._OwnershipContendedError):
@@ -1796,8 +1781,7 @@ def test_connector_log_ownership_uses_windows_byte_lock_api(tmp):
 
 def test_connector_log_windows_does_not_lock_active_inode_or_prefix_nul(tmp):
     """Windows ownership uses interlocks, never a byte lock on the active log."""
-    m = _mod()
-    path = Path(tmp) / "windows-active.log"
+    m, path = _mod(), Path(tmp) / "windows-active.log"
     seen = []
 
     def probe(fd):
@@ -1884,8 +1868,7 @@ def test_connector_log_sidecar_rejects_windows_link_and_replacement_targets(tmp)
 
 def test_connector_log_windows_hardlink_aliases_share_identity_lock(tmp):
     """Windows identity probing makes hard-link aliases contend safely."""
-    m = _mod()
-    target = Path(tmp) / "windows-inode-target.log"
+    m, target = _mod(), Path(tmp) / "windows-inode-target.log"
     alias = Path(tmp) / "windows-inode-alias.log"
     target.write_bytes(b"")
     os.link(target, alias)
@@ -1963,8 +1946,7 @@ def test_connector_log_exact_temp_collision_is_never_adopted_or_deleted(tmp):
 
 def test_connector_named_fallback_collision_is_never_adopted_or_deleted(tmp):
     """A fixed fallback temp collision survives failed publication intact."""
-    m = _mod()
-    path = Path(tmp) / "named-collision.log"
+    m, path = _mod(), Path(tmp) / "named-collision.log"
     payload = b"new-payload"
     temporary, claim, private = m._ConnectorLogWriter._named_publish_paths(path)
     collision = b"KEEP-NAMED-FALLBACK-COLLISION"
@@ -2037,8 +2019,7 @@ def test_connector_named_fixed_claim_stage_collision_is_preserved(tmp):
 
 def test_connector_named_fallback_preserves_foreign_canonical_claim(tmp):
     """A canonical claim without its matching stage is never adopted."""
-    m = _mod()
-    path = Path(tmp) / "foreign-claim.log"
+    m, path = _mod(), Path(tmp) / "foreign-claim.log"
     payload = b"FOREIGN-PAYLOAD"
     _temporary, claim, _payload = m._ConnectorLogWriter._named_publish_paths(path)
     record = (json.dumps({
