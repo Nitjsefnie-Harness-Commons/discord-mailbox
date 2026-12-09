@@ -10,7 +10,7 @@
 #   pip-compile --generate-hashes requirements-dev.in
 # It sits here, not beside pyproject.toml: Dependabot compiles a directory
 # holding pyproject.toml on the lowest Python its requires-python admits
-# (3.11), and compiles this directory on the Python the first lock header
+# (3.14), and compiles this directory on the Python the first lock header
 # it finds names, for every lock in it. Keep the dev, build and runtime
 # headers on the same Python, or a lock is compiled on a Python its own
 # header does not name.

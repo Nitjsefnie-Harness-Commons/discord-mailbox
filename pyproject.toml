@@ -7,7 +7,7 @@ name = "discord-mailbox"
 dynamic = ["version"]
 description = "File-backed Discord mailbox and connector for autonomous agents"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 license = "MIT"
 authors = [{ name = "Nitjsefnie" }]
 keywords = ["discord", "mailbox", "agents", "connector"]
