@@ -35,8 +35,8 @@ class _StaleJournals:
         born = generation = None
         if sys.platform.startswith('linux'):
             # shortcut: ctypes statx until requires-python reaches 3.15, then os.statx(...).stx_btime_ns
-            import ctypes
-            with contextlib.suppress(OSError, AttributeError):
+            with contextlib.suppress(OSError, AttributeError, ImportError):
+                import ctypes
                 found = ctypes.create_string_buffer(256)
                 if ctypes.CDLL(None, use_errno=True).statx(fd, b'', 0x1000, 0x800, found) == 0 and struct.unpack_from('I', found)[0] & 0x800:
                     seconds, nanoseconds = struct.unpack_from('qI', found, 80)
