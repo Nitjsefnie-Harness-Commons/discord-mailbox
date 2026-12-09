@@ -125,7 +125,7 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
             self.guilds = [*others, guild]
             self.loop = types.SimpleNamespace(create_task=self.tasks.append)
             self.bridge, self.directory, self.attachments, self.credentials = guild.text_channels
-            self.guild, self.dm, self.dms, self.responses = guild, DM, {}, {}
+            self.guild, self.dm, self.dms, self.responses, self.fresh = guild, DM, {}, {}, {}
             self.reactions, self.events, self.log = [], [], ""
             self.message = functools.partial(message, reactions=self.reactions)
 
@@ -145,6 +145,9 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
 
         def get_channel(self, channel_id):
             return next((ch for ch in (*guild.text_channels, *self.dms.values()) if ch.id == channel_id), None)
+
+        async def fetch_channel(self, channel_id):    # a REST read: only what a test put in `fresh`
+            return self.fresh[channel_id]()
 
         async def ask(self, requests):
             """Answer meta requests through the connector's own watcher."""
