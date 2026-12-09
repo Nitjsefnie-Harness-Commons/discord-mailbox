@@ -946,7 +946,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         try:
             try:
                 os.fchmod(fd, mode)
-            except (AttributeError, OSError):
+            except OSError:
                 pass
             cls._write_fd_bytes(fd, payload)
             os.fsync(fd)
@@ -1948,7 +1948,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             try:
                 try:
                     os.fchmod(fd, mode)
-                except (AttributeError, OSError):
+                except OSError:
                     os.chmod(str(payload_path), mode)
                 cls._write_fd_bytes(fd, payload)
                 os.fsync(fd)
@@ -2885,7 +2885,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             if mode is not None:
                 try:
                     os.fchmod(fd, mode)
-                except (AttributeError, OSError):
+                except OSError:
                     # The inode has no pathname yet; fchmod is the only safe
                     # operation.  Filesystems lacking it retain 0600.
                     pass
@@ -2972,7 +2972,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             if mode is not None:
                 try:
                     os.fchmod(fd, mode)
-                except (AttributeError, OSError):
+                except OSError:
                     os.chmod(str(name), mode)
             # Append the creation result before crossing the directory-fsync
             # boundary.  The durable transaction intent already names this
