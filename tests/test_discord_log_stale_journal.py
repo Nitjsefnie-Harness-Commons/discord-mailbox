@@ -86,9 +86,11 @@ def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_disc
 def _freed_inode_comes_next(directory, inode, name=None):
     """Hold each lower free inode number until `inode` comes back: as `name` if given, else freed for the next create."""
     for n in range(1024):
-        if ((probe := directory / (name or f"probe-{n}")).touch(), probe.stat().st_ino)[1] == inode:
+        if (number := ((probe := directory / (name or f"probe-{n}")).touch(), probe.stat().st_ino)[1]) == inode:
             return name is not None or not probe.unlink()
         _ = name and os.replace(probe, directory / f"probe-{n}")
+        if number > inode:  # past it: ext4 gives the lowest free number first
+            return False
     return False
 
 
@@ -96,7 +98,7 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
     """After the README's erasure a new log, there or elsewhere, made by the start or not, can get the crashed inode number."""
     m, ran = _mod(), set()
     rows = (("bg", "record", "."), ("bg", ".1", "."), ("bg", "torn", "."), ("sync", ".2", "."), ("migrate", ".2", "."), ("bg", "record", "away"), ("bg", "record", "back"), ("bg", "torn", "back"), ("migrate", ".2", "back"))
-    for (mode, at, where), reuse in ((row, reuse) for row in rows for reuse in ("the filesystem", "a model", "another program")):
+    for (mode, at, where), reuse in ((row, reuse) for row in rows for reuse in ("the filesystem", "a model", "another program", "no generation")):
         if reuse == "a model" and (mode, at, where, "the filesystem") in ran:  # a model only where the start's create got no number back
             continue
         path = _crashed(Path(tmp) / f"{mode}{at}{where}-{reuse}", at, mode)
@@ -110,7 +112,7 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
         left = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
         if reuse == "a model":  # the start's exclusive create gets the crashed inode, empty
             keep.write_bytes(b"")
-        elif not _freed_inode_comes_next(target.parent, inode, reuse == "another program" and target.name):  # its empty file takes the number
+        elif not _freed_inode_comes_next(target.parent, inode, reuse != "the filesystem" and target.name):  # another program's empty file takes it
             continue
 
         def create(file, flags, *args, keep=keep, target=target, real_open=os.open, **kwargs):
@@ -118,7 +120,7 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
                 os.replace(keep, file)
                 flags &= ~os.O_EXCL
             return real_open(file, flags, *args, **kwargs)
-        with _patched(m.os, open=create):
+        with _patched(m.os, open=create), mock.patch("fcntl.ioctl", side_effect=OSError(25, "ENOTTY")) if reuse == "no generation" else contextlib.nullcontext():  # overlayfs
             writer = m._ConnectorLogWriter(target, max_bytes=LIMIT, backup_count=2)
         with contextlib.closing(writer):
             digest = writer._identity_digest
@@ -129,7 +131,7 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
             now = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
             assert target.read_bytes() == b"fresh\n" and not _journals(m._ConnectorOwnership._IDENTITY_LOCK_ROOT, digest) and now == left, (mode, at, where, reuse)
     # Where no freed number comes back here (not ext4) no other program's file can take it.
-    assert all({row + (reuse,) for reuse in ("the filesystem", "a model")} & ran and (row + ("another program",) in ran or {r[3] for r in ran} == {"a model"}) for row in rows), sorted(ran)
+    assert all({row + (reuse,) for reuse in ("the filesystem", "a model")} & ran and ({row + ("another program",), row + ("no generation",)} <= ran or {r[3] for r in ran} == {"a model"}) for row in rows), sorted(ran)
 
 
 def test_a_journal_is_dropped_only_for_a_file_born_after_its_own_or_of_another_generation(tmp):
@@ -139,7 +141,8 @@ def test_a_journal_is_dropped_only_for_a_file_born_after_its_own_or_of_another_g
         journal = next(_mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.rotate.json"))
         first, rest = journal.read_bytes().split(b"\n", 1)
         born, generation = (record := json.loads(first)).pop("birth")
-        assert born is not None or not (hasattr(os, "statx") or hasattr(os.stat_result, "st_birthtime")), "a recorded birth time"
+        if hasattr(os, "statx") or not sys.platform.startswith("linux"):  # an independent read; none on Windows
+            assert born == (os.statx(path, os.STATX_BTIME).stx_btime_ns if hasattr(os, "statx") else None if os.name == "nt" else round(os.stat(path).st_birthtime * 10 ** 9)), born
         if edit in ("earlier", "later") and born is None or edit == "generation" and generation is None:
             edit = "same"  # what this platform or file system does not record
         birth = {"old": None, "unknown": [None, None], "earlier": [born and born + 1, generation], "later": [born and born - 1, generation]}.get(edit, [born, generation if edit != "generation" else generation ^ 1])
