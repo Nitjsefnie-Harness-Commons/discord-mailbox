@@ -105,9 +105,9 @@ def _recorded_birth(lock_root, case, later=False):
 
 def _generation(path):
     """The generation by the test's own FS_IOC_GETVERSION on a Linux machine of LONGS, else None."""
-    if sys.platform.startswith("linux") and (size := LONGS.get(os.uname().machine)):
+    if sys.platform.startswith("linux") and os.uname().machine in LONGS:  # the request's size field is the Python's long, as in the code
         with open(path, "rb") as file, contextlib.suppress(OSError):
-            return int.from_bytes(__import__("fcntl").ioctl(file, REQUESTS[size], bytes(8))[:4], sys.byteorder, signed=True)
+            return int.from_bytes(__import__("fcntl").ioctl(file, REQUESTS[struct.calcsize("l")], bytes(8))[:4], sys.byteorder, signed=True)
     return None
 
 
