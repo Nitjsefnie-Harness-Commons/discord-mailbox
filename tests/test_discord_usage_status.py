@@ -26,7 +26,7 @@ MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
 
 
 def _mb():
-    """Import discord_mb, or None when discord.py is absent on this host.
+    """Import discord_mb; skip when discord.py is absent on this host.
 
     A consumer box that never runs a connector has no discord.py, and a missing
     optional dependency must read as "not applicable here", not as a failure.
@@ -34,7 +34,7 @@ def _mb():
     try:
         return _util.load(MB, "discord_mb_under_test")
     except ImportError:
-        return None
+        raise _util.Skipped("discord.py is not installed") from None
 
 
 # --------------------------------------------------------------------------
@@ -43,8 +43,6 @@ def _mb():
 
 def test_pace_colours(_tmp):
     mb = _mb()
-    if mb is None:
-        return
     assert mb.pace_dot(40.0, 35.9) == "🔴", "over pace must be red"
     assert mb.pace_dot(0.0, 2.5) == "🟢", "under pace must be green"
     assert mb.pace_dot(36.3, 35.9) == "🟡", "+0.4pp is inside the band"
@@ -60,8 +58,6 @@ def test_pace_colours(_tmp):
 
 def test_duration_parsing(_tmp):
     mb = _mb()
-    if mb is None:
-        return
     assert mb.duration_secs("6h54m") == 6 * 3600 + 54 * 60
     assert mb.duration_secs("4d11h") == 4 * 86400 + 11 * 3600
     assert mb.duration_secs("45m") == 2700
@@ -72,8 +68,6 @@ def test_duration_parsing(_tmp):
 def test_coarse_duration(_tmp):
     """Biggest unit only, remainder ALWAYS up, minutes the floor unit."""
     mb = _mb()
-    if mb is None:
-        return
     assert mb.coarse_duration(8 * 3600 + 7 * 60) == "9h"
     assert mb.coarse_duration(2 * 3600) == "2h", "exact hours must not inflate"
     assert mb.coarse_duration(4 * 86400 + 11 * 3600) == "5d"
@@ -89,8 +83,6 @@ def test_coarse_duration(_tmp):
 def test_recovery_picks_the_nearer_clock(_tmp):
     """Whichever ends the red first: pace catching up, or the window resetting."""
     mb = _mb()
-    if mb is None:
-        return
     assert mb.recovery_label(
         {"recover_in": "6h54m", "resets_in": "4d11h"}) == "7h"
     # a reset that lands first is the real answer -- advertising a 3-day
@@ -111,8 +103,6 @@ def test_recovery_picks_the_nearer_clock(_tmp):
 
 def test_render_usage_name(_tmp):
     mb = _mb()
-    if mb is None:
-        return
     both = {"five_hour": {"pct": 5.0, "pace_pct": 9.0, "resets_in": "4h31m"},
             "weekly": {"pct": 41.0, "pace_pct": 36.0,
                        "recover_in": "6h54m", "resets_in": "4d11h"}}
@@ -139,8 +129,6 @@ def test_render_usage_name(_tmp):
 
 def test_scoped_windows_render_when_no_top_level_window_does(_tmp):
     mb = _mb()
-    if mb is None:
-        return
     one = {"pct": 0.0, "pace_pct": 16.2, "resets_in": "25d3h", "recover_in": None, "label": "30d"}
     assert mb.render_usage_name("codex", {"_scoped": [one]}) == "codex · 30d 🟢 0%"
     # list order, each with its own colour and red-only ETA; an entry without a
@@ -159,8 +147,6 @@ def test_scoped_windows_render_when_no_top_level_window_does(_tmp):
 
 def test_a_scoped_name_stays_within_the_channel_name_limit(_tmp):
     mb = _mb()
-    if mb is None:
-        return
 
     def scoped(*labels):
         return {"_scoped": [{"pct": 1.0, "pace_pct": 1.0, "label": x} for x in labels]}
@@ -177,8 +163,6 @@ def test_a_scoped_name_stays_within_the_channel_name_limit(_tmp):
 def test_usage_fetch_keeps_partial_results_on_provider_failure(tmp):
     """A missing optional Codex login must not erase Claude/Kimi status."""
     mb = _mb()
-    if mb is None:
-        return
     # Installed as a wheel there is no sibling helper, so point the resolver at
     # one; without it fetch_usage returns early and never reaches the mock.
     helper = Path(tmp) / "usage_query.py"
@@ -200,8 +184,6 @@ def test_usage_fetch_keeps_partial_results_on_provider_failure(tmp):
 def test_period_bucket_is_absolute_time(_tmp):
     """The same integer on every machine — this is what syncs hosts."""
     mb = _mb()
-    if mb is None:
-        return
     now = 1785300000.0
     assert mb.usage_period(now) == int(now // mb.USAGE_STATUS_INTERVAL)
     assert mb.usage_period(now + 299) == mb.usage_period(now)
@@ -210,8 +192,6 @@ def test_period_bucket_is_absolute_time(_tmp):
 
 def test_claim_slot_is_per_guild_and_monotonic(tmp):
     mb = _mb()
-    if mb is None:
-        return
     now = 1785300000.0
     p = mb.usage_period(now)
     assert mb.claim_usage_slot(p, guild_id=111, root=tmp, now=now) is True
@@ -231,8 +211,6 @@ def test_claim_slot_is_per_guild_and_monotonic(tmp):
 def test_orphaned_claim_lock_is_stolen(tmp):
     """A killed process mid-claim must not wedge the updater forever."""
     mb = _mb()
-    if mb is None:
-        return
     now = 1785300000.0
     _, lock = mb.usage_gate_paths(tmp, 333)
     lock.write_text("stale")
@@ -248,8 +226,6 @@ def test_orphaned_claim_lock_is_stolen(tmp):
 
 def test_lease_round_trip_and_expiry(_tmp):
     mb = _mb()
-    if mb is None:
-        return
     import calendar
     now = calendar.timegm(time.strptime("2026-07-29 13:25:30",
                                         "%Y-%m-%d %H:%M:%S"))
@@ -276,8 +252,6 @@ def test_lease_round_trip_and_expiry(_tmp):
 def test_lease_day_rollover(_tmp):
     """23:55Z read at 00:05Z is 10 minutes old, not 23h50m."""
     mb = _mb()
-    if mb is None:
-        return
     import calendar
     at = calendar.timegm(time.strptime("2026-07-30 00:05:00",
                                        "%Y-%m-%d %H:%M:%S"))
@@ -288,8 +262,6 @@ def test_lease_day_rollover(_tmp):
 def test_non_lease_names_are_not_leases(_tmp):
     """A status channel must never be mistaken for the lease channel."""
     mb = _mb()
-    if mb is None:
-        return
     assert mb.parse_claim_name("General") == (None, None)
     assert mb.parse_claim_name("") == (None, None)
     assert mb.parse_claim_name("claude · 5h 🟢 1% · 7d 🔴 41%") == (None, None)
@@ -304,8 +276,6 @@ def test_codex_is_a_board_provider(_tmp):
     beside the other two.
     """
     mb = _mb()
-    if mb is None:
-        return
     assert "codex" in mb.USAGE_PROVIDERS, (
         "codex is not a usage board provider, so its channel is never matched")
 
@@ -354,8 +324,6 @@ def test_a_board_with_no_reading_stops_asserting_a_figure(_tmp):
     minutes, so each dataless period before the threshold only counts.
     """
     mb = _mb()
-    if mb is None:
-        return
     # the defaults are no misses yet and nothing announced
     assert mb.usage_board_plan("claude", None, LIVE) == (None, 1, False)
     misses, marked, live = 0, False, LIVE
@@ -381,8 +349,6 @@ def test_the_stale_name_is_published_once_per_episode(_tmp):
     would sit outside Discord's 2-per-10-minutes budget.
     """
     mb = _mb()
-    if mb is None:
-        return
     stale = mb.render_stale_usage_name("claude")
     # already announced, and another host has since put a figure back up
     name, _, marked = mb.usage_board_plan("claude", None, LIVE,
@@ -400,8 +366,6 @@ def test_a_reading_ends_the_episode_and_re_arms_the_marker(_tmp):
     """Data coming back is what re-arms it — otherwise the second outage of a
     connector's life would go unannounced."""
     mb = _mb()
-    if mb is None:
-        return
     stale = mb.render_stale_usage_name("claude")
     name, misses, marked = mb.usage_board_plan(
         "claude", READING, stale, mb.USAGE_STALE_PERIODS, True)
@@ -427,8 +391,6 @@ def test_staleness_is_decided_per_provider(_tmp):
     """usage_query returns partial results — Claude and Kimi on a box with no
     Codex login. One provider dropping out must not blank the others."""
     mb = _mb()
-    if mb is None:
-        return
     data = {"claude": READING}
     n_claude, _, _ = mb.usage_board_plan("claude", data.get("claude"), LIVE,
                                          mb.USAGE_STALE_PERIODS, False)
@@ -443,8 +405,6 @@ def test_the_stale_name_carries_no_figure_and_stays_matchable(_tmp):
     """It has to survive the round trip: the channel is found again by the
     provider word in whatever this code last renamed it to."""
     mb = _mb()
-    if mb is None:
-        return
     for provider in mb.USAGE_PROVIDERS:
         name = mb.render_stale_usage_name(provider)
         assert provider in name.lower(), (

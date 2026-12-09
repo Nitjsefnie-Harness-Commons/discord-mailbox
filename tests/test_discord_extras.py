@@ -50,7 +50,7 @@ _CACHE = {}
 
 
 def _mod():
-    """(discord_mb, discord) or (None, None) when discord.py is absent here.
+    """(discord_mb, discord); skips the test when discord.py is absent here.
 
     Loaded once and cached — not for speed, but because each load re-runs the
     module's stdout UTF-8 wrap. That is idempotent (a marker on `sys`), and
@@ -61,7 +61,7 @@ def _mod():
             _CACHE['mb'] = _util.load(MB, "discord_mb_extras")
             _CACHE['discord'] = discord
         except ImportError:
-            _CACHE['mb'] = _CACHE['discord'] = None
+            raise _util.Skipped("discord.py is not installed") from None
     return _CACHE['mb'], _CACHE['discord']
 
 
@@ -93,8 +93,6 @@ class _Message(_Snapshot):
 
 def _msg(data):
     mb, discord = _mod()
-    if mb is None:
-        return None, None
     from discord.components import _component_factory
     return mb, _Message(data, discord, _component_factory)
 
@@ -102,8 +100,6 @@ def _msg(data):
 def test_components_v2_inside_a_forward(_tmp):
     """Content empty, payload in a snapshot's V2 components."""
     mb, msg = _msg(FORWARDED_V2)
-    if mb is None:
-        return
     x = mb.message_extras(msg)
     for needle in ("All Systems Operational", "claude.ai", "Claude Code",
                    "status.claude.com", "auto-updated"):
@@ -116,8 +112,6 @@ def test_components_v2_inside_a_forward(_tmp):
 def test_body_rendered_marks_a_body_that_is_not_the_message(_tmp):
     """`body_rendered` present IS the signal that `body` alone is not enough."""
     mb, msg = _msg(FORWARDED_V2)
-    if mb is None:
-        return
     rec = mb.attach_extras({"body": msg.content}, msg)
     assert "body_rendered" in rec
     assert "All Systems Operational" in rec["body_rendered"]
@@ -135,8 +129,6 @@ class _Reaction:
 def test_reactions_are_readable_off_the_record(_tmp):
     """Reactions have a read path, not only a write path."""
     mb, msg = _msg({"content": "hi"})
-    if mb is None:
-        return
     msg.reactions = [_Reaction("\u2705", 2, True), _Reaction("\U0001f44d", 1, False)]
     rec = mb.attach_extras({"body": msg.content}, msg)
     assert rec["reactions"] == [
@@ -148,8 +140,6 @@ def test_reactions_are_readable_off_the_record(_tmp):
 def test_me_distinguishes_my_receipt_from_anyone_reacting(_tmp):
     """"Did my ✅ land" and "did anyone react" are different questions."""
     mb, msg = _msg({"content": "hi"})
-    if mb is None:
-        return
     msg.reactions = [_Reaction("\u2705", 3, False)]
     rec = mb.attach_extras({"body": msg.content}, msg)
     assert rec["reactions"][0]["count"] == 3
@@ -160,8 +150,6 @@ def test_me_distinguishes_my_receipt_from_anyone_reacting(_tmp):
 def test_custom_emoji_reads_back_in_the_form_the_write_verb_takes(_tmp):
     """A reaction read here can be handed straight to `message react`."""
     mb, msg = _msg({"content": "hi"})
-    if mb is None:
-        return
     _mb, discord = _mod()
     custom = discord.PartialEmoji(name="clawd", id=1234567890)
     msg.reactions = [_Reaction(custom, 1, True)]
@@ -173,8 +161,6 @@ def test_custom_emoji_reads_back_in_the_form_the_write_verb_takes(_tmp):
 def test_a_message_without_reactions_gains_no_key(_tmp):
     """Additive, like every other extra: an unreacted message is unchanged."""
     mb, msg = _msg({"content": "plain"})
-    if mb is None:
-        return
     msg.reactions = []
     assert sorted(mb.attach_extras({"body": msg.content}, msg)) == ["body"]
 
@@ -196,8 +182,6 @@ def test_plain_message_record_is_unchanged(_tmp):
     The flattening is additive; if it started decorating every record, every
     consumer of the mailbox would have to learn new keys for nothing."""
     mb, msg = _msg({"content": "just a normal message"})
-    if mb is None:
-        return
     rec = mb.attach_extras({"body": msg.content}, msg)
     assert sorted(rec) == ["body"], rec
 
@@ -209,8 +193,6 @@ def test_classic_embed_is_captured_not_counted(_tmp):
         "url": "https://ci/1", "author": {"name": "CI"},
         "footer": {"text": "run 412"},
         "fields": [{"name": "branch", "value": "main", "inline": True}]}]})
-    if mb is None:
-        return
     rec = mb.attach_extras({"body": ""}, msg)
     body = rec.get("body_rendered", "")
     for needle in ("Build failed", "3 tests broke", "branch: main", "CI",
@@ -223,8 +205,6 @@ def test_unknown_component_type_degrades_visibly(_tmp):
     """A component Discord ships and discord.py has not modelled yet must
     leave a trace, not vanish — silence would look like an empty message."""
     mb, _ = _msg({"content": ""})
-    if mb is None:
-        return
 
     class Unknown:
         class type:
@@ -236,8 +216,6 @@ def test_unknown_component_type_degrades_visibly(_tmp):
 def test_flattener_survives_a_broken_component(_tmp):
     """One malformed component costs its own line, never the whole ingest."""
     mb, _ = _msg({"content": ""})
-    if mb is None:
-        return
 
     class Exploding:
         @property
@@ -249,8 +227,6 @@ def test_flattener_survives_a_broken_component(_tmp):
 
 def test_poll_is_captured(_tmp):
     mb, msg = _msg({"content": ""})
-    if mb is None:
-        return
 
     class Media:
         def __init__(self, text):
@@ -280,9 +256,7 @@ def test_repeated_import_keeps_stdout_alive(_tmp):
     the shared buffer on collection, so every later print in the PROCESS raised
     "I/O operation on closed file". Found by this suite loading the module once
     per test."""
-    mb, _ = _mod()
-    if mb is None:
-        return
+    _mod()
     import gc
     for i in range(3):
         _util.load(MB, f"discord_mb_reimport_{i}")
@@ -298,8 +272,6 @@ def test_reconnect_replays_the_complete_last_presence(_tmp):
     this fail even though the plugin task itself remains alive.
     """
     mb, discord = _mod()
-    if mb is None:
-        return
 
     class Client:
         def __init__(self):
@@ -343,8 +315,6 @@ def test_status_plugin_transport_failure_is_retried_after_reconnect(_tmp):
     the existing auto-uninstall behavior.
     """
     mb, _ = _mod()
-    if mb is None:
-        return
 
     ClientConnectionResetError = type(
         "ClientConnectionResetError", (Exception,),
@@ -500,8 +470,6 @@ def test_a_failed_recovery_is_retried_and_then_reported(_tmp):
     then reported.
     """
     mb, _ = _mod()
-    if mb is None:
-        return
 
     down = mb.status_plugin_down_event(
         "gpu_box", "the installed slot is gone", 4,
@@ -550,8 +518,6 @@ def test_fixture_matches_the_shipped_parser(_tmp):
     If a future discord.py stops parsing a type-17 container, this fails here
     rather than silently in production."""
     mb, msg = _msg(FORWARDED_V2)
-    if mb is None:
-        return
     snap = msg.message_snapshots[0]
     assert snap.components, "discord.py no longer parses the V2 container"
     assert getattr(snap.components[0].type, "value", None) == 17
