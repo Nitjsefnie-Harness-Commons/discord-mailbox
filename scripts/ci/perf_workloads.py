@@ -1,12 +1,13 @@
-"""The named workloads scripts/ci/perf_gate.py counts.
+"""The workloads scripts/ci/perf_gate.py counts.
 
 --list prints their names. NAME --repeat K imports what NAME needs and runs it
 K times, each in a fresh directory under TMPDIR, so --repeat 0 is the start-up
-the gate subtracts. Every loop is bounded by a count: no network, no token, no
-clock decides how much work a run does.
+the gate subtracts. Loop bounds are fixed: no network, token or clock sets a
+run's work.
 """
 import argparse
 import asyncio
+import gc
 import json
 import shutil
 import sys
@@ -94,6 +95,7 @@ def main(argv=None):
     shared = Path(tempfile.mkdtemp(prefix='perf-'))
     try:
         run = WORKLOADS[args.name](shared)
+        gc.collect()  # start-up's collections stay in start-up
         for _ in range(args.repeat):
             tmp = Path(tempfile.mkdtemp(prefix='perf-'))
             try:
