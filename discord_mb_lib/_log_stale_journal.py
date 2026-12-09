@@ -64,7 +64,7 @@ class _StaleJournals:
     def _holds_journaled(self: Any, journal: Path) -> bool:
         """Whether the active is non-empty and holds a state its journal recorded."""
         try:
-            if not self._path.stat().st_size:  # every empty file matches an empty state
+            if not (size := self._path.stat().st_size):  # every empty file matches an empty state
                 return False
             kind = 'rotate' if journal.name.endswith('.rotate.json') else 'migrate'
             manifest, root, log_name = self._journal_manifest(journal, kind)
@@ -76,7 +76,7 @@ class _StaleJournals:
             record = self._rotation_record(manifest, self._rotation_sidecar(journal))
             active = self._rotation_entries(record, root, log_name)[-1]
             with self._path.open('rb') as file:
-                exact, torn, appended = self._rewrite_matches(active, file.read(active['cut'] + len(active['tail']) + 1))
+                exact, torn, appended = self._rewrite_matches(active, file.read(min(max(active['cut'], 0), size) + len(active['tail']) + 1))
             return exact or torn or (appended and active['tail'] != b'')  # b'' starts every file
         except (OSError, RuntimeError, LookupError, TypeError, ValueError):
             return False
