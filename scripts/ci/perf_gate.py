@@ -143,7 +143,7 @@ def commits_in(revision_range, repo='.'):
 
 def changed_in(revision_range, repo='.'):
     """The files the range's net diff changes."""
-    out = subprocess.run(['git', '-C', repo, 'diff', '--name-only', '-z', revision_range], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run(['git', '-C', repo, 'diff', '--no-renames', '--name-only', '-z', revision_range], check=True, capture_output=True, text=True).stdout
     return {path for path in out.split('\0') if path}
 
 
@@ -261,7 +261,7 @@ def main(argv=None):
     gate.add_argument('--counts', required=True)
     gate.add_argument('--budget', required=True)
     gate.add_argument('--base-budget')
-    gate.add_argument('--range')
+    gate.add_argument('--range', help='an A..B revision range: the commits in it and its net diff')
     gate.add_argument('--seed-missing', action='store_true')
     ratchet = commands.add_parser('tighten')
     ratchet.add_argument('--counts', required=True)
