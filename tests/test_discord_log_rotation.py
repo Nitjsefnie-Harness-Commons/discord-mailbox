@@ -2392,8 +2392,7 @@ def _claim_swap_restore(mod, claim):
 
 def test_connector_named_claim_fd_entry_swap_restore_is_rejected_for_key(tmp):
     """Key publication binds the claim fd identity to its directory entry."""
-    m = _mod()
-    path = Path(tmp) / "swap-key"
+    m, path = _mod(), Path(tmp) / "swap-key"
     with _patched(m.os, O_TMPFILE=None):
         _old_entry, foreign = _claim_swap_restore(
             m, m._ConnectorLogWriter._named_publish_paths(path)[1])
@@ -2434,8 +2433,7 @@ def test_connector_named_claim_fd_entry_swap_restore_is_rejected_for_journals(tm
 
 def test_connector_log_preserves_forged_journal_staging_file(tmp):
     """A JSON-shaped journal temp is not proof of ownership."""
-    m = _mod()
-    path = Path(tmp) / "forged-journal.log"
+    m, path = _mod(), Path(tmp) / "forged-journal.log"
     writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
     journal = writer._migration_manifest_path()
     token = writer._identity_digest
@@ -2456,8 +2454,7 @@ def test_connector_log_preserves_forged_journal_staging_file(tmp):
 
 def test_connector_log_cleanup_preserves_rebound_temp_after_validation(tmp):
     """Cleanup must not unlink a foreign inode replacing a validated temp."""
-    m = _mod()
-    case = Path(tmp) / "cleanup-rebound-temp"
+    m, case = _mod(), Path(tmp) / "cleanup-rebound-temp"
     case.mkdir()
     path = case / "rebound.log"
     path.write_bytes(b"history\n" * 8)
@@ -2775,8 +2772,7 @@ writer.write("x")
 
 def test_connector_log_unlink_identity_rejects_swap_after_final_validation(tmp):
     """A rebound pathname is not deleted after identity validation completes."""
-    m = _mod()
-    path = Path(tmp) / "unlink-race.log"
+    m, path = _mod(), Path(tmp) / "unlink-race.log"
     path.write_bytes(b"OWNED-TEMP")
     expected_identity = m._ConnectorOwnership._identity_for(path)
     expected_entry_identity = m._ConnectorOwnership._entry_identity(path)
@@ -2809,8 +2805,7 @@ def test_connector_log_unlink_identity_rejects_swap_after_final_validation(tmp):
 
 def test_connector_log_alias_recovery_refuses_rebound_live_stable_path(tmp):
     """Alias recovery cannot overwrite a path rebound to another live inode."""
-    m = _mod()
-    case = Path(tmp)
+    m, case = _mod(), Path(tmp)
     private_lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
     private_lock_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     private_sentinel = (private_lock_root /
@@ -2870,8 +2865,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
 
 def test_connector_log_hardlinked_backup_replacement_preserves_external_inode(tmp):
     """A hard-linked backup slot is replaced, never published in place."""
-    m = _mod()
-    path = Path(tmp) / "backup-chronology.log"
+    m, path = _mod(), Path(tmp) / "backup-chronology.log"
     path.write_bytes(b"A" * 31)
     path.with_name("backup-chronology.log.1").write_bytes(b"BACKUP-ONE\n")
     external = Path(tmp) / "external-owner.log"
@@ -2890,8 +2884,7 @@ def test_connector_log_hardlinked_backup_replacement_preserves_external_inode(tm
 
 def test_connector_log_rotation_renames_backups_and_writes_the_active_copy_once(tmp):
     """Each retained backup moves down by rename, and the active's bytes are written once, into the new .1."""
-    m = _mod()
-    path = Path(tmp) / "rename.log"
+    m, path = _mod(), Path(tmp) / "rename.log"
     slots = [path, *(path.with_name(f"rename.log.{index}") for index in (1, 2, 3))]
     for index, slot in enumerate(slots):
         slot.write_bytes(str(index).encode() * 4000 + b"\n")
@@ -2999,8 +2992,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=2).write("x")
 
 def test_connector_log_preserves_user_notes_and_temps_with_embedded_tokens(tmp):
     """Startup cleanup deletes no user-owned notes file, even a temp whose name merely contains our token."""
-    m = _mod()
-    path = Path(tmp) / "custom.log"
+    m, path = _mod(), Path(tmp) / "custom.log"
     path.write_bytes(b"bounded\n")
     writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
     digest = writer._identity_digest
@@ -3015,24 +3007,21 @@ def test_connector_log_preserves_user_notes_and_temps_with_embedded_tokens(tmp):
 
 def test_connector_log_ownership_excludes_a_second_process(tmp):
     """A second process cannot open or rotate a path owned by the first."""
-    m = _mod()
-    path = Path(tmp) / "owned.log"
+    m, path = _mod(), Path(tmp) / "owned.log"
     with _held_in_child(path, 2), _refuses("a second process acquired the connector log"):
         m._ConnectorLogWriter(path, max_bytes=32, backup_count=2).close()
 
 
 def test_connector_log_ownership_locks_complete_rotation_namespace(tmp):
     """A live active connector excludes another connector on its backup slot."""
-    m = _mod()
-    path = Path(tmp) / "shared.log"
+    m, path = _mod(), Path(tmp) / "shared.log"
     with _held_in_child(path, 2), _refuses("a live connector acquired a pathname in another rotation namespace"):
         m._ConnectorLogWriter(path.with_name("shared.log.1"), max_bytes=32, backup_count=2).close()
 
 
 def test_connector_startup_exception_releases_ownership_and_pidfile(tmp):
     """An embedded startup failure must not strand the identity lock or PID."""
-    m = _mod()
-    state = Path(tmp) / "state"
+    m, state = _mod(), Path(tmp) / "state"
     state.mkdir()
     pidfile = state / "connector.pid"
     path = Path(tmp) / "startup.log"
@@ -3142,8 +3131,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2, lock_root=sys
 
 def test_connector_lock_root_rejects_untrusted_shapes(tmp):
     """Predictable connector roots reject links, foreign owners, and modes."""
-    m = _mod()
-    path = Path(tmp) / "trusted-shape.log"
+    m, path = _mod(), Path(tmp) / "trusted-shape.log"
     real_root = Path(tmp) / "real-root"
     real_root.mkdir(mode=0o700)
     link_root = Path(tmp) / "link-root"
@@ -3219,8 +3207,7 @@ def test_connector_staging_key_rejects_transient_swap_restore_during_open(tmp):
     if os.name == "nt":
         _util.skip("Windows refuses to rename a file that is open, so the "
                    "swap this models cannot be staged there")
-    m = _mod()
-    path = Path(tmp) / "connector-staging.key"
+    m, path = _mod(), Path(tmp) / "connector-staging.key"
     original = b"A" * m._ConnectorLogWriter._STAGING_KEY_BYTES
     rebound = b"B" * m._ConnectorLogWriter._STAGING_KEY_BYTES
     path.write_bytes(original)
@@ -4106,8 +4093,7 @@ if "{kind}" == "rotate":
 
 def test_connector_log_prepared_migration_recovery_streams_legacy_paths(tmp):
     """Prepared recovery hashes old active/source paths incrementally."""
-    m = _mod()
-    path = Path(tmp) / "prepared-streaming.log"
+    m, path = _mod(), Path(tmp) / "prepared-streaming.log"
     source = path.with_name("prepared-streaming.log.2")
     source.write_bytes(b"SRC0000\n")
     path.write_bytes(b"ACT0000\nACT0001\nACT0002\n")
@@ -4157,8 +4143,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
 
 def test_connector_log_migration_rejects_rebound_journal_destination(tmp):
     """Migration recovery fails closed before replacing a rebound slot."""
-    m = _mod()
-    path = Path(tmp) / "migration-rebound.log"
+    m, path = _mod(), Path(tmp) / "migration-rebound.log"
     path.write_bytes(b"".join(f"{i:02d}\n".encode() for i in range(12)))
     writer = m._ConnectorLogWriter(path, max_bytes=16, backup_count=2)
     lock_root = writer._owner.lock_root
@@ -4175,8 +4160,7 @@ def test_connector_log_migration_rejects_rebound_journal_destination(tmp):
 
 def test_connector_log_rotation_rejects_rebound_journal_destination(tmp):
     """Rotation recovery fails closed before replacing a rebound slot."""
-    m = _mod()
-    path = Path(tmp) / "rotation-rebound.log"
+    m, path = _mod(), Path(tmp) / "rotation-rebound.log"
     path.write_bytes(b"A" * 31)
     path.with_name("rotation-rebound.log.1").write_bytes(b"B" * 10)
     writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
@@ -4290,8 +4274,7 @@ def test_connector_ownership_never_blocks_on_its_own_sidecar(tmp):
     second name contended with the lock the same call had just taken and the
     connector refused to start at all, permanently (issue #217).
     """
-    m = _mod()
-    real = Path(tmp) / "real"
+    m, real = _mod(), Path(tmp) / "real"
     real.mkdir()
     (Path(tmp) / "link").symlink_to(real, target_is_directory=True)
     aliased = Path(tmp) / "link" / "self-block.log"
