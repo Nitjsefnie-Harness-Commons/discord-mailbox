@@ -1658,28 +1658,10 @@ def move_cli(args):
 
 
 def forum_cli(args):
-    identity = args.identity
-    if args.forum_action == 'list':
+    act = args.forum_action
+    if act == 'list':
         req = {'op': 'forum-list', 'channel': args.channel, 'archived': bool(args.archived), 'limit': args.limit}
-        try:
-            resp = _meta_request(identity, req, args.timeout)
-        except TimeoutError as e:
-            print(str(e), file=sys.stderr)
-            sys.exit(1)
-        if not resp.get('ok'):
-            print(f'error: {resp.get("error", resp)}', file=sys.stderr)
-            sys.exit(1)
-        if args.json:
-            print(json.dumps(resp, indent=2))
-            return
-        posts = resp.get('posts', [])
-        print(f"#{resp.get('forum_name')} ({resp.get('count')} posts):")
-        for p in posts:
-            flags = [f for f, on in (('PINNED', p.get('pinned')), ('archived', p.get('archived')), ('locked', p.get('locked'))) if on]
-            fl = ('  [' + ','.join(flags) + ']') if flags else ''
-            tags = ('  #' + ' #'.join(p['tags'])) if p.get('tags') else ''
-            print(f"  {(p.get('created') or '')[:19]}  thread_id={p['thread_id']}  ({p.get('message_count')} msgs){fl}{tags}  {p['name']!r}")
-    elif args.forum_action == 'create':
+    elif act == 'create':
         # Discord's forum starter message is capped at 2000 chars and the
         # connector does NOT auto-chunk it (unlike `send`, which chunks up to
         # MAX_BODY_TOTAL) — reject client-side so an over-long body fails with
@@ -1693,25 +1675,31 @@ def forum_cli(args):
             sys.exit(2)
         tags = [t for t in (args.tags.split(',') if args.tags else []) if t.strip()]
         req = {'op': 'forum-create', 'channel': args.channel, 'name': args.name, 'content': args.content, 'tags': tags}
-        try:
-            resp = _meta_request(identity, req, args.timeout)
-        except TimeoutError as e:
-            print(str(e), file=sys.stderr)
-            sys.exit(1)
-        if not resp.get('ok'):
-            print(f'error: {resp.get("error", resp)}', file=sys.stderr)
-            sys.exit(1)
+    else:
+        req = {'op': 'forum-delete', 'channel': args.channel}
+    try:
+        resp = _meta_request(args.identity, req, args.timeout)
+    except TimeoutError as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(1)
+    if not resp.get('ok'):
+        print(f'error: {resp.get("error", resp)}', file=sys.stderr)
+        sys.exit(1)
+    if act == 'list':
+        if args.json:
+            print(json.dumps(resp, indent=2))
+            return
+        posts = resp.get('posts', [])
+        print(f"#{resp.get('forum_name')} ({resp.get('count')} posts):")
+        for p in posts:
+            flags = [f for f, on in (('PINNED', p.get('pinned')), ('archived', p.get('archived')), ('locked', p.get('locked'))) if on]
+            fl = ('  [' + ','.join(flags) + ']') if flags else ''
+            tags = ('  #' + ' #'.join(p['tags'])) if p.get('tags') else ''
+            print(f"  {(p.get('created') or '')[:19]}  thread_id={p['thread_id']}  ({p.get('message_count')} msgs){fl}{tags}  {p['name']!r}")
+    elif act == 'create':
         print(f"created forum post: thread_id={resp.get('thread_id')} "
               f"starter_msg_id={resp.get('starter_msg_id')}  {resp.get('jump_url')}")
-    elif args.forum_action == 'delete':
-        try:
-            resp = _meta_request(identity, {'op': 'forum-delete', 'channel': args.channel}, args.timeout)
-        except TimeoutError as e:
-            print(str(e), file=sys.stderr)
-            sys.exit(1)
-        if not resp.get('ok'):
-            print(f'error: {resp.get("error", resp)}', file=sys.stderr)
-            sys.exit(1)
+    else:
         print(f"deleted forum post thread_id={resp.get('thread_id')}")
 
 
