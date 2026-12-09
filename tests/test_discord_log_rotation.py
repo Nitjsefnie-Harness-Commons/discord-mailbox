@@ -1133,8 +1133,7 @@ def test_connector_log_rotation_refuses_live_atomic_destination_swap(tmp):
 
 def test_connector_log_rotation_stage_swap_after_prepare_keeps_journal(tmp):
     """Rotation refuses a staged hard-link swap after preparation too."""
-    m = _mod()
-    path = Path(tmp) / "rotation-stage-after-prepare.log"
+    m, path = _mod(), Path(tmp) / "rotation-stage-after-prepare.log"
     path.write_bytes(b"A" * 31)
     destination = path.with_name("rotation-stage-after-prepare.log.1")
     external = Path(tmp) / "rotation-external-after-prepare.log"
@@ -1154,8 +1153,7 @@ def test_connector_log_rotation_stage_swap_after_prepare_keeps_journal(tmp):
 
 def test_connector_log_rotation_refuses_live_in_place_destination_swap(tmp):
     """Rotation checks the opened active inode before truncating it."""
-    m = _mod()
-    path = Path(tmp) / "rotation-live-in-place.log"
+    m, path = _mod(), Path(tmp) / "rotation-live-in-place.log"
     path.write_bytes(b"A" * 31)
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
     with _swap_on_open(m, path) as swapped:
@@ -1169,8 +1167,7 @@ def test_connector_log_rotation_refuses_live_in_place_destination_swap(tmp):
 
 def test_connector_log_migration_propagates_unremovable_old_backup(tmp):
     """A numeric backup beyond the configured count cannot be hidden."""
-    m = _mod()
-    path = Path(tmp) / "count-change.log"
+    m, path = _mod(), Path(tmp) / "count-change.log"
     path.write_text("active\n", encoding="utf-8")
     extra = path.with_name("count-change.log.3")
     extra.write_text("old\n", encoding="utf-8")
