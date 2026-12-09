@@ -87,16 +87,25 @@ def _freed_inode_comes_next(directory, inode, name=None):
     """Hold each lower free inode number until `inode` comes back: as `name` if given, else freed for the next create."""
     for n in range(1024):
         if (number := ((probe := directory / (name or f"probe-{n}")).touch(), probe.stat().st_ino)[1]) == inode:
-            return name is not None or not probe.unlink()
+            return bool(name) or not probe.unlink()
         _ = name and os.replace(probe, directory / f"probe-{n}")
         if number > inode:  # past it: ext4 gives the lowest free number first
             return False
     return False
 
 
+def _born_later(lock_root, case):
+    """Make the journal of `case`'s log say its file was born earlier, of another generation."""
+    for journal in lock_root.glob("*.json"):
+        first, rest = journal.read_bytes().split(b"\n", 1)
+        if (record := json.loads(first))["root"] == str(case):
+            born, generation = record["birth"]
+            journal.write_bytes(json.dumps({**record, "birth": [born and born - 1, None if generation is None else generation ^ 1]}).encode() + b"\n" + rest)
+
+
 def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing(tmp):
     """After the README's erasure a new log, there or elsewhere, made by the start or not, can get the crashed inode number."""
-    m, ran, lock_root = _mod(), set(), _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT
+    ran, lock_root = set(), (m := _mod())._ConnectorOwnership._IDENTITY_LOCK_ROOT
     rows = (("bg", "record", "."), ("bg", ".1", "."), ("bg", "torn", "."), ("sync", ".2", "."), ("migrate", ".2", "."), ("bg", "record", "away"), ("bg", "record", "back"), ("bg", "torn", "back"), ("migrate", ".2", "back"))
     for (mode, at, where), reuse, model in ((row, reuse, model) for row in rows for reuse in ("the filesystem", "another program", "no generation") for model in (False, True)):
         # A model only where no freed number came back; Windows records no birth to model another program's file by.
@@ -132,15 +141,6 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
             now = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
             assert target.read_bytes() == b"fresh\n" and not _journals(lock_root, digest) and now == left, (mode, at, where, reuse, model)
     assert all({row + (reuse, False), row + (reuse, True)} & ran or reuse != "the filesystem" and os.name == "nt" for row in rows for reuse in ("the filesystem", "another program", "no generation")), sorted(ran)
-
-
-def _born_later(lock_root, case):
-    """Make the journal of `case`'s log say its file was born earlier, of another generation."""
-    for journal in lock_root.glob("*.json"):
-        first, rest = journal.read_bytes().split(b"\n", 1)
-        if (record := json.loads(first))["root"] == str(case):
-            born, generation = record["birth"]
-            journal.write_bytes(json.dumps({**record, "birth": [born and born - 1, None if generation is None else generation ^ 1]}).encode() + b"\n" + rest)
 
 
 def test_a_journal_is_dropped_only_for_a_file_born_after_its_own_or_of_another_generation(tmp):
