@@ -1186,8 +1186,7 @@ def test_connector_log_migration_propagates_unremovable_old_backup(tmp):
 
 def test_connector_log_rotation_propagates_backup_deletion_failure(tmp):
     """Rotation does not swallow an error deleting a stale backup."""
-    m = _mod()
-    path = Path(tmp) / "rotate-delete.log"
+    m, path = _mod(), Path(tmp) / "rotate-delete.log"
     stale = path.with_name("rotate-delete.log.2")
     stale.write_bytes(b"stale\n")
     writer = m._ConnectorLogWriter(path, max_bytes=8, backup_count=2)
@@ -1346,8 +1345,7 @@ os._exit(0)
 
 def test_connector_log_close_releases_owner_when_handle_close_fails(tmp):
     """An active stream error cannot strand the connector log ownership lock."""
-    m = _mod()
-    path = Path(tmp) / "close-error.log"
+    m, path = _mod(), Path(tmp) / "close-error.log"
     writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
     real_handle = writer._fh
 
@@ -1364,8 +1362,7 @@ def test_connector_log_close_releases_owner_when_handle_close_fails(tmp):
 
 def test_connector_log_constructor_preserves_migration_error_if_owner_close_fails(tmp):
     """A startup migration error remains the primary exception."""
-    m = _mod()
-    path = Path(tmp) / "constructor-error.log"
+    m, path = _mod(), Path(tmp) / "constructor-error.log"
 
     def fail_migration(self):
         raise ValueError("primary migration failure")
@@ -1570,8 +1567,7 @@ def test_connector_live_legacy_pid_exit_closes_process_owner(tmp):
 
 def test_connector_log_malformed_history_is_bounded_with_replacement(tmp):
     """Malformed historical bytes become valid UTF-8 replacement records."""
-    m = _mod()
-    path = Path(tmp) / "malformed.log"
+    m, path = _mod(), Path(tmp) / "malformed.log"
     original = b"good\n\xff\xfe\xfd\n" * 5
     path.write_bytes(original)
     m._ConnectorLogWriter(path, max_bytes=8, backup_count=2).close()
@@ -1597,8 +1593,7 @@ def test_bounded_byte_chunks_fail_instead_of_emitting_invalid_utf8(tmp):
 
 def test_connector_log_count_decrease_removes_old_backups(tmp):
     """A count decrease removes numeric history beyond the new count."""
-    m = _mod()
-    path = Path(tmp) / "decrease.log"
+    m, path = _mod(), Path(tmp) / "decrease.log"
     path.write_text("active\n", encoding="utf-8")
     before = path.stat()
     path.with_name("decrease.log.1").write_text("one\n", encoding="utf-8")
@@ -1614,8 +1609,7 @@ def test_connector_log_count_decrease_removes_old_backups(tmp):
 
 def test_connector_log_count_decrease_preserves_rebound_obsolete_backup(tmp):
     """Count-decrease cleanup cannot unlink a replacement after observation."""
-    m = _mod()
-    path = Path(tmp) / "decrease-rebound.log"
+    m, path = _mod(), Path(tmp) / "decrease-rebound.log"
     path.write_text("active\n", encoding="utf-8")
     obsolete = path.with_name("decrease-rebound.log.3")
     obsolete.write_text("old\n", encoding="utf-8")
@@ -1638,8 +1632,7 @@ def test_connector_log_count_decrease_preserves_rebound_obsolete_backup(tmp):
 
 def test_connector_log_migration_preserves_rebound_source_and_journal(tmp):
     """Migration source cleanup retains a pathname replaced after staging."""
-    m = _mod()
-    path = Path(tmp) / "migration-source-rebound.log"
+    m, path = _mod(), Path(tmp) / "migration-source-rebound.log"
     path.write_bytes(b"active\n" * 8)
     obsolete = path.with_name("migration-source-rebound.log.3")
     obsolete.write_bytes(b"old\n")
@@ -1664,8 +1657,7 @@ def test_connector_log_migration_preserves_rebound_source_and_journal(tmp):
 
 def test_connector_log_journal_hardlink_swap_never_writes_external_inode(tmp):
     """A journal replacement cannot redirect manifest appends externally."""
-    m = _mod()
-    path = Path(tmp) / "journal-hardlink-swap.log"
+    m, path = _mod(), Path(tmp) / "journal-hardlink-swap.log"
     path.write_bytes(b"history\n" * 8)
     external = Path(tmp) / "external-journal-owner.log"
     external.write_bytes(b"EXTERNAL-JOURNAL-KEEP\n")
@@ -1689,8 +1681,7 @@ def test_connector_log_journal_hardlink_swap_never_writes_external_inode(tmp):
 
 def test_connector_log_rotation_preserves_rebound_sparse_destination(tmp):
     """Sparse rotation deletion retains a replacement at an absent slot."""
-    m = _mod()
-    path = Path(tmp) / "sparse-rebound.log"
+    m, path = _mod(), Path(tmp) / "sparse-rebound.log"
     path.write_bytes(b"A" * 31)
     obsolete = path.with_name("sparse-rebound.log.2")
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
