@@ -6,12 +6,12 @@
 # Compile it on the NEWEST Python the tests matrix runs (3.15):
 #   pip-compile --generate-hashes requirements-runtime.in
 # pip-compile resolves for its own interpreter and drops a dependency whose
-# marker is false there, and the lock must install on every matrix Python.
-# A dependency only newer Pythons need (audioop-lts, which discord.py
-# requires from 3.13 on) is kept only by a compile on a Python that needs
-# it, and the marker on its line below keeps it off older ones. A backport
-# only older Pythons need is listed here unconditionally instead, since a
-# marker false on the compiling Python drops the line.
+# marker is false there, and the lock must install on every matrix Python
+# (3.14 and 3.15). A dependency only 3.15 needs would be listed below with
+# a marker (python_version >= "3.15"): the compile on 3.15 keeps the line
+# and its marker, which keeps the dependency off 3.14. A backport only 3.14
+# needs would be listed below unconditionally instead, since a marker false
+# on the compiling Python drops the line.
 #
 # This file sits here, not beside pyproject.toml, for the same reason:
 # Dependabot compiles a directory holding pyproject.toml on the lowest Python
@@ -21,6 +21,3 @@
 # for the same reason, and all three headers must name the same Python.
 discord.py
 psutil
-audioop-lts; python_version >= "3.13"
-# aiohttp and aiosignal need it below Python 3.13.
-typing-extensions
