@@ -615,7 +615,8 @@ the workload needs. Wall-clock speed is not gated: the dashboard repos'
 speed comparator needs pytest's `--junitxml`, and pytest cannot run
 these suites (the tests are plain functions taking helper arguments,
 which pytest reads as fixture requests). Budgets live in
-`.github/perf-budget.json`. A pull request fails when a workload
+`.github/perf-budget.json`. A pull request fails when its counts were
+measured on another Python than the budget records, when a workload
 measures above budget × (1 + tolerance), when a budgeted workload is
 missing or fails to measure, and when a measured workload has no budget.
 Each push to `main` lowers a budget whose workload got cheaper by more
@@ -625,13 +626,31 @@ workload that has none, and commits the budget through
 budget file changes nothing else (a merge commit changes only the files
 that differ from every parent), and every raise of the head budget over
 the base is admitted by a `Perf-Budget-Raise:` trailer of one of those
-commits. A value names a raise: each raised, added or dropped workload
-by its name, a raised tolerance as `tolerance` and a changed Python
-version as `python`; a named raise is admitted only when the pull
-request holds a `feat` commit. A raise not admitted fails, and its
-workload is judged at the lower of the base and head budgets. A pull
-request that seeds the budget file, against a base without one, is
-exempt from both rules.
+commits. A value names a raise: each raised or added workload by its
+name and a raised tolerance as `tolerance`; a named raise is admitted
+only when the pull request holds a `feat` commit. A raise not admitted
+fails, and its workload is judged at the lower of the base and head
+budgets. Dropping an entry is no raise and needs no trailer: it is a
+removal, which passes for one of two reasons. Either the workload is
+gone from the tree (the counts list it nowhere), and its row reads
+`removed: gone from the tree`; a pull request with such a removal also
+passes each measured workload that has an entry in neither budget (a
+rename, split or merge successor) as `pending seed`, for the push to
+`main` to seed. Or its old number is no longer comparable: the workload
+is still measured and the pull request changes the measurement (a commit
+in it changes `scripts/ci/perf_workloads.py`, `scripts/ci/perf_gate.py`
+or `.github/workflows/perf.yml`, or the head budget records another
+Python or environment than the base), and its row reads
+`removed: measurement changed`. A drop of a workload still measured
+with no such change fails as `removed: breach`, since a breach is never a
+reason to remove an entry, and a dropped workload that fails to measure
+fails as `failed to measure`. A changed Python is admitted only when the head
+budget keeps no entry of the base, and is refused while any entry is
+left, whatever the trailers say. The gate prints each removal with its
+reason and the base budget, for the pull request's report to name and its
+reviewer to check. A pull request that seeds the budget file, against a
+base without one, is exempt from every rule that compares the head budget
+with the base.
 
 **Releasing = bumping `__version__`.** `tag` creates the tag, `release`
 publishes from it. Nothing bumps the version automatically: deciding
