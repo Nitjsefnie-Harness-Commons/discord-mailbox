@@ -533,19 +533,16 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                 resp['agents'] = await op_list_agents()
                 resp['ok'] = True
             elif op == 'register':
-                result = await op_register(req.get('body', ''))
-                resp.update(result)
+                resp.update(await op_register(req.get('body', '')))
                 resp['ok'] = True
             elif op == 'attachment-list':
                 resp['entries'] = await op_attachment_list(int(req.get('limit', 50)))
                 resp['ok'] = True
             elif op == 'attachment-upload':
-                result = await op_attachment_upload(req.get('path', ''), label=req.get('label'), channel_ref=req.get('channel'), paths=req.get('paths'))
-                resp.update(result)
+                resp.update(await op_attachment_upload(req.get('path', ''), label=req.get('label'), channel_ref=req.get('channel'), paths=req.get('paths')))
                 resp['ok'] = True
             elif op == 'attachment-download':
-                result = await op_attachment_download(req.get('msg_id', ''), dest_dir=req.get('dest_dir', ''), rename=req.get('rename'), channel_ref=req.get('channel'))
-                resp.update(result)
+                resp.update(await op_attachment_download(req.get('msg_id', ''), dest_dir=req.get('dest_dir', ''), rename=req.get('rename'), channel_ref=req.get('channel')))
                 resp['ok'] = True
             elif op == 'creds-list':
                 resp.update(await op_creds_list())
@@ -554,8 +551,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                 resp.update(await op_creds_get(req.get('domain', ''), login=req.get('login')))
                 resp['ok'] = True
             elif op == 'creds-add':
-                result = await op_creds_add(req.get('domain', ''), req.get('login', ''), req.get('password', ''), upsert=bool(req.get('upsert')))
-                resp.update(result)
+                resp.update(await op_creds_add(req.get('domain', ''), req.get('login', ''), req.get('password', ''), upsert=bool(req.get('upsert'))))
                 resp['ok'] = True
             elif op == 'conversation':
                 dm_user = req.get('dm_user')
@@ -1061,6 +1057,17 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             return channel.parent
         raise RuntimeError(f'{type(channel).__name__} is not a forum (or a post in one)')
 
+    def _tags_by_name(forum):
+        return {t.name.lower(): t for t in getattr(forum, 'available_tags', [])}
+
+    def _applied_tags(forum, names):
+        by_name = _tags_by_name(forum)
+        want = [s.strip() for s in names if s.strip()]
+        unknown = [w for w in want if w.lower() not in by_name]
+        if unknown:
+            raise RuntimeError(f'unknown forum tag(s) {unknown}; available: {[t.name for t in getattr(forum, "available_tags", [])]}')
+        return [by_name[w.lower()] for w in want]
+
     async def op_forum_list(channel_ref, include_archived=False, limit=100):
         'List a forum\'s posts (threads): pinned + active always; archived when asked. Active posts come from cache; archived are fetched.'
         forum = _as_forum(await resolve_channel_ref(channel_ref))
@@ -1115,21 +1122,11 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             'reason': f'forum post created via discord_mb by {identity}',
         }
         if tags:
-            by_name = {t.name.lower(): t for t in getattr(forum, 'available_tags', [])}
-            want = [s.strip() for s in tags if s.strip()]
-            unknown = [w for w in want if w.lower() not in by_name]
-            if unknown:
-                raise RuntimeError(f'unknown forum tag(s) {unknown}; available: {[t.name for t in forum.available_tags]}')
-            kwargs['applied_tags'] = [by_name[w.lower()] for w in want]
+            kwargs['applied_tags'] = _applied_tags(forum, tags)
         tm = await forum.create_thread(**kwargs)
         thread, starter = tm.thread, tm.message
-        return {
-            'thread_id': str(thread.id),
-            'name': thread.name,
-            'forum_id': str(forum.id),
-            'starter_msg_id': str(starter.id) if starter else None,
-            'jump_url': getattr(thread, 'jump_url', None),
-        }
+        return {'thread_id': str(thread.id), 'name': thread.name, 'forum_id': str(forum.id),
+                'starter_msg_id': str(starter.id) if starter else None, 'jump_url': getattr(thread, 'jump_url', None)}
 
     async def op_forum_delete(channel_ref):
         'Delete a forum post (its thread). Deleting the starter message does NOT remove a post — this does.'
@@ -1376,23 +1373,10 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         channel = await resolve_channel_ref(channel_ref)
         if not isinstance(channel, discord.Thread):
             raise RuntimeError(f'{type(channel).__name__} is not a thread/forum post')
-        kwargs: dict[str, Any] = {'reason': f'thread edit via discord_mb by {identity}'}
-        if name is not None:
-            kwargs['name'] = name
-        if archived is not None:
-            kwargs['archived'] = archived
-        if locked is not None:
-            kwargs['locked'] = locked
-        if pinned is not None:
-            kwargs['pinned'] = pinned
+        fields = {'name': name, 'archived': archived, 'locked': locked, 'pinned': pinned}
+        kwargs: dict[str, Any] = {'reason': f'thread edit via discord_mb by {identity}', **{k: v for k, v in fields.items() if v is not None}}
         if tags is not None:
-            parent = channel.parent
-            avail = {t.name.lower(): t for t in getattr(parent, 'available_tags', [])} if parent else {}
-            want = [s.strip() for s in tags if s.strip()]
-            unknown = [w for w in want if w.lower() not in avail]
-            if unknown:
-                raise RuntimeError(f'unknown forum tag(s) {unknown}; available: {[t.name for t in getattr(parent, "available_tags", [])]}')
-            kwargs['applied_tags'] = [avail[w.lower()] for w in want]
+            kwargs['applied_tags'] = _applied_tags(channel.parent, tags)
         if len(kwargs) == 1:
             raise ValueError('nothing to edit')
         await channel.edit(**kwargs)
