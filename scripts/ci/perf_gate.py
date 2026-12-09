@@ -13,8 +13,8 @@ trailer of a budget-only commit in a range with a feat commit, or when the
 python changed while the head keeps a base entry. A dropped entry is a
 removal row, no raise: it passes gone from the counts (each measured
 workload in neither budget then is pending seed) or with the measurement
-changed (a MEASUREMENT file in the range, the python, or the measured
-environment newly recorded), else fails as a breach. It prints the table
+changed (a MEASUREMENT file the range's net diff changes, the python, or
+the measured environment newly recorded), else fails. It prints the table
 and the budget re-recorded from the counts.
 tighten: write the budget lowered to every count below budget *
 (1 - tolerance) and seeded where missing, and exit 0, or write nothing and
@@ -141,6 +141,12 @@ def commits_in(revision_range, repo='.'):
                'type': kind and kind.group(1)}
 
 
+def changed_in(revision_range, repo='.'):
+    """The files the range's net diff changes."""
+    out = subprocess.run(['git', '-C', repo, 'diff', '--name-only', '-z', revision_range], check=True, capture_output=True, text=True).stdout
+    return {path for path in out.split('\0') if path}
+
+
 def _instructions(name, repeat, work, env):
     out = work / f'callgrind.{name}.{repeat}.out'
     run = subprocess.run(['valgrind', '--tool=callgrind', '--trace-children=no', f'--callgrind-out-file={out}',
@@ -201,7 +207,7 @@ def _report(rows, tolerance, notes, document):
             summary.write(text)
 
 
-def check(counts_doc, head_doc, base_doc=None, commits=(), seed_missing=False):
+def check(counts_doc, head_doc, base_doc=None, commits=(), seed_missing=False, changed=()):
     measured, failed, python, environment = counts(counts_doc)
     head = budget(head_doc)
     notes, judged, tolerance, pending, removed = [], dict(head[0]), head[1], set(measured) if seed_missing else set(), {}
@@ -224,7 +230,7 @@ def check(counts_doc, head_doc, base_doc=None, commits=(), seed_missing=False):
         dropped, kept = set(base[0]) - set(head[0]), sorted(set(base[0]) & set(head[0]))
         recorded = head_doc.get('environment')
         touched = (head[2] != base[2] or recorded is not None and recorded == environment and recorded != base_doc.get('environment')
-                   or any(MEASUREMENT & set(c['files']) for c in commits))
+                   or MEASUREMENT & set(changed))
         for name in dropped - failed:
             removed[name] = ('removed: gone from the tree' if name not in measured else
                              'removed: measurement changed' if touched else 'removed: breach')
@@ -268,8 +274,8 @@ def main(argv=None):
             args.out.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
             return 0
         if args.command == 'check':
-            commits = list(commits_in(args.range)) if args.range else []
-            return check(_read(args.counts), _read(args.budget), args.base_budget and _read(args.base_budget), commits, args.seed_missing)
+            commits, changed = (list(commits_in(args.range)), changed_in(args.range)) if args.range else ([], set())
+            return check(_read(args.counts), _read(args.budget), args.base_budget and _read(args.base_budget), commits, args.seed_missing, changed)
         measured, _, python, _ = counts(_read(args.counts))
         document = _read(args.budget)
         if python != budget(document)[2]:
