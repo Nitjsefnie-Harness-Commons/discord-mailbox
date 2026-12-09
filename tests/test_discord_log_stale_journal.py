@@ -94,24 +94,42 @@ def _freed_inode_comes_next(directory, inode, name=None):
     return False
 
 
-def _born_later(lock_root, case):
-    """Make the journal of `case`'s log say its file was born earlier, of another generation."""
+def _recorded_birth(lock_root, case, later=False):
+    """`case`'s journal's birth; `later` rewrites it to an earlier one, of another generation."""
     for journal in lock_root.glob("*.json"):
         first, rest = journal.read_bytes().split(b"\n", 1)
         if (record := json.loads(first))["root"] == str(case):
             born, generation = record["birth"]
-            journal.write_bytes(json.dumps({**record, "birth": [born and born - 1, None if generation is None else generation ^ 1]}).encode() + b"\n" + rest)
+            _ = later and journal.write_bytes(json.dumps({**record, "birth": [born and born - 1, None if generation is None else generation ^ 1]}).encode() + b"\n" + rest)
+            return [born, generation]
+    return None
+
+
+def _generation(path):
+    """The generation by the test's own FS_IOC_GETVERSION on LP64 Linux x86-64 and Arm64, else None."""
+    if sys.platform.startswith("linux") and os.uname().machine in ("x86_64", "aarch64"):
+        with open(path, "rb") as file, contextlib.suppress(OSError):
+            return int.from_bytes(__import__("fcntl").ioctl(file, 0x80087601, bytes(8))[:4], sys.byteorder, signed=True)
+    return None
+
+
+def _reported(path):
+    """Whether the host reports a birth or generation, read by the test itself."""
+    linux = sys.platform.startswith("linux")
+    return bool(hasattr(os, "statx") and os.statx(path, os.STATX_BTIME).stx_btime_ns is not None or _generation(path) is not None or not linux and os.name != "nt")
 
 
 def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing(tmp):
     """After the README's erasure a new log, there or elsewhere, made by the start or not, can get the crashed inode number."""
-    ran, lock_root = set(), (m := _mod())._ConnectorOwnership._IDENTITY_LOCK_ROOT
+    ran, exempt, lock_root = set(), set(), (m := _mod())._ConnectorOwnership._IDENTITY_LOCK_ROOT
     rows = (("bg", "record", "."), ("bg", ".1", "."), ("bg", "torn", "."), ("sync", ".2", "."), ("migrate", ".2", "."), ("bg", "record", "away"), ("bg", "record", "back"), ("bg", "torn", "back"), ("migrate", ".2", "back"))
     for (mode, at, where), reuse, model in ((row, reuse, model) for row in rows for reuse in ("the filesystem", "another program", "no generation") for model in (False, True)):
-        # A model only where no freed number came back; Windows records no birth to model another program's file by.
-        if model and ((mode, at, where, reuse, False) in ran or reuse != "the filesystem" and os.name == "nt"):
+        if model and (mode, at, where, reuse, False) in ran:  # a model only where no freed number came back
             continue
         path = _crashed(Path(tmp) / f"{mode}{at}{where}-{reuse}-{model}", at, mode)
+        if reuse != "the filesystem" and _recorded_birth(lock_root, path.parent) == [None, None] and not _reported(path):  # nothing tells them apart (Windows)
+            exempt.add((mode, at, where, reuse))
+            continue
         target, keep, inode = path.with_name("connector.log" if where == "." else f"{where}.log"), path.with_name("keep"), path.stat().st_ino
         if at == "torn":  # superseded, so its tail is written back
             _ = os.replace(path, aside := path.with_name("aside")), _rotate(path), os.replace(aside, path)
@@ -121,7 +139,7 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
         _ = [slot.unlink() for slot in path.parent.glob("connector.log*" if where == "." else "*connector.log*") if slot != path or where != "back"]
         left = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
         if model:  # the kept crashed inode, emptied, for the start's create or another program's file
-            _ = keep.write_bytes(b""), reuse != "the filesystem" and (os.replace(keep, target), _born_later(lock_root, path.parent))
+            _ = keep.write_bytes(b""), reuse != "the filesystem" and (os.replace(keep, target), _recorded_birth(lock_root, path.parent, later=True))
         elif not _freed_inode_comes_next(target.parent, inode, reuse != "the filesystem" and target.name):  # another program's empty file takes it
             continue
 
@@ -140,7 +158,7 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
             _restart(target, LIMIT, 2)
             now = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
             assert target.read_bytes() == b"fresh\n" and not _journals(lock_root, digest) and now == left, (mode, at, where, reuse, model)
-    assert all({row + (reuse, False), row + (reuse, True)} & ran or reuse != "the filesystem" and os.name == "nt" for row in rows for reuse in ("the filesystem", "another program", "no generation")), sorted(ran)
+    assert all({row + (reuse, False), row + (reuse, True)} & ran or row + (reuse,) in exempt for row in rows for reuse in ("the filesystem", "another program", "no generation")), sorted(ran)
 
 
 def test_a_journal_is_dropped_only_for_a_file_born_after_its_own_or_of_another_generation(tmp):
@@ -152,6 +170,7 @@ def test_a_journal_is_dropped_only_for_a_file_born_after_its_own_or_of_another_g
         born, generation = (record := json.loads(first)).pop("birth")
         if hasattr(os, "statx") or not sys.platform.startswith("linux"):  # an independent read; none on Windows
             assert born == (os.statx(path, os.STATX_BTIME).stx_btime_ns if hasattr(os, "statx") else None if os.name == "nt" else round(os.stat(path).st_birthtime * 10 ** 9)), born
+        assert generation == _generation(path), generation
         if edit in ("earlier", "later") and born is None or edit == "generation" and generation is None:
             edit = "same"  # what this platform or file system does not record
         birth = {"old": None, "unknown": [None, None], "earlier": [born and born + 1, generation], "later": [born and born - 1, generation]}.get(edit, [born, generation if edit != "generation" else generation ^ 1])
