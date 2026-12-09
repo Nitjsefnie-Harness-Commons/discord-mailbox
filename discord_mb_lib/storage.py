@@ -3360,7 +3360,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             # a bounded orphan survives every normal open that needs no new
             # rotation or migration.
             self._recover_named_claim(journal, auth_key=self._staging_key_bytes)
-        self._settle_stale_journals(tuple(journal for journal, _kind in journals))  # before any journal's slots are locked or read
+        self._settle_stale_journals(tuple(journal for journal, _kind in journals))  # before any journal's slots are locked
         for journal, kind in journals:
             records = self._lock_journal_stable_paths(journal, kind)
             if records is not None:
