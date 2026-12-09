@@ -143,6 +143,7 @@
 !/tests/test_discord_extension_trust.py
 !/tests/test_discord_extensions.py
 !/tests/test_discord_extras.py
+!/tests/test_discord_forum_tags.py
 !/tests/test_discord_gateway_state.py
 !/tests/test_discord_linked_messages.py
 !/tests/test_discord_log_recovery.py

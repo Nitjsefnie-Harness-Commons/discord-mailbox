@@ -524,40 +524,6 @@ def test_fixture_matches_the_shipped_parser(_tmp):
     assert json.loads(json.dumps(mb.message_extras(msg))), "must stay JSON-safe"
 
 
-def test_forum_create_rejects_overlong_body_before_api(_tmp):
-    """`forum create` must fail client-side on >2000 chars: the error names the
-    limit and the actual length, and _meta_request is never reached, so the call
-    is not lost to a raw API 400."""
-    import contextlib
-    import io
-    import types
-    mb, _ = _mod()
-    if mb is None:
-        return
-    args = types.SimpleNamespace(
-        identity="test", forum_action="create", channel="c", name="n",
-        content="x" * 2001, tags=None, timeout=60.0)
-
-    def _boom(*a, **k):
-        raise AssertionError("API contacted despite the client-side check")
-
-    orig = mb._meta_request
-    mb._meta_request = _boom
-    err = io.StringIO()
-    try:
-        with contextlib.redirect_stderr(err):
-            try:
-                mb.forum_cli(args)
-            except SystemExit as e:
-                assert e.code == 2, f"exit {e.code}, want 2"
-            else:
-                raise AssertionError("over-long body was accepted")
-    finally:
-        mb._meta_request = orig
-    assert "2000" in err.getvalue() and "2001" in err.getvalue(), \
-        f"error must name the limit and the actual length: {err.getvalue()!r}"
-
-
 def main():
     return _util.runner(_util.collect(globals()), tmp_prefix="discordextras_")
 
