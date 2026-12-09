@@ -121,10 +121,9 @@ connector's [lock root](#stores-and-retention) itself (default
 for example under a systemd unit with `ProtectHome=tmpfs`, to an absolute path
 that does not exist yet inside an existing directory the connector's user can
 write, such as `/var/lib/discord-mailbox/locks`. The connector creates it with
-mode `0700` (on Windows, which has no POSIX permission bits, Python 3.11.10 or
-a later 3.11, 3.12.4 or a later 3.12, and 3.13 onwards turn it into an access
-list for only the user, SYSTEM and administrators, and earlier releases ignore
-it); it does not create missing
+mode `0700` (on Windows, which has no POSIX permission bits, every supported
+Python turns it into an access list for only the user, SYSTEM and
+administrators); it does not create missing
 parent directories. A path that already exists must be a real directory (not a
 symlink or reparse point). On POSIX it must also be owned by the connector's
 user with no group or other permissions, so a shared directory such as `/tmp`
