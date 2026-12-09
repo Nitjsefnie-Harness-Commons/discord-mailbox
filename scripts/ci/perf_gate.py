@@ -13,9 +13,9 @@ trailer of a budget-only commit in a range with a feat commit, or when the
 python changed while the head keeps a base entry. A dropped entry is a
 removal row, no raise: it passes gone from the counts (each measured
 workload in neither budget then is pending seed) or with the measurement
-changed (a MEASUREMENT file in the range, the python or the environment),
-else fails as a breach. It prints the table and the budget re-recorded from
-the counts.
+changed (a MEASUREMENT file in the range, the python, or the measured
+environment newly recorded), else fails as a breach. It prints the table
+and the budget re-recorded from the counts.
 tighten: write the budget lowered to every count below budget *
 (1 - tolerance) and seeded where missing, and exit 0, or write nothing and
 exit 3.
@@ -222,7 +222,9 @@ def check(counts_doc, head_doc, base_doc=None, commits=(), seed_missing=False):
         if 'tolerance' in undeclared:
             tolerance = min(tolerance, base[1])
         dropped, kept = set(base[0]) - set(head[0]), sorted(set(base[0]) & set(head[0]))
-        touched = head[2] != base[2] or head_doc.get('environment') != base_doc.get('environment') or any(MEASUREMENT & set(c['files']) for c in commits)
+        recorded = head_doc.get('environment')
+        touched = (head[2] != base[2] or recorded is not None and recorded == environment and recorded != base_doc.get('environment')
+                   or any(MEASUREMENT & set(c['files']) for c in commits))
         for name in dropped - failed:
             removed[name] = ('removed: gone from the tree' if name not in measured else
                              'removed: measurement changed' if touched else 'removed: breach')

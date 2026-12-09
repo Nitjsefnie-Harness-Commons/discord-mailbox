@@ -639,8 +639,9 @@ rename, split or merge successor) as `pending seed`, for the push to
 `main` to seed. Or its old number is no longer comparable: the workload
 is still measured and the pull request changes the measurement (a commit
 in it changes `scripts/ci/perf_workloads.py`, `scripts/ci/perf_gate.py`
-or `.github/workflows/perf.yml`, or the head budget records another
-Python or environment than the base), and its row reads
+or `.github/workflows/perf.yml`, the head budget records another Python
+than the base, or it records the environment the counts were measured on
+where the base records another or none), and its row reads
 `removed: measurement changed`. A drop of a workload still measured
 with no such change fails as `removed: breach`, since a breach is never a
 reason to remove an entry, and a dropped workload that fails to measure
