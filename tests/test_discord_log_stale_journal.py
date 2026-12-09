@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A rotation or migration journal a crash left never blocks a later start."""
 import contextlib
+import hashlib
 import json
 import os
 import sys
@@ -161,21 +162,33 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
     assert all({row + (reuse, False), row + (reuse, True)} & ran or row + (reuse,) in exempt for row in rows for reuse in ("the filesystem", "another program", "no generation")), sorted(ran)
 
 
-def test_a_journal_is_dropped_only_for_a_file_born_after_its_own_or_of_another_generation(tmp):
-    """The crashed file recovers unless its journal records an earlier birth or another generation."""
-    for index, edit in enumerate(("same", "old", "unknown", "earlier", "later", "generation")):
-        path = _crashed(Path(tmp) / str(index), "torn", "bg")
-        journal = next(_mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.rotate.json"))
+def _empty_tail(sidecar):
+    """Rewrite a .swap record so the active's recorded tail is empty, which every file starts with."""
+    raw, empty = sidecar.read_bytes(), hashlib.sha256(b"").hexdigest()
+    (record := json.loads(raw[40:40 + int.from_bytes(raw[:8], "big")]))["destinations"][-1].update(tail="", tail_sha256=empty, size=0, sha256=empty)
+    sidecar.write_bytes(len(payload := json.dumps(record).encode()).to_bytes(8, "big") + hashlib.sha256(payload).digest() + payload)
+
+
+def test_a_journal_is_dropped_for_another_generation_or_a_later_birth_without_its_bytes(tmp):
+    """The crashed file recovers unless its generation differs, or it reads as born later and holds no non-empty state its journal recorded."""
+    lock_root, window = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, [b"".join(f"line {i:02d}\n".encode() for i in range(*span)) for span in ((8, 10), (4, 8), (0, 4))]
+    writes = {"other": b"OTHER\n", "empty tail": b"OTHER\n", "a start of the tail": b"crash 0\n", "the tail then more": b"crash 0\ncrash 1\nnext\n", "published": window[0], "a backup's": window[2]}
+    rows = [("torn", "bg", edit, None) for edit in ("same", "old", "unknown", "earlier", "later")] + [("record", "bg", edit, None) for edit in ("later", "later?", "generation")] + [("record", "bg", "later", content) for content in ("other", "empty tail", "a start of the tail", "the tail then more", "unreadable")]
+    for index, (at, mode, edit, content) in enumerate(rows + [(".2", "migrate", "later", content) for content in (None, "other", "published", "a backup's")] + [(".2", "migrate", "later?", None)]):  # later?: the generation unknown; torn: empty
+        path = _crashed(Path(tmp) / str(index), at, mode)
+        journal = next(lock_root.glob("*.json"))
         first, rest = journal.read_bytes().split(b"\n", 1)
         born, generation = (record := json.loads(first)).pop("birth")
         if hasattr(os, "statx") or not sys.platform.startswith("linux"):  # an independent read; none on Windows
             assert born == (os.statx(path, os.STATX_BTIME).stx_btime_ns if hasattr(os, "statx") else None if os.name == "nt" else round(os.stat(path).st_birthtime * 10 ** 9)), born
         assert generation == _generation(path), generation
-        if edit in ("earlier", "later") and born is None or edit == "generation" and generation is None:
-            edit = "same"  # what this platform or file system does not record
-        birth = {"old": None, "unknown": [None, None], "earlier": [born and born + 1, generation], "later": [born and born - 1, generation]}.get(edit, [born, generation if edit != "generation" else generation ^ 1])
-        _ = journal.write_bytes(json.dumps(record if birth is None else {**record, "birth": birth}).encode() + b"\n" + rest), _restart(path, LIMIT, 2)
-        assert path.read_bytes() == (b"" if edit in ("later", "generation") else b"crash 0\ncrash 1\n") and not _journals(journal.parent), (edit, path.read_bytes())
+        if edit.startswith(("earlier", "later")) and born is None or edit == "generation" and generation is None:
+            edit, content = "same", None  # what this platform or file system does not record
+        birth = {"old": None, "unknown": [None, None], "earlier": [born and born + 1, generation], "later": [born and born - 1, generation], "later?": [born and born - 1, None]}.get(edit, [born, generation if edit != "generation" else generation ^ 1])
+        _ = journal.write_bytes(json.dumps(record if birth is None else {**record, "birth": birth}).encode() + b"\n" + rest + b"{}\n" * (content == "unreadable")), content in writes and path.write_bytes(writes[content]), content == "empty tail" and _empty_tail(journal.with_suffix(".swap"))
+        before, dropped = [p.read_bytes() for p in _window(path)], edit == "generation" or edit.startswith("later") and (at == "torn" or content in ("other", "empty tail", "a backup's", "unreadable"))
+        _restart(path, LIMIT, 2)  # kept: a start of the tail is written back, the tail then more stays
+        assert [p.read_bytes() for p in _window(path)] == (before if dropped else window if mode == "migrate" else [max(writes.get(content, b""), b"crash 0\ncrash 1\n", key=len), *window[:2]]) and not _journals(lock_root), (at, mode, edit, content, [p.read_bytes() for p in _window(path)])
 
 
 def test_a_crashed_log_moved_before_its_next_start_keeps_its_journal_until_it_returns(tmp):

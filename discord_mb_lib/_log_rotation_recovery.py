@@ -236,24 +236,23 @@ class _RotationRecovery:
                         f'connector log journal destination was rebound: {destination}')
             else:
                 expected, swapped = self._owner.identity, entry['swapped']
-                data, cut, tail = destination.read_bytes(), entry['cut'], entry['tail']
+                data, tail = destination.read_bytes(), entry['tail']
                 holder = decided.get(destination.name + '.1')
                 holds_prefix = holder is None or (
                     holder[1] in ('complete', 'publish') and
                     holder[0].get('sha256') == entry['prefix_sha256'])
-                exact = (data[cut:] == tail and len(data) == cut + len(tail) and
-                         self._sha256_bytes(data[:cut]) == entry['prefix_sha256'])
+                exact, torn, appended = self._rewrite_matches(entry, data)
                 whole = exact and holds_prefix
                 if data == tail:
                     outcome = 'complete'
-                elif not swapped and (whole or (entry['v5'] and holds_prefix and tail.startswith(data))):
+                elif not swapped and (whole or (holds_prefix and torn)):
                     # Or a crash inside the tail's in-place write.
                     if temporary is not None and not staged_temp:
                         raise RuntimeError(
                             f'connector log rotation is incomplete: '
                             f'{destination.name} has no staged replacement')
                     outcome = 'rewrite'
-                elif entry['v5'] and data.startswith(tail):
+                elif appended:
                     # The tail, then later appends: checked after prefix plus tail, which may begin with the tail.
                     outcome = 'complete'
                 elif holder is not None and holder[1] == 'absent' and exact:
@@ -273,6 +272,13 @@ class _RotationRecovery:
             decided[destination.name] = (entry, outcome)
             plan.append((entry, outcome, expected))
         return plan
+
+    def _rewrite_matches(self: Any, entry: dict[str, Any], data: bytes) -> tuple[bool, bool, bool]:
+        """(prefix+tail, a start of the tail, tail+more)"""
+        tail, cut = entry['tail'], entry['cut']
+        exact = (data[cut:] == tail and len(data) == cut + len(tail) and
+                 self._sha256_bytes(data[:cut]) == entry['prefix_sha256'])
+        return exact, entry['v5'] and tail.startswith(data), entry['v5'] and data.startswith(tail)
 
     def _apply_rotation(self: Any, plan: list[tuple]) -> None:
         """Carry out each decided entry, revalidating a slot before changing it."""

@@ -22,7 +22,7 @@ class _StaleJournals:
             if journal.name not in found:
                 if f'{journal.stem}.superseded' in found:
                     (root / f'{journal.stem}.superseded').unlink(missing_ok=True)
-            elif created or self._reissued(self._recorded(journal)[1]):
+            elif created or self._reissued(self._recorded(journal)[1], journal):
                 self._drop_journal(journal)
         for name in found.difference(journal.name for journal in own):
             if name.endswith('.json') and self._recorded(root / name)[0] == self._path:
@@ -50,13 +50,34 @@ class _StaleJournals:
             born = round(stat_result.st_birthtime * 10 ** 9)
         return [born, generation]
 
-    def _reissued(self: Any, recorded: Any) -> bool:
-        """Born after the recorded file or of another generation: not that file."""
+    def _reissued(self: Any, recorded: Any, journal: Path) -> bool:
+        """Of another generation, or born later without its journaled bytes: not the recorded file."""
         try:
             (born, generation), (now_born, now_generation) = recorded, self._owner.birth
-            return ((None not in (born, now_born) and now_born > born) or
-                    (None not in (generation, now_generation) and now_generation != generation))
+            if None not in (generation, now_generation) and now_generation != generation:
+                return True
+            later = None not in (born, now_born) and now_born > born
         except (TypeError, ValueError):
+            return False
+        return later and not self._holds_journaled(journal)  # setattrlist can move a birth time
+
+    def _holds_journaled(self: Any, journal: Path) -> bool:
+        """Whether the active is non-empty and holds a state its journal recorded."""
+        try:
+            if not self._path.stat().st_size:  # every empty file matches an empty state
+                return False
+            kind = 'rotate' if journal.name.endswith('.rotate.json') else 'migrate'
+            manifest, root, log_name = self._journal_manifest(journal, kind)
+            if kind == 'migrate':
+                active = [item for item in manifest['destinations'] if item['destination'] == str(root / log_name)]
+                states = [(item['size'], item['sha256']) for item in active] + [
+                    (item['before_size'], item['before_sha256']) for item in active if item.get('before_present')]
+                return any(self._file_matches_state(self._path, size, digest) for size, digest in states)
+            record = self._rotation_record(manifest, self._rotation_sidecar(journal))
+            active = self._rotation_entries(record, root, log_name)[-1]
+            exact, torn, appended = self._rewrite_matches(active, self._path.read_bytes())
+            return exact or torn or (appended and active['tail'] != b'')  # b'' starts every file
+        except (OSError, RuntimeError, KeyError, TypeError, ValueError):
             return False
 
     @staticmethod
