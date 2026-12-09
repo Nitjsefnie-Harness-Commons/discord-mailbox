@@ -75,7 +75,8 @@ class _StaleJournals:
                 return any(self._file_matches_state(self._path, size, digest) for size, digest in states)
             record = self._rotation_record(manifest, self._rotation_sidecar(journal))
             active = self._rotation_entries(record, root, log_name)[-1]
-            exact, torn, appended = self._rewrite_matches(active, self._path.read_bytes())
+            with self._path.open('rb') as file:
+                exact, torn, appended = self._rewrite_matches(active, file.read(active['cut'] + len(active['tail']) + 1))
             return exact or torn or (appended and active['tail'] != b'')  # b'' starts every file
         except (OSError, RuntimeError, LookupError, TypeError, ValueError):
             return False
