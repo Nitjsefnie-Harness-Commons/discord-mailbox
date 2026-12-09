@@ -597,45 +597,40 @@ if mode == "count":
 
 
 def test_connector_log_migration_recovers_partial_in_place_publish(tmp):
-    """A torn active-inode copy resumes only from its durable staged temp."""
-    case = Path(tmp) / "partial-in-place"
-    case.mkdir()
-    path = case / "partial.log"
-    original = b"".join(f"{i:02d}\n".encode() for i in range(12))
-    path.write_bytes(original)
+    """A torn active-inode copy, by the migration or by the recovery resuming it, resumes from its staged temp."""
+    original, lock_root = b"".join(f"{i:02d}\n".encode() for i in range(12)), Path(os.environ[LOCK_ROOT_ENV])
+    # Exits 177 once .1 is replaced ("replace"), else 176 inside the active's copy after its first argv[3] bytes.
     child = r'''
+W, real_replace = mod._ConnectorLogWriter, os.replace
 def partial_publish(destination, temporary, *args):
-    raw = temporary.read_bytes()
-    data, _ = mod._ConnectorLogWriter._staged_payload(raw)
     with open(destination, "r+b", buffering=0) as active:
         active.truncate(0)
-        partial = data[:max(1, len(data) // 2)]
-        os.write(active.fileno(), partial)
+        os.write(active.fileno(), W._staged_payload(temporary.read_bytes())[0][:int(sys.argv[3])])
         os.fsync(active.fileno())
     os._exit(176)
-mod._ConnectorLogWriter._publish_in_place = staticmethod(partial_publish)
-mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
+W._publish_in_place = staticmethod(partial_publish)
+if sys.argv[4] == "replace":
+    os.replace = lambda source, destination, **kwargs: (real_replace(source, destination, **kwargs), os.fspath(destination).endswith(".1") and os._exit(177))
+W(sys.argv[2], max_bytes=16, backup_count=2)
 '''
-    _run_child(child, path, code=176)
-
-    lock_root = Path(os.environ[LOCK_ROOT_ENV])
-    journals = list(lock_root.glob("*.migrate.json"))
-    assert len(journals) == 1, [item.name for item in journals]
-    manifest = json.loads(journals[0].read_text(encoding="utf-8").splitlines()[-1])
-    active = next(entry for entry in manifest["destinations"]
-                  if entry["destination"] == str(path))
-    assert active["publish_state"] == "publishing"
-    staged = Path(active["temporary"])
-    assert staged.is_file()
-    staged_payload, _ = _mod()._ConnectorLogWriter._staged_payload(
-        staged.read_bytes())
-    assert path.read_bytes() != staged_payload, "partial-write crash was vacuous"
-
-    _restart(path, 16, 2)
-    slots = [path.with_name("partial.log.2"),
-             path.with_name("partial.log.1"), path]
-    assert b"".join(slot.read_bytes() for slot in slots if slot.exists()) == original
-    assert _hidden(case) == []
+    # "replace" first: the migration stopped before it reached, and so marked, the active; a second "publish" is a recovery's.
+    for steps, written in ((("publish",), 5), (("publish",), 0), (("replace", "publish"), 5), (("replace", "publish"), 0), (("publish", "publish"), 5)):
+        (case := Path(tmp) / f"{'-'.join(steps)}-{written}").mkdir()
+        (path := case / "partial.log").write_bytes(original)
+        _ = [_run_child(child, path, written, step, code=177 if step == "replace" else 176) for step in steps]
+        journals = list(lock_root.glob("*.migrate.json"))
+        assert len(journals) == 1, [item.name for item in journals]
+        records = [[entry for entry in json.loads(line)["destinations"] if entry["destination"] == str(path)][0]
+                   for line in journals[0].read_text(encoding="utf-8").splitlines()]
+        assert (staged := Path((active := records[-1])["temporary"])).is_file()
+        staged_payload, _ = _mod()._ConnectorLogWriter._staged_payload(staged.read_bytes())
+        assert path.read_bytes() == staged_payload[:written] != staged_payload, "partial-write crash was vacuous"
+        _restart(path, 16, 2)
+        # Marked once, by whichever start first copied into it.
+        assert active.get("publish_state") == "publishing" and sum("publish_state" in entry for entry in records) == 1, (steps, written)
+        slots = [path.with_name("partial.log.2"), path.with_name("partial.log.1"), path]
+        assert [slot.read_bytes() for slot in slots] == [original[:15], original[15:30], original[30:]], (steps, written)
+        assert _hidden(case) == [] and not list(lock_root.glob("*.migrate.json")), (steps, written, _hidden(case))
 
 
 def test_connector_log_rotation_recovers_after_every_publish_and_truncate(tmp):
