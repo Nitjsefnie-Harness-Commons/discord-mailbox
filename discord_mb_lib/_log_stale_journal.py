@@ -31,16 +31,23 @@ class _StaleJournals:
 
     @staticmethod
     def _file_birth(fd: int, stat_result: os.stat_result) -> list:
-        """[birth time, inode generation], None where unknown."""
-        born, generation = getattr(stat_result, 'st_birthtime', None), None
+        """[birth ns, inode generation], None where unknown."""
+        born = generation = None
         if sys.platform.startswith('linux'):
+            # shortcut: ctypes statx until requires-python reaches 3.15, then os.statx(...).stx_btime_ns
+            import ctypes
             with contextlib.suppress(OSError, AttributeError):
-                born = os.statx(fd, os.STATX_BTIME).stx_btime
-            if os.uname().machine in ('x86_64', 'aarch64'):  # where this is FS_IOC_GETVERSION
+                found = ctypes.create_string_buffer(256)
+                if ctypes.CDLL(None, use_errno=True).statx(fd, b'', 0x1000, 0x800, found) == 0 and struct.unpack_from('I', found)[0] & 0x800:
+                    seconds, nanoseconds = struct.unpack_from('qI', found, 80)
+                    born = seconds * 10 ** 9 + nanoseconds
+            if os.uname().machine in ('x86_64', 'aarch64'):  # where it is FS_IOC_GETVERSION
                 import fcntl
                 with contextlib.suppress(OSError):
                     request = 0x80007601 | struct.calcsize('l') << 16
                     generation = struct.unpack('i', fcntl.ioctl(fd, request, bytes(8))[:4])[0]
+        elif sys.platform != 'win32' and hasattr(stat_result, 'st_birthtime'):  # Windows tunnels it
+            born = round(stat_result.st_birthtime * 10 ** 9)
         return [born, generation]
 
     def _reissued(self: Any, recorded: Any) -> bool:
@@ -54,7 +61,6 @@ class _StaleJournals:
 
     @staticmethod
     def _recorded(journal: Path) -> tuple:
-        """The log path and birth in a journal's first record."""
         try:
             fd = os.open(journal, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0) |
                          getattr(os, 'O_BINARY', 0))
