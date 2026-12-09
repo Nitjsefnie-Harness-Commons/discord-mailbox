@@ -617,27 +617,21 @@ these suites (the tests are plain functions taking helper arguments,
 which pytest reads as fixture requests). Budgets live in
 `.github/perf-budget.json`. A pull request fails when a workload
 measures above budget × (1 + tolerance), when a budgeted workload is
-missing or fails to measure, and when a measured workload has no budget
-and is not pending re-seed. Each push to `main` lowers a budget whose
-workload got cheaper by more than the tolerance, seeds an entry at its
-count for each measured workload that has none, and commits the budget
-through `ratchet-push.yml`. In a pull request, every commit that changes
-the budget file changes nothing else (a merge commit changes only the
-files that differ from every parent), and every raise of the head budget
-over the base is admitted by a `Perf-Budget-Raise:` trailer of one of
-those commits. A value names a raise: each raised, added or dropped
-workload by its name, a raised tolerance as `tolerance` and a changed
-Python version as `python`; a named raise is admitted only when the pull
-request holds a `feat` commit. A value `re-seed <workload>` declares that
-workload's entry dropped, pending re-seed: when the head drops the entry
-from the base and the workload is measured, the drop is admitted with no
-`feat` commit, the workload passes as `pending re-seed`, and the push to
-`main` seeds its entry from the landed tree's count. A changed `python`
-is also admitted without a `feat` commit when every entry of the base is
-dropped and declared for re-seed and a trailer names `python`, since an
-interpreter change redefines every count. A raise not admitted fails, and its workload is judged at
-the lower of the base and head budgets. A pull request that seeds the
-budget file, against a base without one, is exempt from both rules.
+missing or fails to measure, and when a measured workload has no budget.
+Each push to `main` lowers a budget whose workload got cheaper by more
+than the tolerance, seeds an entry at its count for each measured
+workload that has none, and commits the budget through
+`ratchet-push.yml`. In a pull request, every commit that changes the
+budget file changes nothing else (a merge commit changes only the files
+that differ from every parent), and every raise of the head budget over
+the base is admitted by a `Perf-Budget-Raise:` trailer of one of those
+commits. A value names a raise: each raised, added or dropped workload
+by its name, a raised tolerance as `tolerance` and a changed Python
+version as `python`; a named raise is admitted only when the pull
+request holds a `feat` commit. A raise not admitted fails, and its
+workload is judged at the lower of the base and head budgets. A pull
+request that seeds the budget file, against a base without one, is
+exempt from both rules.
 
 **Releasing = bumping `__version__`.** `tag` creates the tag, `release`
 publishes from it. Nothing bumps the version automatically: deciding

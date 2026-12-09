@@ -4,15 +4,14 @@ measure: write {python, environment, workloads, failed}, where a workload's
 count is Ir(--repeat K) - Ir(--repeat 0), its own start-up subtracted.
 check: exit 1 when a workload is over budget * (1 + tolerance), missing,
 failed or unbudgeted (the main run's --seed-missing passes it as pending
-re-seed). Against a base budget (a seed, whose base has none, is exempt) it
+seed). Against a base budget (a seed, whose base has none, is exempt) it
 also exits 1 when a commit in the range changes the budget file beside
 another file (a merge changes only the files that differ from every
 parent), or when a raise of the head over the base (a workload raised,
-added or dropped, the tolerance raised, the python changed) is not admitted
-by a Perf-Budget-Raise trailer of a budget-only commit in the range: a name
-only with a feat commit in the range, `re-seed <workload>` a dropped entry
-still measured (pending re-seed), python also once every base entry re-seeds.
-It prints the table and the budget re-recorded from the counts.
+added or dropped, the tolerance raised, the python changed) is not named
+by a Perf-Budget-Raise trailer of a budget-only commit in a range that
+holds a feat commit. It prints the table and the budget re-recorded from
+the counts.
 tighten: write the budget lowered to every count below budget *
 (1 - tolerance) and seeded where missing, and exit 0, or write nothing and
 exit 3.
@@ -31,8 +30,7 @@ from pathlib import Path
 
 BUDGET_FILE = '.github/perf-budget.json'
 TRAILER = 'Perf-Budget-Raise'
-RESEED = 're-seed '
-PASSING = ('ok', 'pending re-seed')
+PASSING = ('ok', 'pending seed')
 REPEAT = 3
 WORKLOADS = Path(__file__).with_name('perf_workloads.py')
 ENV = {'PYTHONHASHSEED': '0', 'PYTHONDONTWRITEBYTECODE': '1', 'LC_ALL': 'C.UTF-8'}
@@ -76,7 +74,7 @@ def compare(measured, failed, budgets, tolerance, pending=()):
         if name in failed:
             verdict = 'failed to measure'
         elif limit is None:
-            verdict = 'pending re-seed' if name in pending else 'unbudgeted'
+            verdict = 'pending seed' if name in pending else 'unbudgeted'
         elif count is None:
             verdict = 'missing'
         else:
@@ -108,20 +106,10 @@ def _declared(commits):
     return {value for commit in commits if commit['files'] == [BUDGET_FILE] for value in commit['declares']}
 
 
-def pending_reseeds(head, base, commits, measured):
-    """The dropped, measured entries a re-seed value names."""
-    named = {value.removeprefix(RESEED) for value in _declared(commits) if value.startswith(RESEED)}
-    return named & (set(base[0]) - set(head[0])) & set(measured)
-
-
-def undeclared_raises(raised, commits, pending, base_workloads):
+def undeclared_raises(raised, commits):
     """The raises the trailers do not admit."""
-    values = _declared(commits)
-    if any(commit['type'] == 'feat' for commit in commits):
-        named = {value for value in values if not value.startswith(RESEED)}
-    else:
-        named = values & {'python'} if set(base_workloads) <= pending else set()
-    return sorted(set(raised) - named - pending)
+    named = _declared(commits) if any(commit['type'] == 'feat' for commit in commits) else set()
+    return sorted(set(raised) - named)
 
 
 def tighten(document, measured):
@@ -211,7 +199,7 @@ def _report(rows, tolerance, notes, document):
 def check(counts_doc, head_doc, base_doc=None, commits=(), seed_missing=False):
     measured, failed, python, environment = counts(counts_doc)
     head = budget(head_doc)
-    notes, judged, tolerance, reseeds = [], dict(head[0]), head[1], set()
+    notes, judged, tolerance = [], dict(head[0]), head[1]
     if python != head[2]:
         notes.append(f'FAIL: measured on Python {python}, the budget records {head[2]}.')
     if environment != head_doc.get('environment'):
@@ -219,17 +207,16 @@ def check(counts_doc, head_doc, base_doc=None, commits=(), seed_missing=False):
         print(f"::notice::perf environment {environment} differs from the budget's")
     if base_doc is not None:
         base = budget(base_doc)
-        reseeds = pending_reseeds(head, base, commits, measured)
-        mixed, undeclared = mixed_budget_commits(commits), undeclared_raises(raises(head, base), commits, reseeds, base[0])
+        mixed, undeclared = mixed_budget_commits(commits), undeclared_raises(raises(head, base), commits)
         if mixed:
             notes.append(f'FAIL: these commits change {BUDGET_FILE} beside other files: {", ".join(mixed)}.')
         if undeclared:
-            notes.append(f'FAIL: raised, added or dropped and not admitted by a {TRAILER} trailer of a budget-only commit (a named raise also needs a feat commit in the range, or for python every base entry re-seeded): {", ".join(undeclared)}.')
+            notes.append(f'FAIL: raised, added or dropped and not admitted by a {TRAILER} trailer of a budget-only commit (a named raise also needs a feat commit in the range): {", ".join(undeclared)}.')
         for name in set(undeclared) - {'tolerance', 'python'}:
             judged[name] = min(v for v in (judged.get(name), base[0].get(name)) if v is not None)
         if 'tolerance' in undeclared:
             tolerance = min(tolerance, base[1])
-    rows = compare(measured, failed, judged, tolerance, set(measured) if seed_missing else reseeds)
+    rows = compare(measured, failed, judged, tolerance, set(measured) if seed_missing else ())
     document = {**copy.deepcopy(head_doc), 'python': python, 'environment': environment, 'workloads': measured}
     _report(rows, tolerance, notes, document)
     return 1 if any(v not in PASSING for *_, v in rows) or any(n.startswith('FAIL') for n in notes) else 0
