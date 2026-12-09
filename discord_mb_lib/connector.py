@@ -1061,11 +1061,15 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         raise RuntimeError(f'{type(channel).__name__} is not a forum (or a post in one)')
 
     def _tags_by_name(forum):
+        'A forum\'s tags by lowercased name.'
         return {t.name.lower(): t for t in getattr(forum, 'available_tags', [])}
 
-    def _applied_tags(forum, names):
-        by_name = _tags_by_name(forum)
+    async def _applied_tags(forum, names):
+        'Tags named in `names`; refetches once for a miss.'
         want = [s.strip() for s in names if s.strip()]
+        by_name = _tags_by_name(forum)
+        if forum is not None and any(w.lower() not in by_name for w in want):
+            by_name = _tags_by_name(forum := await client.fetch_channel(forum.id))
         unknown = [w for w in want if w.lower() not in by_name]
         if unknown:
             raise RuntimeError(f'unknown forum tag(s) {unknown}; available: {[t.name for t in getattr(forum, "available_tags", [])]}')
@@ -1118,14 +1122,10 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         if not content:
             raise ValueError('content (starter message) required')
         forum = _as_forum(await resolve_channel_ref(channel_ref))
-        kwargs: dict[str, Any] = {
-            'name': name,
-            'content': content,
-            'allowed_mentions': discord.AllowedMentions.none(),
-            'reason': f'forum post created via discord_mb by {identity}',
-        }
+        kwargs: dict[str, Any] = {'name': name, 'content': content, 'allowed_mentions': discord.AllowedMentions.none(),
+                                  'reason': f'forum post created via discord_mb by {identity}'}
         if tags:
-            kwargs['applied_tags'] = _applied_tags(forum, tags)
+            kwargs['applied_tags'] = await _applied_tags(forum, tags)
         tm = await forum.create_thread(**kwargs)
         thread, starter = tm.thread, tm.message
         return {'thread_id': str(thread.id), 'name': thread.name, 'forum_id': str(forum.id),
@@ -1137,6 +1137,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         if not name:
             raise ValueError('name (tag name) required')
         forum = _as_forum(await resolve_channel_ref(channel_ref))
+        forum = _as_forum(await client.fetch_channel(forum.id))
         tag = _tags_by_name(forum).get(name.lower())
         if created := tag is None:
             tag = await forum.create_tag(name=name, reason=f'forum tag created via discord_mb by {identity}')
@@ -1390,7 +1391,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         fields = {'name': name, 'archived': archived, 'locked': locked, 'pinned': pinned}
         kwargs: dict[str, Any] = {'reason': f'thread edit via discord_mb by {identity}', **{k: v for k, v in fields.items() if v is not None}}
         if tags is not None:
-            kwargs['applied_tags'] = _applied_tags(channel.parent, tags)
+            kwargs['applied_tags'] = await _applied_tags(channel.parent, tags)
         if len(kwargs) == 1:
             raise ValueError('nothing to edit')
         await channel.edit(**kwargs)
