@@ -18,21 +18,30 @@ TAGS = [{"id": "111", "name": "Bug", "moderated": True, "emoji_id": None, "emoji
 
 
 def _ask(tmp, requests):
-    """Answer `requests` against a forum holding TAGS -> (responses, channel edits sent to Discord)."""
-    import discord
-    edits = []
+    """Answer `requests` against a forum holding TAGS -> (responses, edits, posts, forum builds); only a fetch, never the cache, sees an edit."""
+    edits, posts, builds, ids, server = [], [], [], iter(range(444, 500)), {"available_tags": TAGS}
 
     async def edit_channel(channel_id, *, reason=None, **fields):     # Discord answers with every tag's id
         edits.append((channel_id, reason, fields))
-        return {"available_tags": [{**t, "id": str(t.get("id", 444))} for t in fields["available_tags"]]}
+        server["available_tags"] = [{**t, "id": str(t["id"] if "id" in t else next(ids))} for t in fields["available_tags"]]
+        return server
+
+    async def start_thread_in_forum(channel_id, *, params, reason=None):     # the post's payload; no reply modelled
+        posts.append((channel_id, params.payload["applied_tags"]))
+        raise RuntimeError("posted")
 
     async def script(client):
-        state = types.SimpleNamespace(http=types.SimpleNamespace(edit_channel=edit_channel))
-        client.guild.text_channels.append(discord.ForumChannel(state=state, guild=client.guild, data={
-            "id": FORUM, "type": 15, "name": "board", "position": 0, "available_tags": TAGS}))
+        import discord
+        state = types.SimpleNamespace(http=types.SimpleNamespace(edit_channel=edit_channel, start_thread_in_forum=start_thread_in_forum), allowed_mentions=None)
+
+        def forum():
+            builds.append(FORUM)
+            return discord.ForumChannel(state=state, guild=client.guild, data={"id": FORUM, "type": 15, "name": "board", "position": 0, **server})
+        client.fresh[FORUM] = forum
+        client.guild.text_channels.append(forum())
         await client.ask(requests)
 
-    return _gateway.run(tmp, script).responses, edits
+    return _gateway.run(tmp, script).responses, edits, posts, builds
 
 
 def _cli(*argv, answer):
@@ -43,7 +52,7 @@ def _cli(*argv, answer):
 
 
 def test_a_new_tag_resends_every_existing_tag_and_reports_its_id(tmp):
-    r, edits = _ask(tmp, {"new": {"op": "forum-tag-create", "channel": str(FORUM), "name": " Release "}})
+    r, edits, _, _ = _ask(tmp, {"new": {"op": "forum-tag-create", "channel": str(FORUM), "name": " Release "}})
     kept = [{"id": 111, "name": "Bug", "moderated": True, "emoji_id": None, "emoji_name": "🐛"},
             {"id": 222, "name": "Idea", "moderated": False, "emoji_id": 333, "emoji_name": None}]
     new = {"name": "Release", "moderated": False, "emoji_id": None, "emoji_name": None}
@@ -55,10 +64,10 @@ def test_a_new_tag_resends_every_existing_tag_and_reports_its_id(tmp):
 
 
 def test_a_name_the_forum_has_is_reported_and_no_request_edits_the_forum(tmp):
-    r, edits = _ask(tmp, {"same": {"op": "forum-tag-create", "channel": str(FORUM), "name": " bUG "},
-                          "blank": {"op": "forum-tag-create", "channel": str(FORUM), "name": " \t"},
-                          "text": {"op": "forum-tag-create", "channel": str(BRIDGE), "name": "Bug"},
-                          "apply": {"op": "forum-create", "channel": str(FORUM), "name": "n", "content": "c", "tags": [" BUG", "Nope"]}})
+    r, edits, _, _ = _ask(tmp, {"same": {"op": "forum-tag-create", "channel": str(FORUM), "name": " bUG "},
+                                "blank": {"op": "forum-tag-create", "channel": str(FORUM), "name": " \t"},
+                                "text": {"op": "forum-tag-create", "channel": str(BRIDGE), "name": "Bug"},
+                                "apply": {"op": "forum-create", "channel": str(FORUM), "name": "n", "content": "c", "tags": [" BUG", "Nope"]}})
     assert edits == [], edits
     assert r["apply"]["error"] == "RuntimeError: unknown forum tag(s) ['Nope']; available: ['Bug', 'Idea']", r
     assert r["same"] == {"op": "forum-tag-create", "ok": True, "forum_id": str(FORUM), "tag_id": "111", "name": "Bug", "created": False}, r
