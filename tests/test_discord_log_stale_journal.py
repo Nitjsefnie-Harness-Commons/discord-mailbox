@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 import os
+import struct
 import sys
 from pathlib import Path
 from unittest import mock
@@ -33,8 +34,7 @@ def _crashed(case, at, mode):
     case.mkdir(parents=True, exist_ok=True)
     lines = [f"line {i:02d}\n".encode() for i in range(10)]  # two active lines let a background rotation start
     seed = (("connector.log", lines),) if mode == "migrate" else (("connector.log", lines[8:]), ("connector.log.1", lines[4:8]), ("connector.log.2", lines[:4]))
-    _ = [(case / name).write_bytes(b"".join(data)) for name, data in seed]
-    _run_child(CRASH_ROTATION, case / "connector.log", at, mode, code=178)
+    _ = [(case / name).write_bytes(b"".join(data)) for name, data in seed], _run_child(CRASH_ROTATION, case / "connector.log", at, mode, code=178)
     return case / "connector.log"
 
 
@@ -54,10 +54,8 @@ def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_disc
     for mode, at, edited, *idle in rows:
         path = _crashed(Path(tmp) / f"{mode}{at}-{edited is None}{idle}", at, mode)
         aside, temps = path.with_name("aside"), _hidden(path.parent)
-        os.replace(path, aside)
-        _rotate(path, 0 if idle else 9)  # idle: moves no slot
-        if edited is not None:  # the staged copy is then the only one; swapped: cut short after its tail was synced, not torn
-            aside.write_bytes(edited)
+        _ = os.replace(path, aside), _rotate(path, 0 if idle else 9)  # idle: moves no slot
+        _ = edited is not None and aside.write_bytes(edited)  # the staged copy is then the only one; swapped: cut short after its tail was synced, not torn
         before = [b"crash 0\ncrash 1\n" if at == "torn" else aside.read_bytes(), *(p.read_bytes() for p in _window(path)[1:])]  # torn: the tail written back
         _ = os.replace(path, path.with_name("other.log")), os.replace(aside, path)
         with contextlib.closing(_mod()._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2)) as writer:
@@ -77,9 +75,7 @@ def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_disc
         assert "destination was rebound" in str(caught[0]) and path.with_name("connector.log.1").read_bytes() == b"FOREIGN\n", caught
     # Two crashed files take turns at one path: each start marks the other's journal, whatever its own holds.
     path = _crashed(Path(tmp) / "turns", ".2", "sync")
-    os.replace(path, aside := path.with_name("aside"))
-    os.replace(_crashed(Path(tmp) / "turns", ".2", "sync"), path.with_name("second"))
-    _ = os.replace(aside, path), _rotate(path)
+    _ = os.replace(path, aside := path.with_name("aside")), os.replace(_crashed(Path(tmp) / "turns", ".2", "sync"), path.with_name("second")), os.replace(aside, path), _rotate(path)
     _ = os.replace(path, aside), os.replace(path.with_name("second"), path)
     _restart(path, LIMIT, 2)  # refuses unless the first file's start marked this journal
 
@@ -107,8 +103,8 @@ def _recorded_birth(lock_root, case, later=False):
 
 
 def _generation(path):
-    """The generation by the test's own FS_IOC_GETVERSION on LP64 Linux x86-64 and Arm64, else None."""
-    if sys.platform.startswith("linux") and os.uname().machine in ("x86_64", "aarch64"):
+    """The generation by the test's own FS_IOC_GETVERSION on LP64 Linux (x86-64, Arm64, RISC-V, s390x, LoongArch), else None."""
+    if sys.platform.startswith("linux") and os.uname().machine in ("x86_64", "aarch64", "riscv64", "s390x", "loongarch64"):
         with open(path, "rb") as file, contextlib.suppress(OSError):
             return int.from_bytes(__import__("fcntl").ioctl(file, 0x80087601, bytes(8))[:4], sys.byteorder, signed=True)
     return None
@@ -116,8 +112,22 @@ def _generation(path):
 
 def _reported(path):
     """Whether the host reports a birth or generation, read by the test itself."""
-    linux = sys.platform.startswith("linux")
-    return bool(hasattr(os, "statx") and os.statx(path, os.STATX_BTIME).stx_btime_ns is not None or _generation(path) is not None or not linux and os.name != "nt")
+    return bool(hasattr(os, "statx") and os.statx(path, os.STATX_BTIME).stx_btime_ns is not None or _generation(path) is not None or not sys.platform.startswith("linux") and os.name != "nt")
+
+
+def test_the_inode_generation_is_requested_only_where_the_ioctl_encoding_is_the_generic_one(tmp):
+    """_IOR('v', 1, long) of asm-generic/ioctl.h, whose size field is sizeof(long); alpha, mips, powerpc, sparc and parisc encode it otherwise."""
+    _ = sys.platform.startswith("linux") or _util.skip("the generation is read on Linux only")
+    longs, requests, birth = {"x86_64": 8, "aarch64": 8, "riscv64": 8, "s390x": 8, "loongarch64": 8, "i686": 4, "armv7l": 4}, {8: 0x80087601, 4: 0x80047601}, _mod()._ConnectorLogWriter._file_birth  # loaded before the stand-ins
+
+    def ioctl(fd, number, buffer):  # FS_IOC_GETVERSION, which writes an int; any other call fails, so a non-generic machine fails on any ioctl
+        assert (fd, number, buffer) == (file.fileno(), requests.get(longs.get(machine)), bytes(8)), (machine, number)
+        return struct.pack("i", 7) + bytes(4)
+    with open(__file__, "rb") as file:
+        for machine in (*longs, "ppc64le", "mips", "alpha", "sparc64", "parisc"):
+            with mock.patch("os.uname", return_value=os.uname_result(("Linux", "host", "6", "#1", machine))), mock.patch("struct.calcsize", lambda fmt, size=longs.get(machine, 8): {"l": size}[fmt]), mock.patch("fcntl.ioctl", ioctl):
+                generation = birth(file.fileno(), os.fstat(file.fileno()))[1]
+            assert generation == (7 if machine in longs else None), (machine, generation)
 
 
 def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing(tmp):
@@ -132,11 +142,8 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
             exempt.add((mode, at, where, reuse))
             continue
         target, keep, inode = path.with_name("connector.log" if where == "." else f"{where}.log"), path.with_name("keep"), path.stat().st_ino
-        if at == "torn":  # superseded, so its tail is written back
-            _ = os.replace(path, aside := path.with_name("aside")), _rotate(path), os.replace(aside, path)
-        _ = model and os.link(path, keep)
-        if where == "back":  # any file at the crashed path, renamed in: its number stays free
-            _rebind(path, b"" if at == "torn" else b"BACK\n")
+        _ = at == "torn" and (os.replace(path, aside := path.with_name("aside")), _rotate(path), os.replace(aside, path)), model and os.link(path, keep)  # torn: superseded, so its tail is written back
+        _ = where == "back" and _rebind(path, b"" if at == "torn" else b"BACK\n")  # any file at the crashed path, renamed in: its number stays free
         _ = [slot.unlink() for slot in path.parent.glob("connector.log*" if where == "." else "*connector.log*") if slot != path or where != "back"]
         left = sorted((p.name, p.read_bytes()) for p in path.parent.glob("*connector.log*") if p.is_file() and p != target)
         if model:  # the kept crashed inode, emptied, for the start's create or another program's file
@@ -152,8 +159,7 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
         with _patched(m.os, open=create), mock.patch("fcntl.ioctl", side_effect=OSError(25, "ENOTTY")) if reuse == "no generation" else contextlib.nullcontext():  # overlayfs
             writer = m._ConnectorLogWriter(target, max_bytes=LIMIT, backup_count=2)
         with contextlib.closing(writer):
-            digest = writer._identity_digest
-            writer.write("fresh")
+            digest, _ = writer._identity_digest, writer.write("fresh")
         if target.stat().st_ino == inode:
             ran.add((mode, at, where, reuse, model))
             _restart(target, LIMIT, 2)
@@ -176,8 +182,7 @@ def test_a_journal_is_dropped_for_another_generation_or_a_later_birth_without_it
     rows = [("torn", "bg", edit, None) for edit in ("same", "old", "unknown", "earlier", "later")] + [("record", "bg", edit, None) for edit in ("later", "later?", "generation")] + [("record", "bg", "later", content) for content in ("other", "empty tail", "a start of the tail", "the tail then more", "unreadable")]
     for index, (at, mode, edit, content) in enumerate(rows + [(".2", "migrate", "later", content) for content in (None, "other", "published", "a backup's")] + [(".2", "migrate", "later?", None)]):  # later?: the generation unknown; torn: empty
         path = _crashed(Path(tmp) / str(index), at, mode)
-        journal = next(lock_root.glob("*.json"))
-        first, rest = journal.read_bytes().split(b"\n", 1)
+        first, rest = (journal := next(lock_root.glob("*.json"))).read_bytes().split(b"\n", 1)
         born, generation = (record := json.loads(first)).pop("birth")
         if hasattr(os, "statx") or not sys.platform.startswith("linux"):  # an independent read; none on Windows
             assert born == (os.statx(path, os.STATX_BTIME).stx_btime_ns if hasattr(os, "statx") else None if os.name == "nt" else round(os.stat(path).st_birthtime * 10 ** 9)), born
@@ -202,8 +207,7 @@ def test_a_crashed_log_moved_before_its_next_start_keeps_its_journal_until_it_re
     _rotate(path)  # another file logs at the vacant path, superseding the journal; then the crashed file returns
     _ = os.replace(path, path.with_name("other.log")), os.replace(moved, path)
     journals, real = sorted(_journals(lock_root)), (m := _mod())._ConnectorLogWriter._classify_rotation
-    race = _patched(m._ConnectorLogWriter, _classify_rotation=lambda self, entries: (os.replace(path, moved), path.write_bytes(b""), real(self, entries))[2])
-    with race, _refuses("the start wrote the torn tail into an empty file put at the log path meanwhile") as caught:
+    with _patched(m._ConnectorLogWriter, _classify_rotation=lambda self, entries: (os.replace(path, moved), path.write_bytes(b""), real(self, entries))[2]), _refuses("the start wrote the torn tail into an empty file put at the log path meanwhile") as caught:
         m._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2)
     assert "in-place publish" in str(caught[0]) and sorted(_journals(lock_root)) == journals and path.read_bytes() == moved.read_bytes() == b"", (caught, journals)
     _ = os.replace(moved, path), _restart(path, LIMIT, 2)
@@ -212,8 +216,7 @@ def test_a_crashed_log_moved_before_its_next_start_keeps_its_journal_until_it_re
 
 def test_a_failed_rotation_in_an_active_the_start_created_is_recovered(tmp):
     """Only the start itself treats an active it created as a new file."""
-    path = Path(tmp) / "connector.log"
-    with contextlib.closing(_mod()._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2)) as writer:
+    with contextlib.closing(_mod()._ConnectorLogWriter(path := Path(tmp) / "connector.log", max_bytes=LIMIT, backup_count=2)) as writer:
         writer.write("x" * 20)
         with _patched(writer, _publish_in_place=mock.Mock(side_effect=OSError("injected"))), _refuses("the rotation ran past its fault", OSError):
             writer.write("y" * 20)  # faults at the truncate, after the stage published .1
