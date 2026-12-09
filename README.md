@@ -619,8 +619,9 @@ which pytest reads as fixture requests). Budgets live in
 measured on another Python than the budget records, when a workload
 measures above budget × (1 + tolerance), when a budgeted workload is
 missing or fails to measure, and when a measured workload has no budget
-(unless it succeeds a workload gone from the tree, as below). Each push
-to `main` lowers a budget whose workload got cheaper by more than the
+(unless the pull request removes a workload gone from the tree, as
+below). Each push to `main` lowers a budget whose workload got cheaper
+by more than the
 tolerance, seeds an entry at its count for each measured workload that
 has none, and commits the budget through `ratchet-push.yml`. In a pull
 request, every commit that changes the budget file changes nothing else
