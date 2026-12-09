@@ -78,7 +78,7 @@ class _StaleJournals:
             with self._path.open('rb') as file:
                 exact, torn, appended = self._rewrite_matches(active, file.read(min(max(active['cut'], 0), size) + len(active['tail']) + 1))
             return exact or torn or (appended and active['tail'] != b'')  # b'' starts every file
-        except (OSError, RuntimeError, LookupError, TypeError, ValueError):
+        except (OSError, RuntimeError, LookupError, TypeError, ValueError, ArithmeticError):  # int(Infinity)
             return False
 
     @staticmethod
