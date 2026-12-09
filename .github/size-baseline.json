@@ -11,7 +11,7 @@
     "tests/test_discord_event_stream.py": 521,
     "tests/test_discord_extensions.py": 727,
     "tests/test_discord_extras.py": 600,
-    "tests/test_discord_log_rotation.py": 4382,
+    "tests/test_discord_log_rotation.py": 4334,
     "tests/test_discord_package_contract.py": 2043
   }
 }
