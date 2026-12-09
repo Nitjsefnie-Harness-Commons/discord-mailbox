@@ -77,7 +77,7 @@ class _StaleJournals:
             active = self._rotation_entries(record, root, log_name)[-1]
             exact, torn, appended = self._rewrite_matches(active, self._path.read_bytes())
             return exact or torn or (appended and active['tail'] != b'')  # b'' starts every file
-        except (OSError, RuntimeError, KeyError, TypeError, ValueError):
+        except (OSError, RuntimeError, LookupError, TypeError, ValueError):
             return False
 
     @staticmethod
