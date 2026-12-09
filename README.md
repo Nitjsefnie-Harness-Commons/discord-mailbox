@@ -376,7 +376,9 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
    channels you keep, the ✅ receipts, reactions, pins and topics the bot left
    stay until you undo them with `message unreact`, `pins unpin`,
    `thread unpin` and `topic set`. Delete the broadcast
-   role in Discord: no command removes a role. The audit-log entries naming
+   role in Discord: no command removes a role. Delete the forum tags
+   `forum tag-create` made in each forum's settings in Discord, for the same
+   reason, unless their forum is deleted anyway. The audit-log entries naming
    each identity stay for Discord's 45 days.
 2. Stop every connector ([Starting and stopping](#starting-and-stopping)); a
    leech exits when its connector stops.
