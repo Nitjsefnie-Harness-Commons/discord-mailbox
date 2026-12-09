@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _util  # noqa: E402
 from test_discord_log_rotation import LIMIT, _fixture_lock_root, _hidden, _mod, _patched, _rebind, _refuses, _restart, _run_child, _window  # noqa: E402
 
+LONGS, REQUESTS = {"x86_64": 8, "aarch64": 8, "riscv64": 8, "s390x": 8, "loongarch64": 8, "i686": 4, "armv7l": 4}, {8: 0x80087601, 4: 0x80047601}
 # Exits 178 once the slot ending in argv[3] is replaced, the swap record is written ("record"), the active is emptied ("torn") or the journal says swapped.
 CRASH_ROTATION = r'''
 W, real_replace = mod._ConnectorLogWriter, os.replace
@@ -103,10 +104,10 @@ def _recorded_birth(lock_root, case, later=False):
 
 
 def _generation(path):
-    """The generation by the test's own FS_IOC_GETVERSION on LP64 Linux (x86-64, Arm64, RISC-V, s390x, LoongArch), else None."""
-    if sys.platform.startswith("linux") and os.uname().machine in ("x86_64", "aarch64", "riscv64", "s390x", "loongarch64"):
+    """The generation by the test's own FS_IOC_GETVERSION on a Linux machine of LONGS, else None."""
+    if sys.platform.startswith("linux") and (size := LONGS.get(os.uname().machine)):
         with open(path, "rb") as file, contextlib.suppress(OSError):
-            return int.from_bytes(__import__("fcntl").ioctl(file, 0x80087601, bytes(8))[:4], sys.byteorder, signed=True)
+            return int.from_bytes(__import__("fcntl").ioctl(file, REQUESTS[size], bytes(8))[:4], sys.byteorder, signed=True)
     return None
 
 
@@ -118,16 +119,16 @@ def _reported(path):
 def test_the_inode_generation_is_requested_only_where_the_ioctl_encoding_is_the_generic_one(tmp):
     """_IOR('v', 1, long) of asm-generic/ioctl.h, whose size field is sizeof(long); alpha, mips, powerpc, sparc and parisc encode it otherwise."""
     _ = sys.platform.startswith("linux") or _util.skip("the generation is read on Linux only")
-    longs, requests, birth = {"x86_64": 8, "aarch64": 8, "riscv64": 8, "s390x": 8, "loongarch64": 8, "i686": 4, "armv7l": 4}, {8: 0x80087601, 4: 0x80047601}, _mod()._ConnectorLogWriter._file_birth  # loaded before the stand-ins
+    birth = _mod()._ConnectorLogWriter._file_birth  # loaded before the stand-ins
 
     def ioctl(fd, number, buffer):  # FS_IOC_GETVERSION, which writes an int; any other call fails, so a non-generic machine fails on any ioctl
-        assert (fd, number, buffer) == (file.fileno(), requests.get(longs.get(machine)), bytes(8)), (machine, number)
+        assert (fd, number, buffer) == (file.fileno(), REQUESTS.get(LONGS.get(machine)), bytes(8)), (machine, number)
         return struct.pack("i", 7) + bytes(4)
     with open(__file__, "rb") as file:
-        for machine in (*longs, "ppc64le", "mips", "alpha", "sparc64", "parisc"):
-            with mock.patch("os.uname", return_value=os.uname_result(("Linux", "host", "6", "#1", machine))), mock.patch("struct.calcsize", lambda fmt, size=longs.get(machine, 8): {"l": size}[fmt]), mock.patch("fcntl.ioctl", ioctl):
+        for machine in (*LONGS, "ppc64", "ppc64le", "mips", "mips64", "alpha", "sparc", "sparc64", "parisc", "parisc64"):
+            with mock.patch("os.uname", return_value=os.uname_result(("Linux", "host", "6", "#1", machine))), mock.patch("struct.calcsize", lambda fmt, size=LONGS.get(machine, 8): {"l": size}[fmt]), mock.patch("fcntl.ioctl", ioctl):
                 generation = birth(file.fileno(), os.fstat(file.fileno()))[1]
-            assert generation == (7 if machine in longs else None), (machine, generation)
+            assert generation == (7 if machine in LONGS else None), (machine, generation)
 
 
 def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing(tmp):
