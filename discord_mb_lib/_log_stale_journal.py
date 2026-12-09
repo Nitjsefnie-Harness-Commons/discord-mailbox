@@ -41,7 +41,7 @@ class _StaleJournals:
                 if ctypes.CDLL(None).statx(fd, b'', 0x1000, 0x800, found) == 0 and struct.unpack_from('I', found)[0] & 0x800:
                     seconds, nanoseconds = struct.unpack_from('qI', found, 80)
                     born = seconds * 10 ** 9 + nanoseconds
-            if os.uname().machine in ('x86_64', 'aarch64'):  # where it is FS_IOC_GETVERSION
+            if os.uname().machine in ('x86_64', 'aarch64', 'riscv64', 's390x', 'loongarch64', 'i686', 'armv7l'):  # where it is FS_IOC_GETVERSION
                 import fcntl
                 with contextlib.suppress(OSError):
                     request = 0x80007601 | struct.calcsize('l') << 16
