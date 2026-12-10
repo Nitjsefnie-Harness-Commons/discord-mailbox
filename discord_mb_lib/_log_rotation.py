@@ -208,8 +208,8 @@ class _RotationJournal:
     def _overwrite_in_place(cls: Any, fd: int, data: bytes, spare: int | None = None) -> None:
         """Write ``data`` over the file's start, then cut it: never empty first.
 
-        Until the cut, a crash or power loss leaves a longer file its old size, each byte new
-        or old: it is synced around a non-empty write and a copy first at ``spare``."""
+        Without ``spare``, a crash or power loss before the cut leaves a longer file its old size,
+        each byte new or old; _publish_in_place gives ``spare``'s."""
         sync = getattr(os, 'fdatasync', os.fsync)
         if spare is not None:
             sync(fd)
