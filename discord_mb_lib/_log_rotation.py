@@ -213,8 +213,9 @@ class _RotationJournal:
         sync = getattr(os, 'fdatasync', os.fsync)
         if spare is not None:
             sync(fd)
-            os.lseek(fd, spare, os.SEEK_SET)
-            cls._write_fd_bytes(fd, data)
+            if not data.startswith(cls._read_rotation_bytes(fd, 0, min(os.fstat(fd).st_size, len(data) + 1))):
+                os.lseek(fd, spare, os.SEEK_SET)
+                cls._write_fd_bytes(fd, data)
         longer = os.fstat(fd).st_size > len(data)
         if longer and data:
             sync(fd)
