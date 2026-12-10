@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Credentials: whose posts count, and every entry in the channel, however old.
 
 Token-shaped strings are assembled at runtime from a synthetic id and random segments.
@@ -7,16 +6,13 @@ import base64
 import functools
 import json
 import secrets
-import sys
 import types
 from pathlib import Path
 
 import _gateway
 import _util
 from _gateway import ALICE, BOT
-
-sys.path.insert(0, _util.SCRIPTS)
-from discord_mb_lib import _creds as C  # noqa: E402
+from discord_mb_lib import _creds as C
 
 PROBE, MALLORY = 940000000000000006, 940000000000000007     # a sibling bot; an unlisted member
 
@@ -171,11 +167,3 @@ def test_the_cli_sends_each_request_and_prints_the_warning_on_stderr_only(tmp):
                 line.split("(by ", 1)[1] for line in out.splitlines() if "(by " in line]
             assert got == stdout, (action, extra, out)
     assert out == "added: 5\n", out
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="creds_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

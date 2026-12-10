@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Behavioral contract for the Discord mailbox executable facade."""
 # pylint: disable=subprocess-run-check
 # Every subprocess.run below is a probe whose exit status is the
@@ -2021,11 +2020,3 @@ def test_every_os_open_selects_binary_mode(tmp):
                 missing.append(f"{source.name}:{lineno}: {name}")
     assert checked >= 15, f"only found {checked} such functions; parser drifted"
     assert not missing, "os.open without O_BINARY in:\n" + "\n".join(missing)
-
-
-def main():
-    return _util.runner(_util.collect(globals()), "discord_package_contract_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """discord_mb.py usage-status board: pace colours, ETA, period bucket, leases.
 
 The board publishes Claude/Kimi/Codex rate-limit utilization into
@@ -13,7 +12,6 @@ Stdlib only, OS-agnostic (SETUP.md edit discipline).
 # assertion; check=True would raise before the test could read it.
 import json
 import os
-import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,15 +23,12 @@ MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
 
 
 def _mb():
-    """Import discord_mb; skip when discord.py is absent on this host.
-
-    A consumer box that never runs a connector has no discord.py, and a missing
-    optional dependency must read as "not applicable here", not as a failure.
-    """
+    """discord_mb, or a skip where discord.py is absent: a box that runs no
+    connector lacks it, and that is "not applicable here", not a failure."""
     try:
         return _util.load(MB, "discord_mb_under_test")
     except ImportError:
-        raise _util.Skipped("discord.py is not installed") from None
+        return _util.skip("discord.py is not installed")
 
 
 # --------------------------------------------------------------------------
@@ -429,11 +424,3 @@ def test_an_empty_fetch_no_longer_ends_the_pass(_tmp):
     assert "usage_board_plan(" in body, (
         "the connector does not consult usage_board_plan, so nothing decides "
         "when a board has gone stale")
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="usagestatus_")
-
-
-if __name__ == "__main__":
-    sys.exit(main())

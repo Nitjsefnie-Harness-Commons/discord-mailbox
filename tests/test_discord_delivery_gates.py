@@ -1,15 +1,10 @@
-#!/usr/bin/env python3
 """Delivery gates: continuation frames, the allow-lists, the per-sender cap."""
-import sys
 import types
 from pathlib import Path
 
 import _gateway
-import _util
 from _gateway import ALICE, BOT, GUILD, T0
-
-sys.path.insert(0, _util.SCRIPTS)
-from discord_mb_lib import _delivery as D  # noqa: E402
+from discord_mb_lib import _delivery as D
 
 RAW, MALLORY, OTHER = 940000000000000003, 940000000000000004, 940000000000000005
 OTHER_GUILD = 950000000000000002
@@ -235,11 +230,3 @@ def test_an_invalid_setting_stops_the_connector_at_startup(tmp):
             assert e.code == 1 and name in (Path(tmp) / name / "connector.log").read_text(encoding="utf-8"), e.code
         else:
             raise AssertionError(f"the connector started with an invalid {name}")
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="delivery_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

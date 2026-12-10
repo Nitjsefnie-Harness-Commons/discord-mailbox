@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """discord_mb.py `conversation --dm`: read a DM by user, not by channel id.
 
 The DM channel id of a user is not something a caller knows, and opening the
@@ -366,11 +365,3 @@ def test_the_parser_wires_dm_and_refuses_it_with_channel(tmp):
         [sys.executable, MB, "conversation", "me", "5", "--dm", "alice", "--channel", "1"],
         capture_output=True, text=True, timeout=60, check=False)
     assert both.returncode == 2, (both.returncode, both.stderr)
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="convdm_")
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -1,19 +1,14 @@
-#!/usr/bin/env python3
 """The agent directory: what an entry names, who holds a name, and how much of
 the channel each read sees.
 """
 import asyncio
 import base64
 import json
-import sys
 from pathlib import Path
 
 import _gateway
-import _util
 from _gateway import BOT, T0
-
-sys.path.insert(0, _util.SCRIPTS)
-from discord_mb_lib._directory import _Directory as D  # noqa: E402
+from discord_mb_lib._directory import _Directory as D
 
 M, L = D.MAP_SEPARATORS, D.LIST_SEPARATORS
 PROBE, MALLORY, PLAIN, RAW, ANN = 980000000000000002, 980000000000000003, 980000000000000004, 980000000000000005, 980000000000000006
@@ -179,11 +174,3 @@ def test_startup_and_register_act_only_on_the_entry_the_bot_wrote_about_itself(t
         client, _ = _run(tmp, entries, script)
         got = (client.started, client.responses["register"]["action"], client.directory.edits, client.directory.sent)
         assert got == (((1, 0), "edited", [(edited, content)], []) if edited else ((2, 1), "created", [], [content])), (edited, got)
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="directory_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

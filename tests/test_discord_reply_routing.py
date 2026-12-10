@@ -1,13 +1,9 @@
-#!/usr/bin/env python3
 """Replies to the bot with their ping switched off, and role mentions, reach the connector."""
-import sys
 import types
 
 import _gateway
 import _util
 from _gateway import ALICE, BOT
-
-sys.path.insert(0, _util.SCRIPTS)
 
 OTHER_BOT = 940000000000000077
 
@@ -52,11 +48,3 @@ def test_a_mention_of_a_role_the_bot_has_or_the_broadcast_role_is_delivered(tmp)
 
     client = _gateway.run(tmp, script)
     assert _gateway.inbox(tmp) == {601, 602}, (_gateway.inbox(tmp), client.log)
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="replyroute_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

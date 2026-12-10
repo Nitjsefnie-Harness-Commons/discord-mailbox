@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The tag workflow and `__version__` must name the same file.
 
 tag.yml is the only thing that turns a version bump into a release, and it is
@@ -11,7 +10,6 @@ is pointed at the right file.
 Stdlib only, no YAML parser (the suites' locks carry none), OS-agnostic.
 """
 import ast
-import sys
 from pathlib import Path
 
 import _util
@@ -76,11 +74,3 @@ def test_the_tag_workflow_does_not_read_the_version_off_the_bare_package(_tmp):
     assert "discord_mb_lib.__version__" not in code, (
         "tag.yml reads __version__ from the package root, which does not "
         "define it, so the version step fails with AttributeError")
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="versionsource_")
-
-
-if __name__ == "__main__":
-    sys.exit(main())

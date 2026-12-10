@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Source-only tests for the bounded leech streams.
 
 Two append-only files need a size bound like the connector log's: the JSON
@@ -510,11 +509,3 @@ def test_connector_and_leech_use_the_bounded_writers(tmp):
     # The unbounded predecessors are gone.
     assert "open(sd / 'events.jsonl', 'w'" not in source
     assert "open(log_path, 'a', encoding='utf-8', buffering=1)" not in source
-
-
-def main():
-    return _util.runner(_util.collect(globals()), "discordevents_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

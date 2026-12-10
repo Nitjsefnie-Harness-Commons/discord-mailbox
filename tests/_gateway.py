@@ -1,6 +1,6 @@
 """A stand-in Discord gateway: `run` drives the REAL connector closures.
 
-Not a suite itself -- run_tests.py only loads `test_*.py`.
+Not a suite itself -- pytest's test-file patterns do not match its name.
 """
 # pylint: disable=import-outside-toplevel
 import asyncio

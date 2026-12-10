@@ -34,10 +34,12 @@ packages = ["discord_mb_lib"]
 version = { attr = "discord_mb_lib.core.__version__" }
 
 [tool.pytest.ini_options]
-# A test is a `test_*` function of a tests/test_*.py file, as `_util.collect` takes it.
+# A test is a `test_*` function of a tests/test_*.py file. Skips are listed
+# by test name, not folded under the line in _util.skip that raises them.
 testpaths = ["tests"]
 python_functions = ["test_*"]
 pythonpath = [".", "tests"]
+addopts = "--no-fold-skipped"
 
 [tool.coverage.run]
 # Also measure the Python child processes the suites start.

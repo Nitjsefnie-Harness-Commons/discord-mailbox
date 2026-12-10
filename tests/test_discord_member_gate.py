@@ -1,15 +1,11 @@
-#!/usr/bin/env python3
 """The member gate: a configured server's members reach the connector only from its list."""
 import asyncio
-import sys
 import types
 
 import _gateway
 import _util
 from _gateway import ALICE, BOT, GUILD, T0
-
-sys.path.insert(0, _util.SCRIPTS)
-from discord_mb_lib import _delivery as D  # noqa: E402
+from discord_mb_lib import _delivery as D
 
 GATED, USERS = "DISCORD_MAILBOX_GATED_GUILDS", "DISCORD_MAILBOX_ALLOWED_USER_IDS"
 RAW, MALLORY, OUTSIDER, FLAKY = (940000000000000010 + i for i in range(4))
@@ -262,11 +258,3 @@ def test_an_unconfigured_connector_delivers_a_members_messages_as_before(tmp):
     assert inbox == {501, 502, 503} and events == [501, 502, 503], (inbox, events)
     assert reactions == [(501, RECEIPT), (502, RECEIPT), (503, RECEIPT)] and lookups == [], (reactions, lookups)
     assert "member gate" not in client.log and "not delivered" not in client.log
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="member_gate_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

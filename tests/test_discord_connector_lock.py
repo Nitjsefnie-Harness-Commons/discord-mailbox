@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """discord_mb.py connector lock: a PID is not an identity.
 
 A lock that records a PID and validates it with "does this PID exist" is not
@@ -273,11 +272,3 @@ def test_connector_lock_needs_no_writable_home(tmp):
     assert refused.returncode != 0 and "cannot establish connector lock root" in refused.stderr, refused.stderr
     placed = _child(code, home, log, DISCORD_MAILBOX_LOCK_ROOT=str(Path(tmp) / "locks"))
     assert placed.returncode == 0, placed.stderr
-
-
-def main():
-    return _util.runner(_util.collect(globals()), "connlock_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

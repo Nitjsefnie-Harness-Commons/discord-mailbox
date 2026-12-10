@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Source-only tests for bounded Discord connector human logs (issue #157).
 
 These tests exercise the writer without importing Discord's network client or
@@ -29,7 +28,7 @@ import pytest
 
 import _util
 
-pytestmark = pytest.mark.usefixtures("private_lock_root")  # what main() gives each test through _fixture_lock_root
+pytestmark = pytest.mark.usefixtures("private_lock_root")  # a private connector lock root for each test and its children
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
 LOCK_ROOT_ENV = "DISCORD_MAILBOX_LOCK_ROOT"
 
@@ -204,24 +203,6 @@ def _journal_records(journal):
         with contextlib.suppress(ValueError):
             records.append(json.loads(line))
     return records
-
-
-def _fixture_lock_root(test):
-    """Give this suite and its children a private connector journal root."""
-    def run(tmp):
-        old_lock_root = os.environ.get(LOCK_ROOT_ENV)
-        private_root = Path(tmp) / ".connector-lock-root"
-        os.environ[LOCK_ROOT_ENV] = str(private_root)
-        try:
-            return test(tmp)
-        finally:
-            if old_lock_root is None:
-                os.environ.pop(LOCK_ROOT_ENV, None)
-            else:
-                os.environ[LOCK_ROOT_ENV] = old_lock_root
-
-    run.__name__, run.__doc__ = test.__name__, test.__doc__
-    return run
 
 
 LIMIT = 32
@@ -4268,11 +4249,3 @@ def test_connector_ownership_never_blocks_on_its_own_sidecar(tmp):
         assert reacquired._path_handles, "lock was not released on close"
     finally:
         reacquired.close()
-
-
-def main():
-    return _util.runner([_fixture_lock_root(test) for test in _util.collect(globals())], "discordlog_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

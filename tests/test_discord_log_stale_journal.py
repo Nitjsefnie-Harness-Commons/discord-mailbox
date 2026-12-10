@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """A rotation or migration journal a crash left never blocks a later start."""
 import contextlib
 import hashlib
@@ -10,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import _util
-from test_discord_log_rotation import LIMIT, _fixture_lock_root, _hidden, _mod, _patched, _rebind, _refuses, _restart, _run_child, _window, pytestmark  # pylint: disable=unused-import
+from test_discord_log_rotation import LIMIT, _hidden, _mod, _patched, _rebind, _refuses, _restart, _run_child, _window, pytestmark  # pylint: disable=unused-import
 
 LONGS, REQUESTS = {"x86_64": 8, "aarch64": 8, "riscv64": 8, "s390x": 8, "loongarch64": 8, "i686": 4, "armv7l": 4}, {8: 0x80087601, 4: 0x80047601}
 # Exits 178 once the slot ending in argv[3] is replaced, the swap record is written ("record"), the active is emptied ("torn") or its rewrite is 8 bytes in ("overwrite"),
@@ -256,12 +255,3 @@ def test_a_failed_rotation_in_an_active_the_start_created_is_recovered(tmp):
             writer.write("y" * 20)  # faults at the truncate, after the stage published .1
         writer.write("z")
     assert [p.read_bytes() for p in _window(path)] == [b"z\n", b"x" * 20 + b"\n"] and (not _util.POSIX_MODES or path.stat().st_mode & 0o777 == 0o600), (_window(path), oct(path.stat().st_mode))
-
-
-def main():
-    tests = [_fixture_lock_root(test) for test in _util.collect(globals())]
-    return _util.runner(tests, "discordstalejournal_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

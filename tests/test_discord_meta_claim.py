@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """A meta request is claimed by the connector or withdrawn by the CLI, never both,
 and a claimed one is never reported as a dead connector. Its files are private, and
 a response left past the bound is swept. Stdlib and discord.py only, OS-agnostic."""
@@ -20,9 +19,8 @@ from unittest import mock
 import _gateway
 import _util
 from test_discord_conversation_dm import BRIDGE_ID, _ask, _connector, _conv
-sys.path.insert(0, _util.SCRIPTS)
-from discord_mb_lib import _control_files, core  # noqa: E402
-from discord_mb_lib._meta_claim import MetaRequestPending, _claim, _withdraw  # noqa: E402
+from discord_mb_lib import _control_files, core
+from discord_mb_lib._meta_claim import MetaRequestPending, _claim, _withdraw
 
 
 @contextlib.contextmanager
@@ -329,11 +327,3 @@ def test_a_request_older_than_its_callers_wait_is_answered_with_an_expiry_and_no
     assert oks == {n: n not in ("stale", "just-over") for n in fields}, client.responses
     assert "expired" in client.responses["stale"]["error"], client.responses
     assert len(client.bridge.reads) == 6 and not any((Path(tmp) / "state" / "in").iterdir()), client.bridge.reads
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="metaclaim_")
-
-
-if __name__ == "__main__":
-    sys.exit(main())

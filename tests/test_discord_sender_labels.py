@@ -1,19 +1,15 @@
-#!/usr/bin/env python3
 """Sender labels: a name from the directory, or visibly `user:<username>`; and the attachment ops' answers."""
 import functools
 import json
 import os
-import sys
 import types
 from pathlib import Path
 
 import _gateway
 import _util
 from _gateway import ALICE, BOT
-
-sys.path.insert(0, _util.SCRIPTS)
-from discord_mb_lib import core  # noqa: E402
-from discord_mb_lib._directory import _Directory as D  # noqa: E402
+from discord_mb_lib import core
+from discord_mb_lib._directory import _Directory as D
 
 MALLORY, OTHER = 970000000000000002, 970000000000000003
 FALLBACK = "user:alice"                # MALLORY's username is `alice`, a name ALICE holds
@@ -187,11 +183,3 @@ def test_the_download_cli_prints_every_skipped_attachment(tmp):
         {"filename": "x/..", "reason": "file name reduces to '..'"}]})
     assert (code, err) == (2, "skipped: 'x/..'  (file name reduces to '..')\n"
                               "(nothing saved from 7: every attachment was skipped)\n"), err
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="labels_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

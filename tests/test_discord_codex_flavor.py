@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """discord_mb.py Codex flavor: token dir, watchdog pattern, status adapter.
 
 A connector owned by a Codex session has a flavor of its own. The flavor does
@@ -101,11 +100,3 @@ def test_codex_flavor_is_accepted_by_the_cli_surface(_tmp):
         "connector and leech must both accept --flavor codex")
     assert "if flavor not in (None, 'claude', 'kimi', 'codex'):" in source, (
         "connector_main still rejects the codex flavor")
-
-
-def main():
-    return _util.runner(_util.collect(globals()), "codexflavor_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

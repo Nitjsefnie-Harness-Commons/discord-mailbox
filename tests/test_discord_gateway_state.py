@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The connector's gateway state is readable from outside its process only while the
 PID it names is this identity's live connector, and a timed-out request names it.
 discord.py's records reach connector.log, its warnings still reach stderr."""
@@ -15,8 +14,7 @@ from pathlib import Path
 
 import _gateway
 import _util
-sys.path.insert(0, _util.SCRIPTS)
-from discord_mb_lib import _gateway_state, core  # noqa: E402
+from discord_mb_lib import _gateway_state, core
 
 IDENTITY = "gw-test"
 
@@ -113,11 +111,3 @@ def test_only_a_live_connector_is_reported_and_a_timeout_names_its_state(tmp):
         for child in (live, recycled):
             child.kill()
             child.wait(timeout=60)
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="gatewaystate_")
-
-
-if __name__ == "__main__":
-    sys.exit(main())
