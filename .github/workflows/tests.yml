@@ -76,7 +76,7 @@ jobs:
       - name: Run every mailbox suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python run_tests.py
+        run: python -m pytest -n auto -rs tests/
 
   wheel:
     # Proves the published artifact, not just the checkout: an import that
@@ -152,7 +152,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/portable-real"
           ln -sfn "$RUNNER_TEMP/portable-real" "$RUNNER_TEMP/portable-tmp"
-          TMPDIR="$RUNNER_TEMP/portable-tmp" python run_tests.py
+          TMPDIR="$RUNNER_TEMP/portable-tmp" python -m pytest -n auto -rs tests/
 
   coverage:
     # A JOB of its own, not steps inside the matrix above: every leg would
