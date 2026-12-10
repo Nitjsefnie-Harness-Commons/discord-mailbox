@@ -19,30 +19,30 @@ from unittest import mock
 import _gateway
 import _util
 from test_discord_conversation_dm import BRIDGE_ID, _ask, _connector, _conv
-from discord_mb_lib import _control_files, core
+from discord_mb_lib import _control_files, _meta_claim, core
 from discord_mb_lib._meta_claim import MetaRequestPending, _claim, _withdraw
 
 
 @contextlib.contextmanager
 def _cli_side(tmp, step):
-    """core with its meta dirs under tmp; each sleep jumps the clock and runs step(in, out)."""
+    """core with its meta dirs under tmp; each sleep runs step(in, out), then jumps the clock."""
     in_dir, out_dir = Path(tmp) / "in", Path(tmp) / "out"
     for d in (in_dir, out_dir):
         d.mkdir(parents=True)
-    clock = types.SimpleNamespace(now=time.time())  # the connector judges a request's age by the real clock
+    clock = types.SimpleNamespace(now=time.time())  # _overdue reads it too: a first-step claim is aged 0 however long real work took
     clock.time = lambda: clock.now
 
     def sleep(delay):
-        clock.now += delay
         step(in_dir, out_dir)
+        clock.now += delay
 
     clock.sleep = sleep
-    saved = core.time, core.meta_in_dir, core.meta_out_dir
-    core.time, core.meta_in_dir, core.meta_out_dir = clock, lambda _: in_dir, lambda _: out_dir
+    saved = core.time, _meta_claim.time, core.meta_in_dir, core.meta_out_dir
+    core.time, _meta_claim.time, core.meta_in_dir, core.meta_out_dir = clock, clock, lambda _: in_dir, lambda _: out_dir
     try:
         yield in_dir, out_dir
     finally:
-        core.time, core.meta_in_dir, core.meta_out_dir = saved
+        core.time, _meta_claim.time, core.meta_in_dir, core.meta_out_dir = saved
 
 
 def _exit_of(call):
