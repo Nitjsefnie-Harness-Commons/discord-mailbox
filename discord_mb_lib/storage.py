@@ -3028,12 +3028,16 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
     @staticmethod
     def _publish_in_place(destination, temporary,
                           expected_destination_identity=None,
-                          expected_destination_entry_identity=None, tail=b'', sync=True):
+                          expected_destination_entry_identity=None, tail=b'', sync=True, spare=None):
         """Copy a staged slot into an existing hard-linked inode safely.
 
         The active slot always uses this path: the writer's ownership lock is
         on that inode, so replacing the pathname would strand the lock.
-        A ``temporary`` of None rewrites the inode to ``tail`` without emptying it first.
+        The inode is rewritten without being emptied first, to ``tail`` if
+        ``temporary`` is None.  A migration's ``spare``, the larger of the
+        journaled old and new sizes, first gets a copy of the new bytes past
+        the old ones, so each state on the way holds the old bytes or that
+        whole copy.
         """
         verified = (tail, None, None) if temporary is None else (
             _ConnectorLogWriter._VERIFIED_STAGED_PAYLOADS.pop(
@@ -3071,9 +3075,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 raise RuntimeError(
                     f'connector log destination changed before in-place publish: '
                     f'{destination}')
-            if temporary is not None:  # a later-birth start takes only a start of a staged publish's bytes for it
-                active.truncate(0)
-            _ConnectorLogWriter._overwrite_in_place(active.fileno(), data)
+            _ConnectorLogWriter._overwrite_in_place(active.fileno(), data, spare)
             if sync:
                 os.fsync(active.fileno())
         _ConnectorLogWriter._unlink_if_identity(
@@ -3543,11 +3545,9 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                         expected_nonce=self._transaction_nonce)
                     try:
                         self._publish_in_place(
-                            destination, source,
-                            self._manifest_identity(
-                                entry.get('before_identity')),
-                            self._manifest_identity(
-                                entry.get('before_entry_identity')))
+                            destination, source, self._manifest_identity(entry.get('before_identity')),
+                            self._manifest_identity(entry.get('before_entry_identity')),
+                            spare=max(entry['before_size'], entry['size']))
                     finally:
                         self._forget_verified_staged(source)
                 else:
