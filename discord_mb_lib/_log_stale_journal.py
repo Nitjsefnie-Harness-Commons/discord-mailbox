@@ -62,7 +62,7 @@ class _StaleJournals:
         return later and not self._holds_journaled(journal)  # setattrlist can move a birth time
 
     def _holds_journaled(self: Any, journal: Path) -> bool:
-        """Whether the active is non-empty and holds a state its journal recorded or its rewrite passes through, or a start of its begun in-place publish."""
+        """Whether the active is non-empty and holds a state its journal recorded, its rewrite's size and tail end, or a start of its in-place publish."""
         try:
             if not (size := self._path.stat().st_size):  # every empty file matches an empty state
                 return False

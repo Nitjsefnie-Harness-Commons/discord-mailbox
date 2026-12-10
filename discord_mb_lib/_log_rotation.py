@@ -208,8 +208,8 @@ class _RotationJournal:
     def _overwrite_in_place(cls: Any, fd: int, data: bytes) -> None:
         """Write ``data`` over the file's start, then cut it: never empty first.
 
-        Until the cut, a crash or power loss leaves the old size, each byte new or old: it
-        is synced around writing shorter non-empty ``data``."""
+        Until the cut, a crash or power loss leaves a longer file its old size, each byte new
+        or old: it is synced around a non-empty write."""
         sync, longer = getattr(os, 'fdatasync', os.fsync), os.fstat(fd).st_size > len(data)
         if longer and data:
             sync(fd)
