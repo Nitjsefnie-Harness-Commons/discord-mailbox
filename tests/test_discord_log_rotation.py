@@ -685,7 +685,7 @@ def test_connector_log_background_rotation_recovers_at_every_step(tmp):
     """A background rotation killed at each step restarts to one ordered window holding every completed write."""
     child = r'''
 import threading
-step, on_worker, W, real_replace, real_write, real_fsync, active, synced = sys.argv[3], sys.argv[4] in ("worker", "repeat"), mod._ConnectorLogWriter, os.replace, os.write, os.fsync, None, []
+step, on_worker, W, real_replace, real_write, real_fsync, active, synced = sys.argv[3], sys.argv[4].endswith(("worker", "repeat")), mod._ConnectorLogWriter, os.replace, os.write, os.fsync, None, []
 W._BACKGROUND_ROTATION_MIN_BYTES, W._BACKGROUND_ROTATION_HEADROOM = 0, 1024
 real_manifest, real_stage, real_adopt, real_finish = W._write_migration_manifest, W._stage_rotation_copy, W._adopt_rotated_identities, W._finish_rotation
 real_sidecar, real_record, real_drop, released, appended = W._prepare_rotation_sidecar, W._write_rotation_record, W._drop_rotation_journal, threading.Event(), threading.Event()
@@ -738,10 +738,10 @@ for n in range(240, 440):
                         ("after-journal-unlink", ""), ("after-prepared", "digest"), ("after-prepared", "length"), ("after-prepared", "version"), ("after-prepared", "v7"),
                         *((step, "later") for step in in_lock), *((step, "v5") for step in ("before-overwrite", "emptied", "emptied-torn", "after-rewrite", "after-swapped")),
                         *(("mid-overwrite", f"again-{again}") for again in in_lock[4:]), *(("emptied", f"v5-again-{again}") for again in ("before-overwrite", "mid-overwrite", "after-rewrite")),
-                        *((step, "worker") for step in in_lock), ("after-prepared", "repeat"), ("after-release", "worker"),
+                        *((step, "worker") for step in in_lock), ("after-prepared", "repeat"), ("after-release", "worker"), ("after-release", "v5-worker"),
                         ("after-swapped", ""), ("after-swapped", "torn-alone"), ("mid-overwrite", "alone"), ("after-swapped", "torn-short"), ("after-swapped", "reused"),
                         ("after-stage-publish", "reused-absent"), ("after-stage-publish", "torn-absent"), ("after-stage-publish", "torn-tail-absent"),
-                        ("mid-overwrite", "torn-prefix"), ("after-overwrite", "torn-prefix"), ("after-overwrite", "absent"),
+                        ("mid-overwrite", "torn-prefix"), ("after-overwrite", "torn-prefix"), ("after-overwrite", "absent"), ("mid-overwrite", "torn-longer"),
                         *((step, extra) for step in (*in_lock, "after-release", "after-swapped") for extra in ("torn-active", "foreign-c.log", "foreign-c.log.1"))):
         case, rolled_back, backups = Path(tmp) / f"{step}-{extra}", step == "after-prealloc" or extra == "torn" and step != "after-swapped" or extra.startswith("stale"), 3 - 3 * extra.endswith("alone")
         case.mkdir()
@@ -757,7 +757,7 @@ for n in range(240, 440):
             journal.write_bytes(b"".join(json.dumps({**record, "version": 5}).encode() + b"\n" for record in _journal_records(journal)))
             payload = json.dumps({**json.loads((saved := sidecar.read_bytes())[40:40 + int.from_bytes(saved[:8], "big")]), "version": 5}).encode()
             sidecar.write_bytes(len(payload).to_bytes(8, "big") + hashlib.sha256(payload).digest() + payload)
-        _ = "again-" in extra and _run_child(child, slots[-1], extra.split("again-")[1], "again", code=190)
+        assert "again-" not in extra or _run_child(child, slots[-1], extra.split("again-")[1], "again", code=190, text=True).stdout == "", ("again crashed outside recovery", step, extra)
         if extra in ("digest", "length", "version", "v7", "unmarked", "torn") or extra.startswith("stale"):
             sidecar, journal = next(lock_root.glob("*.rotate.swap")), next(lock_root.glob("*.rotate.json"))
             saved, kept, tail = sidecar.read_bytes(), journal.read_bytes(), slots[-1].read_bytes().ljust(4097, b"x")
@@ -789,7 +789,7 @@ for n in range(240, 440):
             foreign, victim, aside = extra.startswith("foreign"), case / (extra[8:] if extra.startswith("foreign") else "c.log"), case / "aside"
             saved, _ = (victim.read_bytes(), foreign and os.replace(victim, aside)) if victim.exists() else (b"", None)
             _ = extra.endswith("-absent") and slots[2].unlink()  # .1 deleted: the active holds the only copy of its bytes
-            victim.write_bytes(crafted := b"FOREIGN\n" if foreign or extra.startswith("reused") else saved[:16] if extra == "torn-short" else saved[:-2] + b"x\n" if extra == "torn-tail-absent" else saved[:(cut := slots[2].stat().st_size) - 16] + b"x" * 16 + saved[cut:] if extra == "torn-prefix" else b"x" * 16 + saved[16:])
+            victim.write_bytes(crafted := b"FOREIGN\n" if foreign or extra.startswith("reused") else saved[:16] if extra == "torn-short" else saved[:-2] + b"x\n" if extra == "torn-tail-absent" else saved[:(cut := slots[2].stat().st_size) - 16] + b"x" * 16 + saved[cut:] if extra == "torn-prefix" else saved + b"x" if extra == "torn-longer" else b"x" * 16 + saved[16:])
             # A torn active refuses; "reused" writes foreign bytes into the owned inode, as a new file reusing its number holds them;
             # a foreign active at another inode is opened as a fresh log, its journal its own.
             with contextlib.nullcontext() if extra == "foreign-c.log" else _refuses(f"recovery accepted a {extra} slot after {step}"):
@@ -825,7 +825,7 @@ for n in range(240, 440):
         assert _hidden(case) == [] and not list(lock_root.glob("*.rotate.*")), (step, _hidden(case))
 
 
-def test_connector_log_rotation_prefix_a_rewrite_head_is_checked_against_is_authenticated_as_read(tmp):
+def test_connector_log_rotation_recovery_rehashes_the_prefix_it_checks_an_overwritten_head_against(tmp):
     """The .1 bytes recovery reads to check an overwritten head still hash to the journaled prefix."""
     (backup := Path(tmp) / "c.log.1").write_bytes(b"line\n")
     writer, holder = _mod()._ConnectorLogWriter, ({"destination": backup, "sha256": hashlib.sha256(b"line\n").hexdigest()}, "complete")
