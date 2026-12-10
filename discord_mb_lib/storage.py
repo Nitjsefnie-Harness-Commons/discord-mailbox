@@ -3285,8 +3285,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 manifest = json.loads(raw)
             except json.JSONDecodeError as exc:
                 # Current journals are append-only state records, one per
-                # line.  Skip a line a hard exit tore, wherever it sits: the
-                # last complete JSON line is the newest durable state.
+                # line.  Skip a torn line, wherever it sits: the last
+                # complete JSON line is the newest durable state.
                 manifest = None
                 for line in raw.splitlines():
                     try:
