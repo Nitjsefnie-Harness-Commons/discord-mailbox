@@ -1,0 +1,18 @@
+# The lowest release of each runtime dependency pyproject.toml admits, for
+# the floors job in tests.yml, which installs requirements-floors.txt, this
+# file compiled with hashes, with --require-hashes and runs every suite on
+# it. Each pin equals the floor pyproject.toml declares, and
+# tests/test_ci_gates.py fails when they differ: move both together.
+#
+# It sits here, not in .github/workflows/ beside the other locks:
+# Dependabot's pip entry watches that directory, and its bumps there are
+# merged, which would move these pins to the newest releases and stop
+# testing the floors. audit.yml audits .github/workflows/requirements-*.txt
+# only, so this lock, which pins old releases on purpose and feeds only that
+# CI job, is not audited.
+#
+# Compile it on Python 3.14, the lowest requires-python admits and the one
+# the floors job runs, from this directory:
+#   pip-compile --generate-hashes requirements-floors.in
+discord.py==2.6.0
+psutil==5.9.0
