@@ -6,14 +6,12 @@ The REAL outbox watcher dispatches every case against a stand-in gateway that fa
 import asyncio
 import functools
 import json
-import os
 import sys
 import types
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _gateway  # noqa: E402
-import _util  # noqa: E402
+import _gateway
+import _util
 
 sys.path.insert(0, _util.SCRIPTS)
 from discord_mb_lib import core  # noqa: E402

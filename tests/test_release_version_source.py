@@ -8,15 +8,13 @@ runs. Nothing goes red, the version looks shipped, and no release is cut.
 actionlint checks the workflow's syntax; only this checks that it
 is pointed at the right file.
 
-Stdlib only, no YAML parser (the suites are stdlib-only by design), OS-agnostic.
+Stdlib only, no YAML parser (the suites' locks carry none), OS-agnostic.
 """
 import ast
-import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _util  # noqa: E402
+import _util
 
 ROOT = Path(_util.SCRIPTS)
 PACKAGE = ROOT / "discord_mb_lib"

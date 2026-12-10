@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """The member gate: a configured server's members reach the connector only from its list."""
 import asyncio
-import os
 import sys
 import types
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _gateway  # noqa: E402
-import _util  # noqa: E402
-from _gateway import ALICE, BOT, GUILD, T0  # noqa: E402
+import _gateway
+import _util
+from _gateway import ALICE, BOT, GUILD, T0
 
 sys.path.insert(0, _util.SCRIPTS)
 from discord_mb_lib import _delivery as D  # noqa: E402

@@ -25,9 +25,11 @@ import warnings
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _util  # noqa: E402
+import pytest
 
+import _util
+
+pytestmark = pytest.mark.usefixtures("private_lock_root")  # what main() gives each test through _fixture_lock_root
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
 LOCK_ROOT_ENV = "DISCORD_MAILBOX_LOCK_ROOT"
 
@@ -218,8 +220,7 @@ def _fixture_lock_root(test):
             else:
                 os.environ[LOCK_ROOT_ENV] = old_lock_root
 
-    run.__name__ = test.__name__
-    run.__doc__ = test.__doc__
+    run.__name__, run.__doc__ = test.__name__, test.__doc__
     return run
 
 
@@ -4270,8 +4271,7 @@ def test_connector_ownership_never_blocks_on_its_own_sidecar(tmp):
 
 
 def main():
-    tests = [_fixture_lock_root(test) for test in _util.collect(globals())]
-    return _util.runner(tests, "discordlog_")
+    return _util.runner([_fixture_lock_root(test) for test in _util.collect(globals())], "discordlog_")
 
 
 if __name__ == "__main__":

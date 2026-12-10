@@ -132,6 +132,7 @@
 !/tests/
 !/tests/_gateway.py
 !/tests/_util.py
+!/tests/conftest.py
 !/tests/test_ci_gates.py
 !/tests/test_discord_chunk_routing.py
 !/tests/test_discord_codex_flavor.py

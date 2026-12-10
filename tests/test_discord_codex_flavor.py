@@ -14,11 +14,9 @@ because a wrong adapter reports confidently wrong presence rather than none.
 Stdlib only, OS-agnostic (SETUP.md edit discipline).
 """
 import os
-import sys
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _util  # noqa: E402
+import _util
 
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
 

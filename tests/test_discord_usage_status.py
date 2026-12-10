@@ -19,8 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _util  # noqa: E402
+import _util
 
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
 

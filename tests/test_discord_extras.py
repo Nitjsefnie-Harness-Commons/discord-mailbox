@@ -19,8 +19,7 @@ import sys
 import asyncio
 import inspect
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _util  # noqa: E402
+import _util
 
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
 
@@ -255,14 +254,13 @@ def test_repeated_import_keeps_stdout_alive(_tmp):
     Unguarded, a second import wrapped the wrapper and the discarded one closed
     the shared buffer on collection, so every later print in the PROCESS raised
     "I/O operation on closed file". Found by this suite loading the module once
-    per test."""
+    per test. A child loads it: its own stdout, no guard flag set."""
     _mod()
-    import gc
-    for i in range(3):
-        _util.load(MB, f"discord_mb_reimport_{i}")
-        gc.collect()
-        print("", end="")                    # raises if stdout was closed
-    assert not sys.stdout.closed
+    import subprocess
+    child = ("import gc, sys\nsys.path.insert(0, sys.argv[1])\nimport _util\nfor i in range(3):  # print raises if stdout was closed\n"
+             "    _ = _util.load(sys.argv[2], f'discord_mb_reimport_{i}'), gc.collect(), print('', end='')\nassert not sys.stdout.closed\n")
+    run = subprocess.run([sys.executable, "-c", child, os.path.dirname(os.path.abspath(__file__)), MB], capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False)
+    assert run.returncode == 0, run.stderr
 
 
 def test_reconnect_replays_the_complete_last_presence(_tmp):

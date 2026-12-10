@@ -3,14 +3,12 @@
 
 Runs the REAL connector on the stand-in gateway, whose cache holds none of the channels.
 """
-import os
 import sys
 import types
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _gateway  # noqa: E402
-import _util  # noqa: E402
-from _gateway import ALICE  # noqa: E402
+import _gateway
+import _util
+from _gateway import ALICE
 
 sys.path.insert(0, _util.SCRIPTS)
 CHANNEL = 960000000000000000     # each link adds its number

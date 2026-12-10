@@ -10,8 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import TestCase, mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _util  # noqa: E402
+import _util
 
 (FLOOR, PERF, GATE), BUDGET = (_util.load(_util.script(f"scripts/ci/{name}.py")) for name in ("coverage_floor", "perf_gate", "ci_gate")), {"schema_version": 1, "counter": "callgrind Ir", "tolerance": 0.02, "python": "3.13.14", "workloads": {"a": 1000}}
 
