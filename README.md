@@ -549,7 +549,7 @@ connector's event stream.
 ## Development
 
 ```sh
-python3 run_tests.py                                             # the suite
+python3 -m pytest -n auto tests/                                 # the suite
 git ls-files -co --exclude-standard '*.py' | xargs pylint        # lint
 git ls-files -co --exclude-standard '*.py' | xargs pycodestyle   # lint
 pyright                                                          # types
@@ -594,7 +594,7 @@ nothing in CI lowers it.
 
 | Workflow | What it does |
 | --- | --- |
-| `tests` | `run_tests.py` across 3 OSes × Python 3.14 and 3.15, plus a single-run coverage job — the matrix would otherwise report the same coverage number once per leg. |
+| `tests` | `pytest -n auto` across 3 OSes × Python 3.14 and 3.15, plus a single-run coverage job — the matrix would otherwise report the same coverage number once per leg. |
 | `lint` / `types` | pylint + pycodestyle, and pyright. |
 | `codeql` | Security analysis of the Python package and the workflow files. Findings go to the Security tab, never the build. Weekly cron on top of push, because a query published today would otherwise only ever run against files touched after it shipped. |
 | `audit` | `Nitjsefnie-Actions/dependency-audit`: `pip-audit` over every hash-pinned manifest, each of which pins the full transitive tree. **Daily** cron: this answers "is a version we froze months ago still safe", and that answer changes with no commit here to hang it on. |
@@ -611,10 +611,7 @@ nothing in CI lowers it.
 **`perf` counts work, not time.** It runs each named workload in
 `scripts/ci/perf_workloads.py` under callgrind and counts its
 instructions minus those of a run that only starts up and imports what
-the workload needs. Wall-clock speed is not gated: the dashboard repos'
-speed comparator needs pytest's `--junitxml`, and pytest cannot run
-these suites (the tests are plain functions taking helper arguments,
-which pytest reads as fixture requests). Budgets live in
+the workload needs. Wall-clock speed is not gated. Budgets live in
 `.github/perf-budget.json`. A pull request fails when its counts were
 measured on another Python than the budget records, when a workload
 measures above budget × (1 + tolerance), when a budgeted workload is
