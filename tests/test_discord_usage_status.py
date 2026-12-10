@@ -83,16 +83,13 @@ def test_coarse_duration(_tmp):
 def test_recovery_picks_the_nearer_clock(_tmp):
     """Whichever ends the red first: pace catching up, or the window resetting."""
     mb = _mb()
-    assert mb.recovery_label(
-        {"recover_in": "6h54m", "resets_in": "4d11h"}) == "7h"
+    assert mb.recovery_label({"recover_in": "6h54m", "resets_in": "4d11h"}) == "7h"
     # a reset that lands first is the real answer -- advertising a 3-day
     # recovery on a window that rolls over in 2h is a wait that never happens
-    assert mb.recovery_label(
-        {"recover_in": "3d2h", "resets_in": "2h10m"}) == "3h"
+    assert mb.recovery_label({"recover_in": "3d2h", "resets_in": "2h10m"}) == "3h"
     # mixed units: the shorter wait is not the smaller string, so this is
     # decided numerically
-    assert mb.recovery_label(
-        {"recover_in": "1h50m", "resets_in": "5h"}) == "2h"
+    assert mb.recovery_label({"recover_in": "1h50m", "resets_in": "5h"}) == "2h"
     assert mb.recovery_label({"recover_in": None, "resets_in": "40m"}) == "40m"
     assert mb.recovery_label({}) is None
 
@@ -216,8 +213,7 @@ def test_orphaned_claim_lock_is_stolen(tmp):
     lock.write_text("stale")
     old = time.time() - mb.USAGE_STATUS_LOCK_TTL - 5
     os.utime(lock, (old, old))
-    assert mb.claim_usage_slot(mb.usage_period(now), guild_id=333, root=tmp,
-                               now=now) is True
+    assert mb.claim_usage_slot(mb.usage_period(now), guild_id=333, root=tmp, now=now) is True
 
 
 # --------------------------------------------------------------------------
@@ -227,8 +223,7 @@ def test_orphaned_claim_lock_is_stolen(tmp):
 def test_lease_round_trip_and_expiry(_tmp):
     mb = _mb()
     import calendar
-    now = calendar.timegm(time.strptime("2026-07-29 13:25:30",
-                                        "%Y-%m-%d %H:%M:%S"))
+    now = calendar.timegm(time.strptime("2026-07-29 13:25:30", "%Y-%m-%d %H:%M:%S"))
     name = mb.render_claim_name("analyst@host-a", now)
     assert name == "claim · analyst@host-a · 13:25Z", name
     assert "claim" in name.lower(), "lease must stay findable after the rename"
@@ -238,14 +233,12 @@ def test_lease_round_trip_and_expiry(_tmp):
     assert age < mb.USAGE_CLAIM_REFRESH, "a just-written lease is fresh"
 
     # past refresh, inside TTL: the owner re-stamps, everyone else defers
-    o2, a2 = mb.parse_claim_name(
-        mb.render_claim_name("agent_dev@host-b", now - 12 * 60), now)
+    o2, a2 = mb.parse_claim_name(mb.render_claim_name("agent_dev@host-b", now - 12 * 60), now)
     assert o2 == "agent_dev@host-b"
     assert mb.USAGE_CLAIM_REFRESH < a2 < mb.USAGE_CLAIM_TTL
 
     # past TTL: the owner is presumed dead and the lease is takeable
-    _, a3 = mb.parse_claim_name(
-        mb.render_claim_name("gone@somehost", now - 20 * 60), now)
+    _, a3 = mb.parse_claim_name(mb.render_claim_name("gone@somehost", now - 20 * 60), now)
     assert a3 > mb.USAGE_CLAIM_TTL
 
 
@@ -253,8 +246,7 @@ def test_lease_day_rollover(_tmp):
     """23:55Z read at 00:05Z is 10 minutes old, not 23h50m."""
     mb = _mb()
     import calendar
-    at = calendar.timegm(time.strptime("2026-07-30 00:05:00",
-                                       "%Y-%m-%d %H:%M:%S"))
+    at = calendar.timegm(time.strptime("2026-07-30 00:05:00", "%Y-%m-%d %H:%M:%S"))
     _, age = mb.parse_claim_name("claim · analyst@box · 23:55Z", at)
     assert 590 <= age <= 610, age
 
