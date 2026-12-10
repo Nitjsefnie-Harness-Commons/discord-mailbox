@@ -53,7 +53,7 @@ jobs:
       - name: Run every suite before publishing anything
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python run_tests.py
+        run: python -m pytest -n auto -rs tests/
 
   build:
     # Installs only the hash-pinned build backend and builds with the tagged
