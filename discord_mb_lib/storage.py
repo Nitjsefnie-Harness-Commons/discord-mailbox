@@ -270,8 +270,7 @@ class _ConnectorOwnership:
     def _lock_sidecar(self, lock_path):
         lock_path = Path(lock_path)
         if _linklike(lock_path):
-            raise _ConnectorOwnershipError(
-                f'ownership lock is link-like: {lock_path}')
+            raise _ConnectorOwnershipError(f'ownership lock is link-like: {lock_path}')
         try:
             before = lock_path.lstat()
         except FileNotFoundError:
@@ -318,11 +317,9 @@ class _ConnectorOwnership:
                     getattr(opened, 'st_nlink', 1) != 1 or
                     (expected_identity is not None and
                      opened_identity != expected_identity)):
-                raise _ConnectorOwnershipError(
-                    f'ownership lock identity changed: {lock_path}')
+                raise _ConnectorOwnershipError(f'ownership lock identity changed: {lock_path}')
             if hasattr(os, 'geteuid') and opened.st_uid != os.geteuid():
-                raise _ConnectorOwnershipError(
-                    f'ownership lock has foreign owner: {lock_path}')
+                raise _ConnectorOwnershipError(f'ownership lock has foreign owner: {lock_path}')
             if (_linklike(lock_path) or
                     self._entry_identity(lock_path) != opened_identity):
                 raise _ConnectorOwnershipError(
@@ -407,8 +404,7 @@ class _ConnectorOwnership:
             if (contending and not locals().get('locked', False) and
                     getattr(exc, 'errno', None) in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK)):
                 raise _OwnershipContendedError(f'ownership lock is held for {lock_path}') from exc
-            raise _OwnershipAccessError(
-                f'cannot use ownership lock {lock_path}: {exc}') from exc
+            raise _OwnershipAccessError(f'cannot use ownership lock {lock_path}: {exc}') from exc
 
     def _release_handle(self, fh):
         error = None

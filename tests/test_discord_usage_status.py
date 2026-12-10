@@ -320,12 +320,10 @@ def test_a_board_with_no_reading_stops_asserting_a_figure(_tmp):
     assert mb.usage_board_plan("claude", None, LIVE) == (None, 1, False)
     misses, marked, live = 0, False, LIVE
     for n in range(1, mb.USAGE_STALE_PERIODS):
-        name, misses, marked = mb.usage_board_plan("claude", None, live,
-                                                   misses, marked)
+        name, misses, marked = mb.usage_board_plan("claude", None, live, misses, marked)
         assert name is None, f"blanked before the threshold, at period {n}: {name!r}"
         assert (misses, marked) == (n, False)
-    name, misses, marked = mb.usage_board_plan("claude", None, live, misses,
-                                               marked)
+    name, misses, marked = mb.usage_board_plan("claude", None, live, misses, marked)
     assert name == mb.render_stale_usage_name("claude"), (
         f"a board with no reading for {mb.USAGE_STALE_PERIODS} periods still "
         f"asserts a figure: {name!r}")
@@ -343,13 +341,11 @@ def test_the_stale_name_is_published_once_per_episode(_tmp):
     mb = _mb()
     stale = mb.render_stale_usage_name("claude")
     # already announced, and another host has since put a figure back up
-    name, _, marked = mb.usage_board_plan("claude", None, LIVE,
-                                          mb.USAGE_STALE_PERIODS, True)
+    name, _, marked = mb.usage_board_plan("claude", None, LIVE, mb.USAGE_STALE_PERIODS, True)
     assert name is None, f"re-announced over a live figure: {name!r}"
     assert marked is True
     # and it does not rewrite a name the channel already carries
-    name, _, marked = mb.usage_board_plan("claude", None, stale,
-                                          mb.USAGE_STALE_PERIODS, False)
+    name, _, marked = mb.usage_board_plan("claude", None, stale, mb.USAGE_STALE_PERIODS, False)
     assert name is None, "renamed a channel to the name it already had"
     assert marked is True, "an already-stale board must count as announced"
 
@@ -365,11 +361,9 @@ def test_a_reading_ends_the_episode_and_re_arms_the_marker(_tmp):
     assert (misses, marked) == (0, False), "the episode did not end"
     # ...and the next outage is announced again
     for _ in range(mb.USAGE_STALE_PERIODS - 1):
-        name, misses, marked = mb.usage_board_plan("claude", None, name,
-                                                   misses, marked)
+        name, misses, marked = mb.usage_board_plan("claude", None, name, misses, marked)
         assert name is None
-    name, _, _ = mb.usage_board_plan("claude", None, "claude · 7d 🔴 68%",
-                                     misses, marked)
+    name, _, _ = mb.usage_board_plan("claude", None, "claude · 7d 🔴 68%", misses, marked)
     assert name == stale, "the marker did not re-arm after a reading"
     # nothing to write is not the same as nothing to read
     name, misses, marked = mb.usage_board_plan(
