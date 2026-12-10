@@ -62,17 +62,18 @@ class _StaleJournals:
         return later and not self._holds_journaled(journal)  # setattrlist can move a birth time
 
     def _holds_journaled(self: Any, journal: Path) -> bool:
-        """Whether the active is non-empty and holds a state its journal recorded."""
+        """Whether the active is non-empty and holds a state its journal recorded, or a start of its begun in-place publish."""
         try:
             if not (size := self._path.stat().st_size):  # every empty file matches an empty state
                 return False
             kind = 'rotate' if journal.name.endswith('.rotate.json') else 'migrate'
             manifest, root, log_name = self._journal_manifest(journal, kind)
             if kind == 'migrate':
-                active = [item for item in manifest['destinations'] if item['destination'] == str(root / log_name)]
-                states = [(item['size'], item['sha256']) for item in active] + [
-                    (item['before_size'], item['before_sha256']) for item in active if item.get('before_present')]
-                return any(self._file_matches_state(self._path, size, digest) for size, digest in states)
+                active = [(index, item) for index, item in enumerate(manifest['destinations']) if item['destination'] == str(root / log_name)]
+                states = [(item['size'], item['sha256']) for _, item in active] + [
+                    (item['before_size'], item['before_sha256']) for _, item in active if item.get('before_present')]
+                return any(self._file_matches_state(self._path, size, digest) for size, digest in states) or any(
+                    self._torn_publish(manifest, root / log_name, index, item) for index, item in active)
             record = self._rotation_record(manifest, self._rotation_sidecar(journal))
             active = self._rotation_entries(record, root, log_name)[-1]
             with self._path.open('rb') as file:
@@ -80,6 +81,18 @@ class _StaleJournals:
             return exact or torn or (appended and active['tail'] != b'')  # b'' starts every file
         except (OSError, RuntimeError, LookupError, TypeError, ValueError, ArithmeticError):  # int(Infinity)
             return False
+
+    def _torn_publish(self: Any, manifest: dict, destination: Path, index: int, item: dict) -> bool:
+        """The entry's in-place publish into this inode began, and the active starts its staged bytes."""
+        current = self._owner._identity_for(self._path)
+        if not (item.get('in_place') and item.get('publish_state') == 'publishing' and
+                current is not None and self._manifest_identity(item.get('publish_identity')) == current):
+            return False
+        staged = self._read_staged_payload(
+            self._manifest_path(item['temporary'], destination.parent), expected_size=item['size'], expected_digest=item['sha256'],
+            expected_kind='migrate', expected_slot=index, expected_destination=destination, expected_nonce=manifest.get('transaction_nonce'))
+        with self._path.open('rb') as file:
+            return staged.startswith(file.read(len(staged) + 1))
 
     @staticmethod
     def _recorded(journal: Path) -> tuple:
