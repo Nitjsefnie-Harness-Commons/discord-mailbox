@@ -25,6 +25,9 @@ if sys.argv[4] == "bg":
 if sys.argv[3].isdigit():  # a migration's in-place copy, truncating the active inode
     W._publish_in_place = staticmethod(lambda path, temporary, *args: (f := open(path, "wb"), f.write(W._staged_payload(temporary.read_bytes())[0][:int(sys.argv[3])]), f.close(), os._exit(178)))
 os.replace = lambda source, destination, **kwargs: (real_replace(source, destination, **kwargs), os.fspath(destination).endswith(sys.argv[3]) and os._exit(178))
+if sys.argv[4] == "start":  # only a start, reading the log as born later in its generation and printing each fd read's length
+    mod._StaleJournals._file_birth, W._read_rotation_bytes = staticmethod(lambda fd, stat_result: print("born") or [2, 7]), staticmethod(lambda src, start, end, real=W._read_rotation_bytes: print(end - start) or real(src, start, end))
+    _ = W(sys.argv[2], max_bytes=32, backup_count=2).close(), sys.exit(0)
 writer = W(sys.argv[2], max_bytes=32, backup_count=2)
 with writer._thread_lock:  # a swap takes this lock and "crash 1" keeps the active within max_bytes (24 + 8 = 32), so the swap comes after it: a torn tail is both lines
     _ = [writer.write(f"crash {i}") for i in range(2)]
@@ -201,17 +204,17 @@ def test_a_journal_is_dropped_for_another_generation_or_a_later_birth_without_it
 
 def test_a_later_birth_keeps_the_journal_of_a_log_its_in_place_publish_left_partial(tmp):
     """Read as born later in its generation, a non-empty active starting the bytes its journaled in-place publish writes resumes it; any other is dropped."""
-    lock_root, born, window = (m := _mod())._ConnectorOwnership._IDENTITY_LOCK_ROOT, [], [b"".join(f"line {i:02d}\n".encode() for i in range(*span)) for span in ((8, 10), (4, 8), (0, 4))]
-    edits = {"unmarked": {"publish_state": None}, "replaced": {"in_place": False}, "rebound": {"publish_identity": ["0", "1"]}}  # each alone keeps the journal unproven
-    for written, content, edit in ((5, None, None), (0, None, None), (5, b"OTHER", None), (5, window[0] + b"more\n", None), *((5, None, edit) for edit in edits)):  # 0: empty, dropped as before
-        assert (path := _crashed(Path(tmp) / f"{written}{content}{edit}", written, "migrate")).read_bytes() == window[0][:written], path.read_bytes()
+    lock_root, window, long = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, [b"".join(f"line {i:02d}\n".encode() for i in range(*span)) for span in ((8, 10), (4, 8), (0, 4))], b"OTHER\n" * 2000
+    edits = {"unmarked": {"publish_state": None}, "replaced": {"in_place": False}, "rebound": {"publish_identity": ["0", "1"], "before_identity": ["0", "1"]}, "moved": {"before_identity": ["0", "1"]}, "entry moved": {"before_entry_identity": ["0", "1"]}, "staged elsewhere": {"temporary_identity": ["0", "1"]}, "staged entry elsewhere": {"temporary_entry_identity": ["0", "1"]}, "renamed": {}, "not a file": {}}  # each alone keeps the journal unproven, or recovery refuses it
+    for index, (written, content, edit) in enumerate(((5, None, None), (0, None, None), (5, long, None), (5, window[0] + b"more\n", None), *((5, None, edit) for edit in edits))):  # 0: empty, dropped as before
+        assert (path := _crashed(Path(tmp) / str(index), written, "migrate")).read_bytes() == window[0][:written], path.read_bytes()
         first, *records, last = (journal := next(lock_root.glob("*.migrate.json"))).read_bytes().splitlines(keepends=True)
         (entry := (record := json.loads(last))["destinations"][-1]).update(edits.get(edit, {}))
+        _ = (temp := Path(entry["temporary"])) and edit == "renamed" and (os.replace(temp, f"{temp}x"), entry.update(temporary=f"{temp}x")), edit == "not a file" and (temp.unlink(), getattr(os, "mkfifo", os.mkdir)(temp), entry.update(temporary_identity=(node := [str(os.stat(temp).st_dev), str(os.stat(temp).st_ino)]), temporary_entry_identity=node))
         _ = journal.write_bytes(b"".join([json.dumps({**json.loads(first), "birth": [1, 7]}).encode() + b"\n", *records, json.dumps(record).encode() + b"\n"])), content and path.write_bytes(content)
-        before, kept, _ = [p.read_bytes() for p in _window(path)], bool(written and not content and not edit), born.clear()
-        with _patched(m._StaleJournals, _file_birth=staticmethod(lambda fd, stat_result: born.append(fd) or [2, 7])):  # born later, same generation, on any host
-            m._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2).close()
-        assert born and entry["destination"] == str(path) and not _journals(lock_root) and [p.read_bytes() for p in _window(path)] == (window if kept else before) and (_hidden(path.parent) == []) == kept, (written, content, edit, [p.read_bytes() for p in _window(path)], _hidden(path.parent))
+        before, kept = [p.read_bytes() for p in _window(path)], bool(written and not content and not edit)
+        out = _run_child(CRASH_ROTATION, path, "-", "start", code=0, timeout=120).stdout.split()  # a FIFO must not hang the start; long: no read past the payload and one byte
+        assert b"born" in out and max((int(n) for n in out if n != b"born"), default=0) < len(long) and entry["destination"] == str(path) and not _journals(lock_root) and (content == long or [p.read_bytes() for p in _window(path)] == (window if kept else before)) and (_hidden(path.parent) == []) == kept, (written, content and content[:20], edit, [p.read_bytes() for p in _window(path)], _hidden(path.parent))
 
 
 def test_a_crashed_log_moved_before_its_next_start_keeps_its_journal_until_it_returns(tmp):

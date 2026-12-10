@@ -1478,9 +1478,7 @@ def test_connector_stale_pid_startup_log_failure_closes_every_acquired_resource(
     pidfile = state / "connector.pid"
     path = Path(tmp) / "stale-startup.log"
     marker = Path(tmp) / "stale-startup.marker"
-    old_process = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(30)"]
-    )
+    old_process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     pidfile.write_text(str(old_process.pid), encoding="utf-8")
     child = r'''
 import pathlib
@@ -3164,8 +3162,7 @@ def test_connector_staging_key_lifecycle_rejects_tampering(tmp):
         case.mkdir()
         root = case / "lock-root"
         path = case / "key.log"
-        writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1,
-                                       lock_root=root)
+        writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=root)
         key_path = writer._staging_key_path()
         key_bytes = key_path.read_bytes()
         writer.close()
