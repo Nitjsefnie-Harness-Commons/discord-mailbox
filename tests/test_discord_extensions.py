@@ -239,10 +239,10 @@ def test_heartbeat_goes_out_once_a_day_whether_or_not_the_registry_can_be_writte
 
 
 def test_the_heartbeat_watcher_emits_and_logs_once_when_the_registry_write_fails(tmp):
-    from asyncio import sleep as real_sleep
+    from asyncio import Event, sleep as real_sleep, wait_for
     from unittest import mock
 
-    writes, reads = [], []
+    writes, reads, ticked = [], [], Event()
 
     def refuse(identity, _reg, flavor):
         writes.append((identity, flavor))
@@ -250,8 +250,8 @@ def test_the_heartbeat_watcher_emits_and_logs_once_when_the_registry_write_fails
 
     async def script(client):
         from discord_mb_lib import connector as c
-        c.write_extension_registry, c.read_extension_registry = refuse, lambda *args: reads.append(args) or {}    # run() restores both
-        await real_sleep(0.3)    # ticks of the 300 s loop, sped up below
+        c.write_extension_registry, c.read_extension_registry = refuse, lambda *args: reads.append(args) or (len(reads) >= 2 and ticked.set()) or {}    # run() restores both
+        await wait_for(ticked.wait(), 60)    # ticks of the 300 s loop, sped up below
         client.closed = True
     with mock.patch("asyncio.sleep", lambda delay, *a: real_sleep(0.01 if delay == 300 else delay, *a)):
         client = _gateway.run(tmp, script, keep=("heartbeat_watcher",))
