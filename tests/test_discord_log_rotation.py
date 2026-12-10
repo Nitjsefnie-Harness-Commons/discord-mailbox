@@ -251,14 +251,16 @@ def test_patching_sys_modules_restores_only_the_named_keys(tmp):
 
 
 def test_connector_log_rotates_with_bounded_backups(tmp):
-    """Continuous writes keep the active file plus exactly two backups."""
-    m, path = _mod(), Path(tmp) / "custom-connector.log"
+    """Continuous writes keep the active file plus exactly two backups; a rotation that empties the active syncs none of its data."""
+    m, path, synced = _mod(), Path(tmp) / "custom-connector.log", []
     writer = m._ConnectorLogWriter(path, max_bytes=96, backup_count=2)
     try:
-        for i in range(80):
-            writer.write(f"scheduled status update {i:03d}")
+        with _patched(m.os, fdatasync=synced.append):
+            for i in range(80):
+                writer.write(f"scheduled status update {i:03d}")
     finally:
         writer.close()
+    assert synced == [], synced
 
     files = sorted(path.parent.glob("custom-connector.log*"))
     assert [p.name for p in files] == ["custom-connector.log", "custom-connector.log.1", "custom-connector.log.2"], files
@@ -687,6 +689,7 @@ step, on_worker, W, real_replace, real_write, real_fsync, active, synced = sys.a
 W._BACKGROUND_ROTATION_MIN_BYTES, W._BACKGROUND_ROTATION_HEADROOM = 0, 1024
 real_manifest, real_stage, real_adopt, real_finish = W._write_migration_manifest, W._stage_rotation_copy, W._adopt_rotated_identities, W._finish_rotation
 real_sidecar, real_record, real_drop, released, appended = W._prepare_rotation_sidecar, W._write_rotation_record, W._drop_rotation_journal, threading.Event(), threading.Event()
+real_ftruncate, wrote = os.ftruncate, []  # wrote: the active's in-place rewrite has begun writing
 def at(name, result=None):  # 191: a step meant for the worker thread ran on the caller
     return os._exit(191 if on_worker and threading.current_thread() is threading.main_thread() else 190) if step == name else result
 def durable(self, fd):  # 192 otherwise: the record overwrote a sidecar not synced (bytes; off Windows, name) or not mode 0600
@@ -700,14 +703,23 @@ W._write_rotation_record = lambda self, context: durable(self, context["sidecar"
 W._finish_rotation = lambda self, context: (released.set(), on_worker and appended.wait(60), at("after-release"), real_finish(self, context))[-1]
 W._drop_rotation_journal = lambda self, journal: at("after-journal-unlink", real_drop(self, journal))
 os.fsync = lambda fd: synced.append(os.fstat(fd).st_ino) or real_fsync(fd)
-os.fdatasync = lambda fd, real=getattr(os, "fdatasync", real_fsync): synced.append(os.fstat(fd).st_ino) or real(fd)
+os.fdatasync = lambda fd, real=getattr(os, "fdatasync", real_fsync): (wrote and os.fstat(fd).st_ino == active and at("after-overwrite"), synced.append(os.fstat(fd).st_ino), real(fd))[-1]
 W._stage_rotation_copy = lambda self, *args: at("after-stage", real_stage(self, *args))
 W._adopt_rotated_identities = lambda self, *args: at("after-rewrite") or real_adopt(self, *args)
 os.replace = lambda source, destination, **kwargs: at({"c.log.3": "after-rename-1", "c.log.2": "after-rename-2", "c.log.1": "after-stage-publish"}.get(
     os.path.basename(destination)), real_replace(source, destination, **kwargs))
-os.write = lambda fd, data: at("after-truncate" if os.fstat(fd).st_ino == active else "") or real_write(fd, data)
-writer = W(sys.argv[2], max_bytes=4096, backup_count=0 if sys.argv[4] == "torn-alone" else 3)
-active = os.stat(sys.argv[2]).st_ino
+def write(fd, data):  # 194: the active's start was overwritten while it was longer and its own bytes were unsynced since the record
+    if os.fstat(fd).st_ino == active:
+        _ = wrote or os.fstat(fd).st_size <= len(data) or active in synced or os._exit(194)
+        _ = step.startswith("emptied") and (real_ftruncate(fd, 0), step == "emptied-torn" and real_write(fd, data[:24]), os._exit(190))  # an older release's crash
+        _ = at("before-overwrite"), step == "mid-overwrite" and (real_write(fd, data[:24]), at("mid-overwrite")), wrote.append(fd)
+        synced[:] = [inode for inode in synced if inode != active]
+    return real_write(fd, data)
+def ftruncate(fd, length):  # 195: the active was cut while the bytes written over it were unsynced
+    _ = os.fstat(fd).st_ino == active and wrote and (active in synced or os._exit(195), at("before-truncate"), wrote.clear())
+    return real_ftruncate(fd, length)
+os.write, os.ftruncate, active = write, ftruncate, os.stat(sys.argv[2]).st_ino
+writer = W(sys.argv[2], max_bytes=4096, backup_count=0 if sys.argv[4].endswith("alone") else 3)
 for n in range(240, 440):
     after = released.is_set()  # the caller stays below the ceiling, so a "worker" row's worker swaps on its own thread
     _ = on_worker and writer._rotation_worker is not None and writer._active_bytes + 50 > 4096 and released.wait(60)
@@ -717,16 +729,21 @@ for n in range(240, 440):
     lock_root = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT
     lines = [f"{n:05d}".ljust(49, ".").encode() + b"\n" for n in range(450)]
     # A forged tail refuses before recovery goes on; a torn or stale sidecar is absent, so the journal rolls back, unless swapped; "worker" rows
-    # swap on the worker thread, which goes on to finish after lines are appended; "repeat" seeds an active beginning with its tail.
-    in_lock = ("after-prepared", "after-rename-1", "after-rename-2", "after-stage-publish", "after-truncate", "after-rewrite")
+    # swap on the worker thread, which goes on to finish after lines are appended; "repeat" seeds an active beginning with its tail. The swap
+    # rewrites the active in place: synced, overwritten from its start (24 bytes in: "mid"), synced, then cut. "later" starts read the log as
+    # born later; "v5" rows recover an older release's journal, "emptied" its crash after it emptied the active; "again-" crashes recovery's rewrite.
+    in_lock = ("after-prepared", "after-rename-1", "after-rename-2", "after-stage-publish", "before-overwrite", "mid-overwrite", "after-overwrite", "before-truncate", "after-rewrite")
     for step, extra in (("after-create", ""), ("after-stage", ""), ("after-prealloc", ""), ("after-prepared", "torn"), ("after-swapped", "torn"), ("after-rename-2", "unmarked"),
                         *(("after-prepared", f"stale-{key}") for key in ("generation", "transaction_nonce", "token", "kind", "list")), *((step, "") for step in in_lock),
-                        ("after-journal-unlink", ""), ("after-prepared", "digest"), ("after-prepared", "length"), ("after-prepared", "version"),
+                        ("after-journal-unlink", ""), ("after-prepared", "digest"), ("after-prepared", "length"), ("after-prepared", "version"), ("after-prepared", "v7"),
+                        *((step, "later") for step in in_lock), *((step, "v5") for step in ("before-overwrite", "emptied", "emptied-torn", "after-rewrite", "after-swapped")),
+                        *(("mid-overwrite", f"again-{again}") for again in in_lock[4:]), *(("emptied", f"v5-again-{again}") for again in ("before-overwrite", "mid-overwrite", "after-rewrite")),
                         *((step, "worker") for step in in_lock), ("after-prepared", "repeat"), ("after-release", "worker"),
-                        ("after-swapped", ""), ("after-swapped", "torn-alone"), ("after-swapped", "torn-short"), ("after-swapped", "reused"),
+                        ("after-swapped", ""), ("after-swapped", "torn-alone"), ("mid-overwrite", "alone"), ("after-swapped", "torn-short"), ("after-swapped", "reused"),
                         ("after-stage-publish", "reused-absent"), ("after-stage-publish", "torn-absent"), ("after-stage-publish", "torn-tail-absent"),
+                        ("mid-overwrite", "torn-prefix"), ("after-overwrite", "torn-prefix"), ("after-overwrite", "absent"),
                         *((step, extra) for step in (*in_lock, "after-release", "after-swapped") for extra in ("torn-active", "foreign-c.log", "foreign-c.log.1"))):
-        case, rolled_back, backups = Path(tmp) / f"{step}-{extra}", step == "after-prealloc" or extra == "torn" and step != "after-swapped" or extra.startswith("stale"), 3 - 3 * (extra == "torn-alone")
+        case, rolled_back, backups = Path(tmp) / f"{step}-{extra}", step == "after-prealloc" or extra == "torn" and step != "after-swapped" or extra.startswith("stale"), 3 - 3 * extra.endswith("alone")
         case.mkdir()
         slots = [case / name for name in ("c.log.3", "c.log.2", "c.log.1", "c.log")]
         for index, slot in [*enumerate(slots)][3 - backups:]:
@@ -734,14 +751,21 @@ for n in range(240, 440):
         done = int(_run_child(child, slots[-1], step, extra, code=190, text=True).stdout.split()[-1])
         # Publishing the stage appends no record of its own: the swap's one in-lock record goes to the sidecar.
         assert step not in in_lock[3:] or "prepared" not in [r["state"] for r in _journal_records(next(lock_root.glob("*.rotate.json")))], step
-        if extra in ("digest", "length", "version", "unmarked", "torn") or extra.startswith("stale"):
+        if "v5" in extra:  # every record and the sidecar as version 5, from a journal this release wrote as version 6
+            journal, sidecar = next(lock_root.glob("*.rotate.json")), next(lock_root.glob("*.rotate.swap"))
+            assert {record["version"] for record in _journal_records(journal)} == {6}, step
+            journal.write_bytes(b"".join(json.dumps({**record, "version": 5}).encode() + b"\n" for record in _journal_records(journal)))
+            payload = json.dumps({**json.loads((saved := sidecar.read_bytes())[40:40 + int.from_bytes(saved[:8], "big")]), "version": 5}).encode()
+            sidecar.write_bytes(len(payload).to_bytes(8, "big") + hashlib.sha256(payload).digest() + payload)
+        _ = "again-" in extra and _run_child(child, slots[-1], extra.split("again-")[1], "again", code=190)
+        if extra in ("digest", "length", "version", "v7", "unmarked", "torn") or extra.startswith("stale"):
             sidecar, journal = next(lock_root.glob("*.rotate.swap")), next(lock_root.glob("*.rotate.json"))
             saved, kept, tail = sidecar.read_bytes(), journal.read_bytes(), slots[-1].read_bytes().ljust(4097, b"x")
             record = json.loads(saved[40:40 + int.from_bytes(saved[:8], "big")])
             # Each forgery fails one check alone: the real tail in a version 4 record or under a wrong digest,
             # or a tail the active begins with that is longer than max_bytes.
-            if extra == "version":  # appended to the journal, which the version 5 sidecar then no longer matches
-                record["version"] = 4
+            if extra in ("version", "v7"):  # appended to the journal, which the version 6 sidecar then no longer matches
+                record["version"] = 4 if extra == "version" else 7
             elif extra == "digest":
                 record["destinations"][-1]["tail_sha256"] = "0" * 64
             elif extra == "unmarked":  # its temp deleted, a stage still unmarked refuses, as one marked separately at publish was
@@ -752,26 +776,39 @@ for n in range(240, 440):
             elif extra != "torn":  # a torn record keeps its length and fails its digest
                 record["destinations"][-1].update(tail=base64.b64encode(tail).decode(), tail_sha256=hashlib.sha256(tail).hexdigest())
             payload = json.dumps(record).encode()
-            if extra == "version":
+            if extra in ("version", "v7"):
                 journal.write_bytes(kept + payload + b"\n")
             else:
                 sidecar.write_bytes(len(payload).to_bytes(8, "big") + (bytes(32) if extra == "torn" else hashlib.sha256(payload).digest()) + payload)
             if not rolled_back:
                 with _refuses(f"recovery accepted a rotation journal failing its {extra} check") as caught:
                     _restart(slots[-1], 4096, 3)
-                assert str(caught[0]).endswith({"unmarked": "has no staged replacement", "torn": "its swapped marker has no usable sidecar record"}.get(extra, "")), caught
+                assert str(caught[0]).endswith({"unmarked": "has no staged replacement", "torn": "its swapped marker has no usable sidecar record", "v7": "unsupported connector log journal version"}.get(extra, "")), caught
                 _ = sidecar.write_bytes(saved), journal.write_bytes(kept)
         elif extra.startswith(("torn-", "foreign-", "reused")):  # power loss tears the active, or a file is put at a slot, after the crash
             foreign, victim, aside = extra.startswith("foreign"), case / (extra[8:] if extra.startswith("foreign") else "c.log"), case / "aside"
             saved, _ = (victim.read_bytes(), foreign and os.replace(victim, aside)) if victim.exists() else (b"", None)
             _ = extra.endswith("-absent") and slots[2].unlink()  # .1 deleted: the active holds the only copy of its bytes
-            victim.write_bytes(crafted := b"FOREIGN\n" if foreign or extra.startswith("reused") else saved[:16] if extra == "torn-short" else saved[:-2] + b"x\n" if extra == "torn-tail-absent" else b"x" * 16 + saved[16:])
+            victim.write_bytes(crafted := b"FOREIGN\n" if foreign or extra.startswith("reused") else saved[:16] if extra == "torn-short" else saved[:-2] + b"x\n" if extra == "torn-tail-absent" else saved[:(cut := slots[2].stat().st_size) - 16] + b"x" * 16 + saved[cut:] if extra == "torn-prefix" else b"x" * 16 + saved[16:])
             # A torn active refuses; "reused" writes foreign bytes into the owned inode, as a new file reusing its number holds them;
             # a foreign active at another inode is opened as a fresh log, its journal its own.
             with contextlib.nullcontext() if extra == "foreign-c.log" else _refuses(f"recovery accepted a {extra} slot after {step}"):
                 _restart(slots[-1], 4096, backups)
             assert victim.read_bytes() == crafted and (extra != "foreign-c.log" or any(lock_root.glob("*.rotate.json"))), (step, extra)  # never written through
             _ = (victim.unlink(), aside.exists() and os.replace(aside, victim)) if foreign else victim.write_bytes(saved)
+        elif extra == "later":  # read as born later in its generation: the start keeps the journal by the active's bytes alone, then recovers
+            first, rest = (journal := next(lock_root.glob("*.rotate.json"))).read_bytes().split(b"\n", 1)
+            journal.write_bytes(json.dumps({**json.loads(first), "birth": [1, 7]}).encode() + b"\n" + rest)
+            m, kept = _mod(), []
+            with _patched(m._StaleJournals, _file_birth=staticmethod(lambda fd, stat_result: [2, 7])), _patched(m._ConnectorLogWriter, _holds_journaled=lambda self, path, real=m._ConnectorLogWriter._holds_journaled, kept=kept: kept.append(real(self, path)) or kept[-1]):
+                m._ConnectorLogWriter(slots[-1], max_bytes=4096, backup_count=backups).close()
+            assert kept == [True], (step, kept)
+        elif extra == "absent":  # .1 moved away mid-rewrite: no whole copy of the prefix is left, so the start refuses, writing nothing, until it returns
+            saved, _ = slots[-1].read_bytes(), os.replace(slots[2], aside := case / "aside")
+            with _refuses(f"recovery took a {step} active for complete with its .1 gone") as caught:
+                _restart(slots[-1], 4096, backups)
+            assert "destination content changed" in str(caught[0]) and slots[-1].read_bytes() == saved, caught
+            os.replace(aside, slots[2])
         _restart(slots[-1], 4096, backups)
         assert not rolled_back or slots[2].read_bytes() == b"".join(lines[120:180]), step  # no slot moved
         if extra == "repeat":  # the prefix moved to .1 and the active holds only the tail, a run of lines 241 on
@@ -786,6 +823,15 @@ for n in range(240, 440):
         assert slots[-1].read_bytes().endswith(lines[window[-1] + 1]) and all(
             slot.stat().st_size <= 4096 for slot in slots if slot.exists()), step
         assert _hidden(case) == [] and not list(lock_root.glob("*.rotate.*")), (step, _hidden(case))
+
+
+def test_connector_log_rotation_prefix_a_rewrite_head_is_checked_against_is_authenticated_as_read(tmp):
+    """The .1 bytes recovery reads to check an overwritten head still hash to the journaled prefix."""
+    (backup := Path(tmp) / "c.log.1").write_bytes(b"line\n")
+    writer, holder = _mod()._ConnectorLogWriter, ({"destination": backup, "sha256": hashlib.sha256(b"line\n").hexdigest()}, "complete")
+    assert writer._held_prefix(writer, holder) == b"line\n" and backup.write_bytes(b"LINE\n") == 5
+    with _refuses("a changed .1 was taken for the journaled prefix"):
+        writer._held_prefix(writer, holder)
 
 
 def test_connector_log_background_rotation_keeps_order_and_the_ceiling(tmp):

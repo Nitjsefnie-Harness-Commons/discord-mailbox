@@ -62,7 +62,7 @@ class _StaleJournals:
         return later and not self._holds_journaled(journal)  # setattrlist can move a birth time
 
     def _holds_journaled(self: Any, journal: Path) -> bool:
-        """Whether the active is non-empty and holds a state its journal recorded, or a start of its begun in-place publish."""
+        """Whether the active is non-empty and holds a state its journal recorded or its rewrite passes through, or a start of its begun in-place publish."""
         try:
             if not (size := self._path.stat().st_size):  # every empty file matches an empty state
                 return False
@@ -77,8 +77,8 @@ class _StaleJournals:
             record = self._rotation_record(manifest, self._rotation_sidecar(journal))
             active = self._rotation_entries(record, root, log_name)[-1]
             with self._path.open('rb') as file:
-                exact, torn, appended = self._rewrite_matches(active, file.read(min(max(active['cut'], 0), size) + len(active['tail']) + 1))
-            return exact or torn or (appended and active['tail'] != b'')  # b'' starts every file
+                exact, torn, appended, overwriting = self._rewrite_matches(active, file.read(min(max(active['cut'], 0), size) + len(active['tail']) + 1))
+            return exact or torn or overwriting or (appended and active['tail'] != b'')  # b'' starts every file
         except (OSError, RuntimeError, LookupError, TypeError, ValueError, ArithmeticError):  # int(Infinity)
             return False
 

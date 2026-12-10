@@ -159,7 +159,7 @@ class _RotationWorker:
             if self._owner.identity not in (None, (str(opened.st_dev), str(opened.st_ino))):
                 raise RuntimeError(
                     f'connector log identity was replaced while owned: {self._path}')
-            manifest, planned = self._rotation_plan(cut, None, 5)
+            manifest, planned = self._rotation_plan(cut, None, 6)
             context['journal'] = self._rotation_manifest_path()
             manifest['sidecar'] = self._rotation_sidecar(context['journal']).name
             self._write_migration_manifest(manifest, kind='rotate', create=True)
