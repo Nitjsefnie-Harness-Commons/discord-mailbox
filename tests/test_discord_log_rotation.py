@@ -261,12 +261,8 @@ def test_connector_log_rotates_with_bounded_backups(tmp):
         writer.close()
 
     files = sorted(path.parent.glob("custom-connector.log*"))
-    assert [p.name for p in files] == [
-        "custom-connector.log", "custom-connector.log.1", "custom-connector.log.2"
-    ], files
-    assert all(p.stat().st_size <= 96 for p in files), [
-        (p.name, p.stat().st_size) for p in files
-    ]
+    assert [p.name for p in files] == ["custom-connector.log", "custom-connector.log.1", "custom-connector.log.2"], files
+    assert all(p.stat().st_size <= 96 for p in files), [(p.name, p.stat().st_size) for p in files]
     joined = "\n".join(p.read_text(encoding="utf-8") for p in files)
     assert "scheduled status update 079" in joined
 
@@ -304,10 +300,7 @@ def test_connector_log_is_line_buffered_and_reopens_after_rollover(tmp):
     writer.write("third human log line after rollover")
     writer.close()
 
-    contents = "\n".join(
-        p.read_text(encoding="utf-8")
-        for p in sorted(path.parent.glob("connector.log*"))
-    )
+    contents = "\n".join(p.read_text(encoding="utf-8") for p in sorted(path.parent.glob("connector.log*")))
     assert "third human log line after rollover" in contents
     assert "first human log line" in contents
 
@@ -324,15 +317,12 @@ def test_connector_log_byte_ceiling_is_utf8_bytes_and_chunks_long_lines(tmp):
         writer.close()
 
     files = sorted(path.parent.glob("utf8.log*"))
-    assert [p.name for p in files] == [
-        "utf8.log", "utf8.log.1", "utf8.log.2", "utf8.log.3"
-    ], files
+    assert [p.name for p in files] == ["utf8.log", "utf8.log.1", "utf8.log.2", "utf8.log.3"], files
     for file in files:
         raw = file.read_bytes()
         assert len(raw) <= limit, (file.name, len(raw))
         assert raw.decode("utf-8")
-        assert all(len(line.encode("utf-8")) <= limit
-                   for line in file.read_text(encoding="utf-8").splitlines())
+        assert all(len(line.encode("utf-8")) <= limit for line in file.read_text(encoding="utf-8").splitlines())
 
 
 def test_connector_log_migrates_preexisting_oversized_active_file(tmp):
@@ -348,12 +338,8 @@ def test_connector_log_migrates_preexisting_oversized_active_file(tmp):
         writer.close()
 
     files = sorted(path.parent.glob("historical.log*"))
-    assert [p.name for p in files] == [
-        "historical.log", "historical.log.1", "historical.log.2"
-    ], files
-    assert all(p.stat().st_size <= 32 for p in files), [
-        (p.name, p.stat().st_size) for p in files
-    ]
+    assert [p.name for p in files] == ["historical.log", "historical.log.1", "historical.log.2"], files
+    assert all(p.stat().st_size <= 32 for p in files), [(p.name, p.stat().st_size) for p in files]
     assert "new status" in path.read_text(encoding="utf-8")
     assert any("pré-existing" in p.read_text(encoding="utf-8") for p in files)
 
@@ -595,8 +581,7 @@ if mode == "count":
         path.write_bytes(original)
         _run_child(child, path, "crash", crash_number, code=100 + crash_number)
         _restart(path, 16, 2)
-        slots = [path.with_name("generation.log.2"),
-                 path.with_name("generation.log.1"), path]
+        slots = [path.with_name("generation.log.2"), path.with_name("generation.log.1"), path]
         recovered = b"".join(slot.read_bytes() for slot in slots if slot.exists())
         assert recovered == original, (crash_number, recovered)
         assert all(len(record) == 3 for record in recovered.splitlines(True))
@@ -1044,8 +1029,7 @@ def test_connector_log_migration_uses_validated_payload_after_temp_rebound(tmp):
         m._ConnectorLogWriter(path, max_bytes=16, backup_count=2).close()
 
     assert swapped
-    slots = [path.with_name("publish-rebound.log.2"),
-             path.with_name("publish-rebound.log.1"), path]
+    slots = [path.with_name("publish-rebound.log.2"), path.with_name("publish-rebound.log.1"), path]
     retained = b"".join(slot.read_bytes() for slot in slots if slot.exists())
     assert retained == original
     assert b"FOREIGN-PUBLISH" not in retained
@@ -1058,8 +1042,7 @@ def test_connector_log_migration_refuses_live_atomic_destination_swap(tmp):
     path.write_bytes(b"AAAAAAA\nBBBBBBB\nCCCCCCC\n")
     destination = path.with_name("migration-live-atomic.log.1")
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _after_staging(m, "_prepare_staged_for_replace", destination,
-                        lambda _: _rebind(destination, b"LIVE-CONCURRENT\n")) as swapped:
+    with _after_staging(m, "_prepare_staged_for_replace", destination, lambda _: _rebind(destination, b"LIVE-CONCURRENT\n")) as swapped:
         with _refuses("migration replaced a rebound atomic destination"):
             m._ConnectorLogWriter(path, max_bytes=8, backup_count=1)
     assert swapped
@@ -1075,8 +1058,7 @@ def test_connector_log_atomic_stage_swap_never_truncates_external_hardlink(tmp):
     external = Path(tmp) / "external-stage-owner.log"
     external.write_bytes(b"EXTERNAL-STAGE-KEEP\n")
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _after_staging(m, "_read_staged_payload", destination,
-                        lambda temporary: _rebind(temporary, link=external)) as swapped:
+    with _after_staging(m, "_read_staged_payload", destination, lambda temporary: _rebind(temporary, link=external)) as swapped:
         with _refuses("staged hard-link swap was silently accepted"):
             m._ConnectorLogWriter(path, max_bytes=8, backup_count=1)
 
@@ -1093,8 +1075,7 @@ def test_connector_log_atomic_stage_swap_after_prepare_keeps_journal(tmp):
     external = Path(tmp) / "external-after-prepare.log"
     external.write_bytes(b"EXTERNAL-AFTER-PREPARE\n")
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _after_staging(m, "_prepare_staged_for_replace", destination,
-                        lambda temporary: _rebind(temporary, link=external)) as swapped:
+    with _after_staging(m, "_prepare_staged_for_replace", destination, lambda temporary: _rebind(temporary, link=external)) as swapped:
         with _refuses("post-prepare staged swap was published"):
             m._ConnectorLogWriter(path, max_bytes=8, backup_count=1)
 
@@ -1123,8 +1104,7 @@ def test_connector_log_rotation_refuses_live_atomic_destination_swap(tmp):
     path.write_bytes(b"A" * 31)
     destination = path.with_name("rotation-live-atomic.log.1")
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _after_staging(m, "_claim_staged_for_replace", destination,
-                        lambda _: _rebind(destination, b"LIVE-CONCURRENT\n")) as swapped:
+    with _after_staging(m, "_claim_staged_for_replace", destination, lambda _: _rebind(destination, b"LIVE-CONCURRENT\n")) as swapped:
         writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=2)
         with contextlib.closing(writer), _refuses("rotation replaced a rebound atomic destination"):
             writer.write("x")
@@ -1141,8 +1121,7 @@ def test_connector_log_rotation_stage_swap_after_prepare_keeps_journal(tmp):
     external = Path(tmp) / "rotation-external-after-prepare.log"
     external.write_bytes(b"ROTATION-EXTERNAL-KEEP\n")
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _after_staging(m, "_claim_staged_for_replace", destination,
-                        lambda temporary: _rebind(temporary, link=external)) as swapped:
+    with _after_staging(m, "_claim_staged_for_replace", destination, lambda temporary: _rebind(temporary, link=external)) as swapped:
         writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
         with contextlib.closing(writer), _refuses("post-prepare rotation swap was published"):
             writer.write("x")
@@ -1199,8 +1178,7 @@ def test_connector_log_rotation_propagates_backup_deletion_failure(tmp):
             raise PermissionError("injected rotation deletion failure")
         return original_unlink(candidate, *args, **kwargs)
 
-    with contextlib.closing(writer), _patched(m._ConnectorLogWriter,
-                                              _unlink_if_identity=staticmethod(deny_stale)):
+    with contextlib.closing(writer), _patched(m._ConnectorLogWriter, _unlink_if_identity=staticmethod(deny_stale)):
         with _refuses("rotation swallowed a backup deletion failure", PermissionError) as failure:
             writer.write("1234567")
             writer.write("next")
@@ -1391,8 +1369,7 @@ def test_connector_main_preserves_writer_failure_when_process_owner_close_fails(
                   _ConnectorLogWriter=FailingWriter), _patched(sys.modules, discord=FakeDiscord()):
         with contextlib.redirect_stderr(io.StringIO()) as stderr:
             with _refuses("writer startup failure was not raised", ValueError) as failure:
-                m.connector_main("identity", token="token", log_path=Path(tmp) / "writer.log",
-                                 flavor="claude")
+                m.connector_main("identity", token="token", log_path=Path(tmp) / "writer.log", flavor="claude")
             exc = failure[0]
             assert "primary writer startup failure" in str(exc)
             context = repr(exc.__context__)
@@ -1423,14 +1400,12 @@ def test_connector_startup_cleanup_preserves_original_and_releases_process_owner
         def __init__(self, *args, **kwargs):
             raise ValueError("primary startup failure")
 
-    fake_discord = types.SimpleNamespace(
-        Intents=types.SimpleNamespace(default=types.SimpleNamespace), Client=ExplodingClient)
+    fake_discord = types.SimpleNamespace(Intents=types.SimpleNamespace(default=types.SimpleNamespace), Client=ExplodingClient)
     with _patched(m, _real_writer_for_test=m._ConnectorLogWriter, state_dir=lambda identity: state,
                   sweep_status_plugin=lambda identity: None, _ConnectorLogWriter=FailingWriter), \
             _patched(sys.modules, discord=fake_discord):
         with _refuses("primary startup exception was not preserved", ValueError) as failure:
-            m.connector_main("identity", claude_pid=os.getpid(), token="token",
-                             log_path=path, flavor="claude")
+            m.connector_main("identity", claude_pid=os.getpid(), token="token", log_path=path, flavor="claude")
     assert "primary startup failure" in str(failure[0])
     writers[0].close()    # the injected close released only the owner; a traceback cycle holds the file
     m._ConnectorOwnership(pidfile).close()
@@ -1473,8 +1448,7 @@ def test_connector_shutdown_sweep_baseexception_does_not_skip_cleanup(tmp):
     with _patched(m, state_dir=lambda identity: state, sweep_status_plugin=sweep), \
             _patched(sys.modules, discord=fake_discord):
         with _refuses("shutdown sweep replaced the primary exception", ValueError) as failure:
-            m.connector_main("identity", claude_pid=os.getpid(), token="token",
-                             log_path=path, flavor="claude")
+            m.connector_main("identity", claude_pid=os.getpid(), token="token", log_path=path, flavor="claude")
     assert "primary connector failure" in str(failure[0])
     assert not pidfile.exists()
     assert len(sweep_calls) == 2
@@ -1817,8 +1791,7 @@ def test_connector_log_sidecar_rejects_windows_link_and_replacement_targets(tmp)
 
         reparse = Path(tmp) / "reparse.lock"
         reparse.write_bytes(b"REPARSE-KEEP")
-        m._linklike = lambda candidate: (
-            Path(candidate) == reparse or old_linklike(candidate))
+        m._linklike = lambda candidate: (Path(candidate) == reparse or old_linklike(candidate))
         with _refuses("Windows reparse sidecar was adopted"):
             owner._lock_sidecar(reparse)
         assert reparse.read_bytes() == b"REPARSE-KEEP"
@@ -1914,9 +1887,7 @@ def test_connector_log_exact_temp_collision_is_never_adopted_or_deleted(tmp):
 
         original_owned_temp_path = m._ConnectorLogWriter._owned_temp_path
 
-        def collide(owner, requested_kind, index, directory=None,
-                    kind=kind, collision=collision,
-                    original=original_owned_temp_path):
+        def collide(owner, requested_kind, index, directory=None, kind=kind, collision=collision, original=original_owned_temp_path):
             if requested_kind == kind:
                 return collision
             return original(owner, requested_kind, index, directory)
@@ -2131,8 +2102,7 @@ def test_connector_named_fallback_reconciles_interrupted_fixed_claim_cleanup(tmp
             assert extra.exists()
 
 
-def _foreign_named_claim_residue(mod, case, kind, with_stage,
-                                 canonical_present):
+def _foreign_named_claim_residue(mod, case, kind, with_stage, canonical_present):
     """Create a same-user, mode-0600 but unauthenticated fixed claim."""
     case = Path(case)
     path = case / f"foreign-{kind}.log"
@@ -2360,12 +2330,10 @@ def test_connector_named_claim_fd_entry_swap_restore_is_rejected_for_key(tmp):
     """Key publication binds the claim fd identity to its directory entry."""
     m, path = _mod(), Path(tmp) / "swap-key"
     with _patched(m.os, O_TMPFILE=None):
-        _old_entry, foreign = _claim_swap_restore(
-            m, m._ConnectorLogWriter._named_publish_paths(path)[1])
+        _old_entry, foreign = _claim_swap_restore(m, m._ConnectorLogWriter._named_publish_paths(path)[1])
         try:
             with _refuses("claim fd/path identity swap was accepted", FileExistsError):
-                m._ConnectorLogWriter._publish_named_bytes(
-                    path, b"K" * 32, auth_key=b"K" * 32)
+                m._ConnectorLogWriter._publish_named_bytes(path, b"K" * 32, auth_key=b"K" * 32)
         finally:
             m._ConnectorOwnership._entry_identity = staticmethod(_old_entry)
     assert foreign.read_bytes() == b"FOREIGN-CLAIM"
@@ -2723,8 +2691,7 @@ writer.write("x")
     journals = list(lock_root.glob("*.rotate.json"))
     assert len(journals) == 1, [item.name for item in journals]
     manifest = json.loads(journals[0].read_text(encoding="utf-8").splitlines()[-1])
-    deleted = next(entry for entry in manifest["destinations"]
-                   if entry["destination"].endswith("sparse.log.2"))
+    deleted = next(entry for entry in manifest["destinations"] if entry["destination"].endswith("sparse.log.2"))
     assert deleted["present"] is False
     assert deleted["publish_state"] == "publishing"
     assert deleted["publish_identity"] is not None
@@ -2746,8 +2713,7 @@ def test_connector_log_unlink_identity_rejects_swap_after_final_validation(tmp):
 
     def entry_identity_then_swap(candidate):
         result = real_entry_identity(candidate)
-        if (candidate == path and entry_checks["count"] == 1 and
-                not entry_checks["swapped"]):
+        if (candidate == path and entry_checks["count"] == 1 and not entry_checks["swapped"]):
             entry_checks["swapped"] = True
             replacement = path.with_name("unlink-race-foreign.log")
             replacement.write_bytes(b"FOREIGN-KEEP")
@@ -2758,8 +2724,7 @@ def test_connector_log_unlink_identity_rejects_swap_after_final_validation(tmp):
 
     m._ConnectorOwnership._entry_identity = staticmethod(entry_identity_then_swap)
     try:
-        removed = m._ConnectorLogWriter._unlink_if_identity(
-            path, expected_identity, expected_entry_identity)
+        removed = m._ConnectorLogWriter._unlink_if_identity(path, expected_identity, expected_entry_identity)
     finally:
         m._ConnectorOwnership._entry_identity = staticmethod(real_entry_identity)
 
@@ -2778,9 +2743,7 @@ def test_connector_log_alias_recovery_refuses_rebound_live_stable_path(tmp):
     private_sentinel.write_text("do not delete", encoding="utf-8")
     ambient_sentinel = (Path.home() / ".discord-mailbox-log-locks" /
                         f"unrelated-connector-{os.getpid()}.rotate.json")
-    ambient_before = (ambient_sentinel.exists(),
-                      ambient_sentinel.read_bytes()
-                      if ambient_sentinel.is_file() else None)
+    ambient_before = (ambient_sentinel.exists(), ambient_sentinel.read_bytes() if ambient_sentinel.is_file() else None)
     target = case / "rebound-target.log"
     alias = case / "rebound-alias.log"
     original = b"".join(f"{i:02d}\n".encode() for i in range(12))
@@ -2820,9 +2783,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
         # The recovery attempt above must stay within this fixture-owned root;
         # in particular it must not sweep the ambient production namespace.
         assert private_sentinel.exists(), "cleanup deleted the fixture sentinel"
-        ambient_after = (ambient_sentinel.exists(),
-                         ambient_sentinel.read_bytes()
-                         if ambient_sentinel.is_file() else None)
+        ambient_after = (ambient_sentinel.exists(), ambient_sentinel.read_bytes() if ambient_sentinel.is_file() else None)
         assert ambient_after == ambient_before, "recovery touched ambient lock state"
     finally:
         private_sentinel.unlink(missing_ok=True)
@@ -3025,8 +2986,7 @@ def test_connector_startup_exception_releases_ownership_and_pidfile(tmp):
     try:
         with contextlib.redirect_stderr(io.StringIO()):
             try:
-                m.connector_main("identity", claude_pid=os.getpid(), token="token",
-                                 log_path=path, flavor="claude")
+                m.connector_main("identity", claude_pid=os.getpid(), token="token", log_path=path, flavor="claude")
             except RuntimeError as exc:
                 assert "injected connector startup failure" in str(exc)
             else:
@@ -3088,8 +3048,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2, lock_root=sys
     _run_child(crash, recovery_target, lock_root, env=env, code=175)
     with mock.patch.dict(os.environ, TMPDIR=str(Path(tmp) / "tmp-b")):
         m._ConnectorLogWriter(recovery_alias, max_bytes=16, backup_count=2, lock_root=lock_root).close()
-    slots = [recovery_target.with_name("tmpdir-recovery.log.2"),
-             recovery_target.with_name("tmpdir-recovery.log.1"), recovery_target]
+    slots = [recovery_target.with_name("tmpdir-recovery.log.2"), recovery_target.with_name("tmpdir-recovery.log.1"), recovery_target]
     assert b"".join(slot.read_bytes() for slot in slots if slot.exists()) == original
     assert recovery_alias.read_bytes() == recovery_target.read_bytes()
 
@@ -3595,8 +3554,7 @@ def test_connector_staging_key_bootstrap_preserves_unauthenticated_residue(tmp):
             if case_name == "rebound-stage":
                 # A genuine record, but the stage names a different inode:
                 # this pair is not the one a transaction of ours created.
-                record = m._ConnectorLogWriter._named_claim_record(
-                    key_path, b"R" * 32, 0o600, auth_key=key)
+                record = m._ConnectorLogWriter._named_claim_record(key_path, b"R" * 32, 0o600, auth_key=key)
                 proof.write_bytes(record)
                 proof.chmod(0o600)
                 stage.write_bytes(record)
@@ -3604,8 +3562,7 @@ def test_connector_staging_key_bootstrap_preserves_unauthenticated_residue(tmp):
             else:
                 # The exact bytes an old build accepted, MAC'd with a secret
                 # that is not this lock root's durable bootstrap key.
-                record = m._ConnectorLogWriter._named_claim_record(
-                    key_path, b"F" * 32, 0o600, auth_key=b"F" * 32)
+                record = m._ConnectorLogWriter._named_claim_record(key_path, b"F" * 32, 0o600, auth_key=b"F" * 32)
                 proof.write_bytes(record)
                 proof.chmod(0o600)
                 if case_name == "foreign-pair":
@@ -3618,14 +3575,11 @@ def test_connector_staging_key_bootstrap_preserves_unauthenticated_residue(tmp):
                                else 'named create proof has invalid provenance')
             for _ in range(2):
                 try:
-                    m._ConnectorLogWriter(
-                        path, max_bytes=32, backup_count=1,
-                        lock_root=lock_root)
+                    m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
                 except (OSError, RuntimeError) as exc:
                     assert expected_reason in str(exc), (case_name, str(exc))
                 else:
-                    raise AssertionError(
-                        f"{case_name} bootstrap residue was adopted")
+                    raise AssertionError(f"{case_name} bootstrap residue was adopted")
                 assert proof.read_bytes() == record, case_name
                 if stage_before is None:
                     assert not stage.exists(), case_name
@@ -3664,8 +3618,7 @@ if kind == "rotate":
         if kind == "key":
             pass
         elif kind == "migrate":
-            seed = _mod()._ConnectorLogWriter(
-                path, max_bytes=16, backup_count=1, lock_root=lock_root)
+            seed = _mod()._ConnectorLogWriter(path, max_bytes=16, backup_count=1, lock_root=lock_root)
             journal_name = seed._migration_manifest_path().name
             seed.close()
             path.write_bytes(b"history\n" * 8)
@@ -3919,10 +3872,8 @@ def test_connector_log_first_journal_create_rejects_and_preserves_tampered_recor
         path = case / "tampered.log"
         lock_root = case / "lock-root"
         max_bytes = 16 if kind == "migrate" else 32
-        seed = _mod()._ConnectorLogWriter(
-            path, max_bytes=max_bytes, backup_count=1, lock_root=lock_root)
-        journal = (seed._migration_manifest_path() if kind == "migrate"
-                   else seed._rotation_manifest_path())
+        seed = _mod()._ConnectorLogWriter(path, max_bytes=max_bytes, backup_count=1, lock_root=lock_root)
+        journal = (seed._migration_manifest_path() if kind == "migrate" else seed._rotation_manifest_path())
         seed.close()
         tampered = b"{\"version\":3,\"state\":\n"
         journal.write_bytes(tampered)
@@ -3972,8 +3923,7 @@ def test_connector_log_collision_after_migration_journal_publish_is_preserved(tm
         collision = Path(planned[0])
         collision.write_bytes(b"KEEP-PLANNED-COLLISION")
 
-        restarted = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1,
-                                          lock_root=lock_root)
+        restarted = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
         restarted.close()
         assert collision.read_bytes() == b"KEEP-PLANNED-COLLISION"
 
@@ -4030,8 +3980,7 @@ def test_connector_log_preparing_cleanup_rejects_forged_envelope(tmp):
             forged = b":".join(fields) + b"\n" + payload
             staged.write_bytes(forged)
 
-        restarted = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1,
-                                          lock_root=lock_root)
+        restarted = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
         restarted.close()
         assert staged.read_bytes() == forged
 
@@ -4101,8 +4050,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
         m._ConnectorLogWriter._recover_migration = original_recover
     assert not list(lock_root.glob("*.migrate.json"))
     assert not source.exists()
-    assert all(item.stat().st_size <= 16
-               for item in path.parent.glob("prepared-streaming.log*"))
+    assert all(item.stat().st_size <= 16 for item in path.parent.glob("prepared-streaming.log*"))
 
 
 def test_connector_log_migration_rejects_rebound_journal_destination(tmp):
@@ -4214,8 +4162,7 @@ def test_connector_cli_preserves_custom_log_path(tmp):
 
     m.ConnectorApp = FakeConnectorApp
     try:
-        sys.argv = ["discord_mb.py", "connector", "identity", "--token", "token",
-                    "--log", path]
+        sys.argv = ["discord_mb.py", "connector", "identity", "--token", "token", "--log", path]
         with contextlib.redirect_stderr(io.StringIO()):
             try:
                 m._cli()
@@ -4249,8 +4196,7 @@ def test_connector_ownership_never_blocks_on_its_own_sidecar(tmp):
         assert owner._path_handles, "acquisition held no sidecar at all"
         assert len(owner._path_handles) == len(owner._path_lock_paths)
         held = {m.os.path.realpath(str(path)) for path in owner._path_lock_paths}
-        assert len(held) == len(owner._path_lock_paths), (
-            "one sidecar file was locked twice through aliased names")
+        assert len(held) == len(owner._path_lock_paths), ("one sidecar file was locked twice through aliased names")
 
         # The alias collapse must not disable exclusion: a genuine second
         # owner of the same log still has to be refused.
