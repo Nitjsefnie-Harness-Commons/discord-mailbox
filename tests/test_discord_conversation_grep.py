@@ -2,12 +2,10 @@
 """`conversation --grep`: the CLI filters, the connector never runs the pattern."""
 import functools
 import json
-import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _util  # noqa: E402
-from test_discord_conversation_dm import _ask, _connector, _conv  # noqa: E402
+import _util
+from test_discord_conversation_dm import _ask, _connector, _conv
 
 MESSAGES = [
     {"msg_id": "1", "from": "alpha", "created": "2026-01-01T12:00:00+00:00", "content": "plain needle"},

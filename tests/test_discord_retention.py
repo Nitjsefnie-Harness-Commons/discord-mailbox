@@ -10,10 +10,9 @@ import tempfile
 import types
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _gateway  # noqa: E402
-import _util  # noqa: E402
-from _gateway import ALICE, BOT, BRIDGE, GUILD  # noqa: E402
+import _gateway
+import _util
+from _gateway import ALICE, BOT, BRIDGE, GUILD
 
 sys.path.insert(0, _util.SCRIPTS)
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")

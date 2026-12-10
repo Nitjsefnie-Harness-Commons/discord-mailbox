@@ -10,8 +10,7 @@ These pin the rendering and the chunking that carries it.
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _util  # noqa: E402
+import _util
 
 try:
     MB = _util.load(os.path.join(_util.SCRIPTS, "discord_mb.py"))

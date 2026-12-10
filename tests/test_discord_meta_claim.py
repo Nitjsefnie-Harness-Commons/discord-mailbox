@@ -17,10 +17,9 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _gateway  # noqa: E402
-import _util  # noqa: E402
-from test_discord_conversation_dm import BRIDGE_ID, _ask, _connector, _conv  # noqa: E402
+import _gateway
+import _util
+from test_discord_conversation_dm import BRIDGE_ID, _ask, _connector, _conv
 sys.path.insert(0, _util.SCRIPTS)
 from discord_mb_lib import _control_files, core  # noqa: E402
 from discord_mb_lib._meta_claim import MetaRequestPending, _claim, _withdraw  # noqa: E402

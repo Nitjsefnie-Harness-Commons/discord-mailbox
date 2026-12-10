@@ -13,9 +13,8 @@ import sys
 import types
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _gateway  # noqa: E402
-import _util  # noqa: E402
+import _gateway
+import _util
 sys.path.insert(0, _util.SCRIPTS)
 from discord_mb_lib import _gateway_state, core  # noqa: E402
 
@@ -28,7 +27,7 @@ def _recorded(state_dir):
 
 def test_each_gateway_event_records_its_state_before_the_handler_it_chains(tmp):
     lines, seen, runs, discord_log = [], [], [], logging.getLogger("discord")
-    level = discord_log.level
+    level, handlers = discord_log.level, list(discord_log.handlers)    # the NullHandler discord.py adds, if a test before this one in the process imported it
     discord_log.setLevel(logging.ERROR)    # above INFO, so the run must lower it and put it back
 
     async def bound_on_ready():
@@ -46,7 +45,7 @@ def test_each_gateway_event_records_its_state_before_the_handler_it_chains(tmp):
     try:
         _gateway_state.run(client, "token", Path(tmp), lines.append)
         logging.getLogger("discord.gateway").info("after the run")
-        assert discord_log.level == logging.ERROR and not discord_log.handlers, (discord_log.level, discord_log.handlers)
+        assert discord_log.level == logging.ERROR and discord_log.handlers == handlers, (discord_log.level, discord_log.handlers)
     finally:
         discord_log.setLevel(level)
     assert runs == [("token", None)], runs

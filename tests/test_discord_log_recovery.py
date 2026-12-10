@@ -5,14 +5,12 @@ import contextlib
 import io
 import json
 import os
-import sys
 import threading
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _gateway  # noqa: E402
-import _util  # noqa: E402
-from test_discord_log_rotation import LIMIT, _filled, _fixture_lock_root, _hidden, _mod, _patched, _rebind, _refuses, _restart, _window  # noqa: E402
+import _gateway
+import _util
+from test_discord_log_rotation import LIMIT, _filled, _fixture_lock_root, _hidden, _mod, _patched, _rebind, _refuses, _restart, _window, pytestmark  # pylint: disable=unused-import
 
 
 def test_a_deleted_backup_is_absent_and_later_writes_succeed(tmp):

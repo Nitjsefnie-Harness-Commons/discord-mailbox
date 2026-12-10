@@ -9,9 +9,8 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _util  # noqa: E402
-from test_discord_log_rotation import LIMIT, _fixture_lock_root, _hidden, _mod, _patched, _rebind, _refuses, _restart, _run_child, _window  # noqa: E402
+import _util
+from test_discord_log_rotation import LIMIT, _fixture_lock_root, _hidden, _mod, _patched, _rebind, _refuses, _restart, _run_child, _window, pytestmark  # pylint: disable=unused-import
 
 LONGS, REQUESTS = {"x86_64": 8, "aarch64": 8, "riscv64": 8, "s390x": 8, "loongarch64": 8, "i686": 4, "armv7l": 4}, {8: 0x80087601, 4: 0x80047601}
 # Exits 178 once the slot ending in argv[3] is replaced, the swap record is written ("record"), the active is emptied ("torn") or its rewrite is 8 bytes in ("overwrite"),

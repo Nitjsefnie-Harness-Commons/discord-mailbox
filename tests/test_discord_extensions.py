@@ -8,13 +8,11 @@ survives a connector restart and a reboot.
 # pylint: disable=attribute-defined-outside-init, no-member
 # _FakeClient stands in for discord.py's client, whose event handlers
 # are attached by decorator at registration time rather than declared.
-import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _gateway  # noqa: E402
-import _util  # noqa: E402
+import _gateway
+import _util
 
 MB = _util.script("discord_mb.py")
 

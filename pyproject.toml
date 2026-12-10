@@ -33,6 +33,12 @@ packages = ["discord_mb_lib"]
 # Single source of truth: the CLI's --version and the wheel can never disagree.
 version = { attr = "discord_mb_lib.core.__version__" }
 
+[tool.pytest.ini_options]
+# A test is a `test_*` function of a tests/test_*.py file, as `_util.collect` takes it.
+testpaths = ["tests"]
+python_functions = ["test_*"]
+pythonpath = [".", "tests"]
+
 [tool.coverage.run]
 # Also measure the Python child processes the suites start.
 patch = ["subprocess"]
