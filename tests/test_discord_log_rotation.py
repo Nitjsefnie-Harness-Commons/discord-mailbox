@@ -590,7 +590,8 @@ if mode == "count":
 
 
 def test_connector_log_migration_recovers_partial_in_place_publish(tmp):
-    """A crashed in-place copy of the active, by the migration or by the recovery resuming it, as written or as an older release tore it, resumes from its staged temp."""
+    """A crashed in-place copy of the active, by the migration or by the recovery resuming it, as written or as an older release tore it, resumes from its staged temp,
+    unless a start reading the log as born later finds it empty."""
     original, lock_root = b"".join(f"{i:02d}\n".encode() for i in range(12)), Path(os.environ[LOCK_ROOT_ENV])
     # Exits 177 once .1 is replaced ("replace"), 178 halfway through the record marking the active ("torn"), 176 inside an older release's copy, which empties the active,
     # after its first argv[3] bytes ("publish"), else 176 at step argv[4] of the real copy, and 179 once it writes into or cuts the active unsynced since its last write.
