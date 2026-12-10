@@ -93,8 +93,7 @@ def test_only_lock_contention_reads_as_already_running(tmp):
     # No readable record of an owner: report the access error, delete nothing.
     pidfile.unlink(missing_ok=True)
     calls.clear()
-    c._ConnectorOwnership = lambda path: (_ for _ in ()).throw(
-        c._OwnershipAccessError("cannot use ownership lock: Permission denied"))
+    c._ConnectorOwnership = lambda path: (_ for _ in ()).throw(c._OwnershipAccessError("cannot use ownership lock: Permission denied"))
     try:
         owner, refusal = c._claim_ownership("agent", pidfile)
     finally:
@@ -202,8 +201,7 @@ def test_explicit_flavor_selects_behavior_with_shared_token(tmp):
         assert m.resolve_token_and_flavor("worker", flavor) == ("shared-token", flavor), flavor
 
     (shared / "worker.token").unlink()
-    assert m.resolve_token_and_flavor("worker", "kimi") == (None, "kimi"), \
-        "an explicit flavor must survive a missing shared credential"
+    assert m.resolve_token_and_flavor("worker", "kimi") == (None, "kimi"), "an explicit flavor must survive a missing shared credential"
 
 
 def test_parent_walk_parses_ppid_after_final_comm_paren(tmp):
@@ -213,11 +211,7 @@ def test_parent_walk_parses_ppid_after_final_comm_paren(tmp):
     if m is None:
         return
 
-    files = {
-        "/proc/100/cmdline": b"python3\0worker.py\0",
-        "/proc/100/stat": "100 (worker (pool)) S 200 0 0 0\n",
-        "/proc/200/cmdline": b"node\0/opt/apps/kimi-code/dist/main.mjs\0",
-    }
+    files = {"/proc/100/cmdline": b"python3\0worker.py\0", "/proc/100/stat": "100 (worker (pool)) S 200 0 0 0\n", "/proc/200/cmdline": b"node\0/opt/apps/kimi-code/dist/main.mjs\0"}
 
     # Mirrors open(path, mode='r', ...), which is the signature it stands
     # in for.

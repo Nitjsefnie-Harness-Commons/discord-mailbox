@@ -180,8 +180,7 @@ def test_erase_removes_every_record_the_author_wrote_and_nothing_else(tmp):
     assert stored(outside) == sorted(STORED), stored(outside)
     for reply_to in ("702", "701"):
         assert mb(tmp, "send", "one", "nobody", "s", "b", "--reply-to", reply_to).returncode == 0
-    sent = sorted((json.loads(p.read_text(encoding="utf-8")) for p in (root / "one/outbox").glob("*-*.json")),
-                  key=lambda m: m["reply_to"])
+    sent = sorted((json.loads(p.read_text(encoding="utf-8")) for p in (root / "one/outbox").glob("*-*.json")), key=lambda m: m["reply_to"])
     assert [(m.get("reply_channel_id"), m.get("is_dm")) for m in sent] == [(None, None), (str(C1), True)], sent
     before, gone = stored(root), mb(str(Path(tmp, "outside")), "erase", "--user-id", str(B))
     assert (gone.returncode, json.loads(gone.stdout)["removed"]) == (0, 0), gone   # no root yet
