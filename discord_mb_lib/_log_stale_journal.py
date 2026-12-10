@@ -83,16 +83,27 @@ class _StaleJournals:
             return False
 
     def _torn_publish(self: Any, manifest: dict, destination: Path, index: int, item: dict) -> bool:
-        """The entry's in-place publish into this inode began, and the active starts its staged bytes."""
-        current = self._owner._identity_for(self._path)
-        if not (item.get('in_place') and item.get('publish_state') == 'publishing' and
-                current is not None and self._manifest_identity(item.get('publish_identity')) == current):
+        """Recovery's interrupted in-place publish into this inode, and the active starts its staged bytes."""
+        current, temporary = self._owner._identity_for(self._path), self._manifest_path(item['temporary'], destination.parent)
+        (published, published_entry), (before, before_entry), staged = (self._journal_pair(item, field) for field in ('publish', 'before', 'temporary'))
+        contract = manifest.get('identity_contract') == 'entry-v1'
+        self._validate_journal_temp(temporary, 'migrate', destination.name)
+        if not (item.get('in_place') and item.get('publish_state') == 'publishing' and current is not None and
+                published == current == before and (not contract or published_entry == before_entry)):
             return False
-        staged = self._read_staged_payload(
-            self._manifest_path(item['temporary'], destination.parent), expected_size=item['size'], expected_digest=item['sha256'],
-            expected_kind='migrate', expected_slot=index, expected_destination=destination, expected_nonce=manifest.get('transaction_nonce'))
+        fd = os.open(temporary, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
+        try:  # never blocks on, follows or reads a temp the journal did not record
+            opened = os.fstat(fd)
+            if (not stat.S_ISREG(opened.st_mode) or (str(opened.st_dev), str(opened.st_ino)) != staged[0] or
+                    contract and self._owner._entry_identity(temporary) != staged[1]):
+                return False
+            payload = self._read_staged_payload(
+                temporary, expected_size=item['size'], expected_digest=item['sha256'], expected_kind='migrate', expected_slot=index,
+                expected_destination=destination, expected_nonce=manifest.get('transaction_nonce'), raw=self._read_rotation_bytes(fd, 0, opened.st_size))
+        finally:
+            os.close(fd)
         with self._path.open('rb') as file:
-            return staged.startswith(file.read(len(staged) + 1))
+            return payload.startswith(self._read_rotation_bytes(file.fileno(), 0, min(os.fstat(file.fileno()).st_size, len(payload) + 1)))
 
     @staticmethod
     def _recorded(journal: Path) -> tuple:

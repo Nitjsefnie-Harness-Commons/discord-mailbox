@@ -2296,8 +2296,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
     def _read_staged_payload(self, temporary, expected_size=None,
                              expected_digest=None, require_provenance=False,
                              expected_kind=None, expected_slot=None,
-                             expected_destination=None, expected_nonce=None):
-        raw = temporary.read_bytes()
+                             expected_destination=None, expected_nonce=None, raw=None):
+        raw = temporary.read_bytes() if raw is None else raw
         try:
             payload, provenance = self._staged_payload(
                 raw, key=self._current_staging_key(),
