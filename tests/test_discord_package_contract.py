@@ -45,12 +45,13 @@ def _assert_child_ok(result):
         f"child exited {result.returncode}\n"
         f"stderr: {result.stderr!r}\n"
         f"stdout: {result.stdout!r}")
+    return result
 
 
 def _child_ok(script, tmp):
-    """Run `script` in a fresh interpreter, its temp files and lock root under `tmp`, and fail unless it exits 0."""
-    _assert_child_ok(subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30,
-                                    env={**os.environ, "TMPDIR": tmp, "DISCORD_MAILBOX_LOCK_ROOT": os.path.join(tmp, "locks")}))
+    """Run `script` in a fresh interpreter, its temp files and lock root under `tmp`; fail unless it exits 0, and return the run."""
+    return _assert_child_ok(subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30,
+                                           env={**os.environ, "TMPDIR": tmp, "DISCORD_MAILBOX_LOCK_ROOT": os.path.join(tmp, "locks")}))
 
 
 def _help(*args):
@@ -256,6 +257,15 @@ def test_canonical_facade_remains_an_exact_module_type(tmp):
     script = (f"import sys, types\nsys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
               "import discord_mb\nassert type(discord_mb) is types.ModuleType\n")
     _child_ok(script, tmp)
+
+
+def test_importing_the_facade_and_running_send_load_no_discord(tmp):
+    """`.pylintrc`: importing the facade and running `send` load no discord.py; the last line proves the check could fire."""
+    script = (f"import sys; sys.path.insert(0, {str(_util.SCRIPTS)!r}); import discord_mb; assert 'discord' not in sys.modules\n"
+              "sys.argv[1:] = ['send', 'me', 'you', 'subject', 'body']; discord_mb._cli(); assert 'discord' not in sys.modules\n"
+              "from discord_mb_lib._send_errors import _send_failure; _send_failure(OSError(), 'send', ()); print('discord' in sys.modules)")
+    result = _child_ok(script, tmp)
+    assert result.stdout.endswith("True\n"), result.stdout
 
 
 def test_facades_loaded_from_distinct_deployments_are_isolated(tmp):
