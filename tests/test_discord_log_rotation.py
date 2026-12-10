@@ -590,8 +590,8 @@ if mode == "count":
 
 
 def test_connector_log_migration_recovers_partial_in_place_publish(tmp):
-    """A crashed in-place copy of the active, by the migration or by the recovery resuming it, as written or as an older release tore it, resumes from its staged temp,
-    unless a start reading the log as born later finds it empty."""
+    """A crashed in-place copy of the active, by the migration or by the recovery resuming it, as written or as an older release tore it, resumes from its staged temp;
+    a start reading the log as born later drops the journal only of an active found empty or holding another file's bytes."""
     original, lock_root = b"".join(f"{i:02d}\n".encode() for i in range(12)), Path(os.environ[LOCK_ROOT_ENV])
     # Exits 177 once .1 is replaced ("replace"), 178 halfway through the record marking the active ("torn"), 176 inside an older release's copy, which empties the active,
     # after its first argv[3] bytes ("publish"), else 176 at step argv[4] of the real copy, and 179 once it writes into or cuts the active unsynced since its last write.
@@ -626,41 +626,42 @@ if step == "torn":
     W._mark_destination_publishing = lambda self, manifest, index, kind: (manifest["destinations"][index]["in_place"] and setattr(os, "write", lambda fd, data: (real_write(fd, data[:len(data) // 2]), os._exit(178))), real_mark(self, manifest, index, kind))
 W(sys.argv[2], max_bytes=16, backup_count=2)
 '''
-    # "replace" and "torn" first: the migration stopped before it marked the active, "torn" with its last record torn; a second step is a recovery's, whose states after
-    # "mid-spare" are the first crash's, so only an unchanged birth follows. The old bytes are the last `split` of the 36 (more, as many as, fewer than the 6 new, or none),
-    # .1 the rest; a start reading the log as born "later" keeps the journal by the active's bytes, unless they are empty or crafted.
-    windows = ("before-sync", "after-sync", "spare-0", "mid-spare", "after-spare", "mid-overwrite", "before-truncate", "after-truncate")
+    # "replace" and "torn" first: the migration stopped before it marked the active, "torn" with its last record torn; a second step is a recovery's. The old bytes are the
+    # last `split` of the 36 (more, as many as, fewer than the 6 new, or none: for 6, an emoji torn after 3 bytes, which the migration replaces), .1 the rest. Each crash
+    # is put to the predicate, then to an unchanged-birth start; a start reading the log as born "later" drops the journal of an empty or crafted active.
+    m, windows = _mod(), ("before-sync", "after-sync", "spare-0", "mid-spare", "after-spare", "mid-overwrite", "before-truncate", "after-truncate")
     for steps, written, split, later in ((("publish",), 5, 36, False), (("publish",), 0, 36, False), (("replace", "publish"), 5, 36, False), (("replace", "publish"), 0, 36, False), (("publish", "publish"), 5, 36, False),
-                                         (("torn", "publish"), 5, 36, False), *(((*first, step), 0, split, later) for first in ((), ("mid-spare",)) for step in windows for split in (36, 6, 3, 0) for later in (False, True)[:2 - len(first)]),
-                                         *((("mid-spare",), 0, 3, craft) for craft in ("copy", "longer", "gap", "head", "zeros"))):
+                                         (("torn", "publish"), 5, 36, False), *(((*first, step), 0, split, False) for first in ((), ("mid-spare",)) for step in windows for split in (36, 6, 3, 0)),
+                                         *(((step,), 0, 0, True) for step in windows[:3]), *((("mid-spare",), 0, 3, craft) for craft in ("copy", "longer", "gap", "gap-end", "head", "zeros", "emptied"))):
         (case := Path(tmp) / f"{'-'.join(steps)}-{written}-{split}-{later}").mkdir()
-        _ = (path := case / "partial.log").write_bytes(original[36 - split:]), split < 36 and path.with_name("partial.log.1").write_bytes(original[:36 - split])
+        _ = (path := case / "partial.log").write_bytes(old := original[30:33] + b"\xf0\x9f\x98" if split == 6 else original[36 - split:]), split < 36 and path.with_name("partial.log.1").write_bytes(original[:36 - split])
         _ = [_run_child(child, path, written, step, code={"replace": 177, "torn": 178}.get(step, 176)) for step in steps]
         journals = list(lock_root.glob("*.migrate.json"))
         assert len(journals) == 1, [item.name for item in journals]
         records = [[entry for entry in record["destinations"] if entry["destination"] == str(path)][0] for record in _journal_records(journals[0])]
         assert (staged := Path((active := records[-1])["temporary"])).is_file()
         staged_payload, _ = _mod()._ConnectorLogWriter._staged_payload(staged.read_bytes())
-        base, new = original[36 - split:].ljust(max(split, 6), b"\0"), staged_payload  # the old bytes, then zeros up to the copy's offset
+        base, new = old.ljust(max(split, 6), b"\0"), staged_payload  # the old bytes, then zeros up to the copy's offset
         layout = {"publish": new[:written], "mid-spare": base + new[:2], "after-spare": base + new, "mid-overwrite": new[:2] + base[2:] + new, "before-truncate": new + base[6:] + new, "after-truncate": new}
         assert (crashed := layout.get(steps[-1], layout.get(steps[0], base[:split]))) == path.read_bytes() and (crashed != new or steps[-1] != "publish"), ("the crash left another state", steps, split)
-        # Another file, not the crashed log: a changed byte of the copy, a byte more, a non-zero byte in the gap or the old bytes', or only old bytes and zeros.
-        crafts = {"copy": layout["mid-overwrite"][:-1] + b"x", "longer": layout["after-spare"] + b"\n", "gap": base[:split] + b"x" + base[split + 1:] + new[:2], "head": b"x" + base[1:] + new[:2], "zeros": base}
+        # Another file, not the crashed log: a changed byte of the copy, a byte more, a non-zero byte at either end of the gap or in the old bytes, or no byte of the copy.
+        crafts = {"copy": layout["mid-overwrite"][:-1] + b"x", "longer": layout["after-spare"] + b"\n", "gap": base[:split] + b"x" + base[split + 1:] + new[:2], "gap-end": base[:-1] + b"x" + new[:2], "head": b"x" + base[1:] + new[:2], "zeros": base}
         _ = later in crafts and path.write_bytes(crashed := crafts[later])
-        keep = not later or bool(crashed) and later is True
-        if not later:
-            _restart(path, 16, 2)
-        else:  # read as born later in its generation: an empty active is any file's, dropped with the copy left only in the temp
-            first, rest = journals[0].read_bytes().split(b"\n", 1)
-            journals[0].write_bytes(json.dumps({**json.loads(first), "birth": [1, 7]}).encode() + b"\n" + rest)
-            m, kept = _mod(), []
-            with _patched(m._StaleJournals, _file_birth=staticmethod(lambda fd, stat_result: [2, 7])), _patched(m._ConnectorLogWriter, _holds_journaled=lambda self, path, real=m._ConnectorLogWriter._holds_journaled, kept=kept: kept.append(real(self, path)) or kept[-1]):
+        armed, seen = [later] * (later == "emptied"), []  # the start records the later-birth predicate in place of settling its journals, then recovers; "emptied": once sized
+        if keep := later in (False, "emptied"):
+            with _patched(m._ConnectorLogWriter, _settle_stale_journals=lambda self, own, seen=seen: seen.append(self._holds_journaled(own[1])), _file_matches_state=classmethod(
+                    lambda cls, p, *args, real=m._ConnectorLogWriter._file_matches_state, armed=armed, name=path.name: (armed and Path(p).name == name and (os.truncate(p, 0), armed.clear()), real(p, *args))[1])):
                 m._ConnectorLogWriter(path, max_bytes=16, backup_count=2).close()
-            assert kept == [keep], (steps, split, later, kept)
+            assert seen == [bool(crashed) and not later], (steps, split, later, seen)  # an empty active is any file's
+        else:  # read as born later in its generation: dropped, nothing written into the active, the copy left only in the temp
+            journals[0].write_bytes(json.dumps({**json.loads((first := journals[0].read_bytes().split(b"\n", 1))[0]), "birth": [1, 7]}).encode() + b"\n" + first[1])
+            with _patched(m._StaleJournals, _file_birth=staticmethod(lambda fd, stat_result: [2, 7])), _patched(m._ConnectorLogWriter, _holds_journaled=lambda self, path, real=m._ConnectorLogWriter._holds_journaled, kept=(kept := []): kept.append(real(self, path)) or kept[-1]):
+                m._ConnectorLogWriter(path, max_bytes=16, backup_count=2).close()
+            assert kept == [False], (steps, split, later, kept)
         # Marked once, by whichever start first copied into it.
         assert active.get("publish_state") == "publishing" and sum("publish_state" in entry for entry in records) == 1, (steps, written)
         slots = [path.with_name("partial.log.2"), path.with_name("partial.log.1"), path]
-        assert [slot.read_bytes() for slot in slots] == [original[:15], original[15:30], original[30:] if keep else crashed], (steps, written, split, later)
+        assert [slot.read_bytes() for slot in slots] == [original[:15], original[15:30], (original[30:33] + "\N{REPLACEMENT CHARACTER}".encode() if split == 6 else original[30:]) if keep else crashed], (steps, written, split, later)
         assert (_hidden(case) == []) == keep and not list(lock_root.glob("*.migrate.json")), (steps, written, _hidden(case))
 
 
