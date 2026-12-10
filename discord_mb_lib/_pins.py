@@ -1,14 +1,13 @@
 """Pin or unpin a message; a 403 names the permission."""
 from typing import Any
 
-import discord
-
 
 class PinRefused(Exception):
     """Discord answered a pin or unpin with 403."""
 
 
 async def pin_message(msg: Any, pinned: bool, reason: str) -> None:
+    import discord
     try:
         await (msg.pin if pinned else msg.unpin)(reason=reason)
     except discord.Forbidden as e:

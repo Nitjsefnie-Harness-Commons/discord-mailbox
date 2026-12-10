@@ -2,12 +2,11 @@
 import hashlib
 from pathlib import Path
 
-import discord
-
 from .core import SendError, SendRetry
 
 
 def _send_failure(e: Exception, what: str, permanent: tuple[int, ...]) -> SendError | SendRetry:
+    import discord
     final = isinstance(e, discord.HTTPException) and e.status in permanent
     return (SendError if final else SendRetry)(f'{what}: {e}')
 
