@@ -572,16 +572,15 @@ you just wrote.
 Coverage:
 
 ```sh
-for s in tests/test_*.py; do
-  python3 -m coverage run --parallel-mode --source=discord_mb_lib "$s"
-done
+python3 -m coverage run --parallel-mode --source=discord_mb_lib \
+  -m pytest -n auto tests/
 python3 -m coverage combine && python3 -m coverage report
 ```
 
-Each suite in its own subprocess, because that is what `run_tests.py`
-does — measuring a different execution shape than CI runs would report
-coverage for a program nobody executes. Python child processes the
-suites start are measured too (`patch = ["subprocess"]` in
+pytest as CI runs it, `-n auto` included — measuring a different
+execution shape than CI runs would report coverage for a program nobody
+executes. The pytest-xdist workers and the Python child processes the
+tests start are measured too (`patch = ["subprocess"]` in
 `pyproject.toml`). The floor is `.github/ci-thresholds.json`: a green
 push to `main` stages measured coverage minus the recorded gap when
 that is higher, and the floor rises through
