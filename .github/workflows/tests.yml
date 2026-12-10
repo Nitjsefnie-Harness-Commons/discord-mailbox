@@ -181,51 +181,50 @@ jobs:
           # The runtime lock too: without the project's dependencies a
           # suite that IMPORTS the package cannot import it at all, every
           # suite dies on ModuleNotFoundError, and the job goes on to report
-          # the resulting 1% as though it were a measurement. The tests put
-          # the repo root on sys.path themselves, so the source tree is still
-          # what gets measured. One command per manifest, as in types.yml.
-          python -m pip install --require-hashes -r .github/workflows/requirements-dev.txt
+          # the resulting 1% as though it were a measurement. pytest's
+          # pythonpath puts the repo root before site-packages, so the source
+          # tree is still what gets measured. One command per manifest, as in
+          # types.yml; dev lock last: the build lock pins an older packaging.
           python -m pip install --require-hashes -r .github/workflows/requirements-runtime.txt
           python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
+          python -m pip install --require-hashes -r .github/workflows/requirements-dev.txt
           python -m pip install --no-deps --no-build-isolation .
 
       - name: Measure
         id: measure
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        # Each suite in its OWN subprocess with --parallel-mode, then
-        # combined — because that is exactly what run_tests.py does, and
-        # measuring a different execution shape than CI actually runs would
-        # report coverage for a program nobody executes. A failing suite
-        # does not fail this job: tests.yml above owns that verdict, and the
-        # gate below is about how much code was reached.
+        # pytest as the suites jobs above run it, under coverage with
+        # --parallel-mode, then combined: measuring a different execution
+        # shape than CI actually runs would report coverage for a program
+        # nobody executes. Its xdist workers, like the tests' own Python
+        # children, are measured as child processes. A failing test does not
+        # fail this job: the suites jobs own that verdict, and the gate below
+        # is about how much code was reached.
         run: |
-          shopt -s nullglob
-          suites=(tests/test_*.py)
-          if [ "${#suites[@]}" -eq 0 ]; then
-            echo "no suites found — refusing to report 0% as a pass" >&2
+          report="$RUNNER_TEMP/pytest.xml"
+          status=0
+          python -m coverage run --parallel-mode --source=discord_mb_lib \
+            -m pytest -n auto -rs --junitxml="$report" tests/ || status=$?
+
+          # A FAILING test is fine here — it still executed the lines it
+          # reached. No test passing is a different thing: nothing ran, or
+          # everything failed, and the number below describes no working
+          # program. That is not a low coverage result to gate on, it is a
+          # broken job, and it has happened — an uninstalled runtime
+          # dependency killed every suite at import and the job reported 1%.
+          # pytest exits 0 or 1 only when it ran the tests it collected.
+          if [ "$status" -gt 1 ]; then
+            echo "pytest exited $status (interrupted, an internal or usage error," >&2
+            echo "or no test collected) — refusing to report a coverage number." >&2
             exit 1
           fi
-          failed=0
-          for suite in "${suites[@]}"; do
-            echo "::group::$suite"
-            if ! python -m coverage run --parallel-mode --source=discord_mb_lib "$suite"; then
-              echo "  (suite did not pass; its coverage still counts)"
-              failed=$(( failed + 1 ))
-            fi
-            echo "::endgroup::"
-          done
-
-          # A FAILING suite is fine here — tests.yml above owns that verdict,
-          # and a test that fails still executed the lines it reached. Every
-          # suite failing is a different thing: it means nothing ran, and the
-          # number below would describe no program at all. That is not a low
-          # coverage result to gate on, it is a broken job, and it has
-          # happened — an uninstalled runtime dependency killed every suite at
-          # import and the job reported 1%.
-          if [ "$failed" -eq "${#suites[@]}" ]; then
-            echo "every one of the ${#suites[@]} suites failed — refusing to" >&2
-            echo "report a coverage number for a program that did not run." >&2
+          passed="$(python -c 'import sys, xml.etree.ElementTree as E; print(sum(
+            not t.findall("failure") + t.findall("error") + t.findall("skipped")
+            for t in E.parse(sys.argv[1]).iter("testcase")))' "$report")"
+          if ! [ "$passed" -gt 0 ]; then
+            echo "no test passed — refusing to report a coverage number" >&2
+            echo "for a program that did not run." >&2
             exit 1
           fi
 
