@@ -500,10 +500,8 @@ def test_connector_log_migration_keeps_backup_chronology(tmp):
     """Historical .N -> .1 ordering is retained, newest content stays active."""
     m, path = _mod(), Path(tmp) / "chronological.log"
     path.write_text("active-newest\n", encoding="utf-8")
-    path.with_name("chronological.log.1").write_text(
-        "backup-newer\n", encoding="utf-8")
-    path.with_name("chronological.log.2").write_text(
-        "backup-oldest\n", encoding="utf-8")
+    path.with_name("chronological.log.1").write_text("backup-newer\n", encoding="utf-8")
+    path.with_name("chronological.log.2").write_text("backup-oldest\n", encoding="utf-8")
 
     writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=2)
     writer.write("next-status-line-forces")
@@ -1232,8 +1230,7 @@ def test_connector_log_rotation_preserves_target_mode(tmp):
     writer.close()
     if _util.POSIX_MODES:
         assert target.stat().st_mode & 0o777 == 0o600
-        assert target.with_name(
-            "rotate-target.log.1").stat().st_mode & 0o777 == 0o600
+        assert target.with_name("rotate-target.log.1").stat().st_mode & 0o777 == 0o600
     assert target.with_name("rotate-target.log.1").exists()
 
 
@@ -1555,8 +1552,7 @@ def test_connector_log_malformed_history_is_bounded_with_replacement(tmp):
     original = b"good\n\xff\xfe\xfd\n" * 5
     path.write_bytes(original)
     m._ConnectorLogWriter(path, max_bytes=8, backup_count=2).close()
-    files = [path.with_name("malformed.log.2"),
-             path.with_name("malformed.log.1"), path]
+    files = [path.with_name("malformed.log.2"), path.with_name("malformed.log.1"), path]
     assert all(p.stat().st_size <= 8 for p in files if p.exists())
     raw = b"".join(p.read_bytes() for p in files if p.exists())
     assert raw.decode("utf-8")
@@ -1905,8 +1901,7 @@ def test_connector_log_exact_temp_collision_is_never_adopted_or_deleted(tmp):
             path.write_bytes(b"historical line\n" * 8)
         else:
             path.write_bytes(b"A" * 31)
-        collision = path.with_name(
-            f".{path.name}.{kind}-{digest}-0.tmp")
+        collision = path.with_name(f".{path.name}.{kind}-{digest}-0.tmp")
         collision.write_bytes(b"KEEP-ME-COLLISION")
 
         original_owned_temp_path = m._ConnectorLogWriter._owned_temp_path
@@ -1947,8 +1942,7 @@ def test_connector_named_fallback_collision_is_never_adopted_or_deleted(tmp):
     collision = b"KEEP-NAMED-FALLBACK-COLLISION"
     temporary.write_bytes(collision)
     with _refuses("named fallback collision was silently adopted", FileExistsError):
-        m._ConnectorLogWriter._publish_named_bytes(
-            path, payload, auth_key=b"A" * 32)
+        m._ConnectorLogWriter._publish_named_bytes(path, payload, auth_key=b"A" * 32)
     assert temporary.read_bytes() == collision
     assert not claim.exists()
     assert not private.exists()
@@ -1991,8 +1985,7 @@ def test_connector_named_fixed_claim_stage_collision_is_preserved(tmp):
             writer = None
             try:
                 if kind == "key":
-                    m._ConnectorLogWriter._publish_named_bytes(
-                        destination, b"K" * 32)
+                    m._ConnectorLogWriter._publish_named_bytes(destination, b"K" * 32)
                 else:
                     writer = m._ConnectorLogWriter(
                         path, max_bytes=max_bytes, backup_count=1,
@@ -2053,8 +2046,7 @@ mod._ConnectorLogWriter._publish_named_bytes(
     temporary, claim, private = m._ConnectorLogWriter._named_publish_paths(path)
     assert not temporary.exists()
     assert claim.exists() and private.read_bytes() == b"P"
-    m._ConnectorLogWriter._publish_named_bytes(
-        path, b"NEW-PAYLOAD", auth_key=b"P" * 32)
+    m._ConnectorLogWriter._publish_named_bytes(path, b"NEW-PAYLOAD", auth_key=b"P" * 32)
     assert path.read_bytes() == b"NEW-PAYLOAD"
     assert not list(path.parent.glob(f".{path.name}.create.*"))
 
@@ -2102,8 +2094,7 @@ def test_connector_named_fallback_reconciles_interrupted_fixed_claim_cleanup(tmp
                 destination.unlink()
             claim_bytes = m._ConnectorLogWriter._named_claim_record(
                 destination, payload, 0o600, auth_key=auth_key)
-            m._ConnectorLogWriter._create_named_claim_proof(
-                proof, claim_bytes)
+            m._ConnectorLogWriter._create_named_claim_proof(proof, claim_bytes)
             os.link(proof, stage)
             stage.unlink()
             assert proof.exists()
@@ -2113,8 +2104,7 @@ def test_connector_named_fallback_reconciles_interrupted_fixed_claim_cleanup(tmp
             assert not proof.exists() and not stage.exists()
 
             destination.unlink()
-            m._ConnectorLogWriter._create_named_claim_proof(
-                proof, claim_bytes)
+            m._ConnectorLogWriter._create_named_claim_proof(proof, claim_bytes)
             os.link(proof, stage)
             proof.unlink()
             assert stage.exists()
@@ -2126,8 +2116,7 @@ def test_connector_named_fallback_reconciles_interrupted_fixed_claim_cleanup(tmp
             # A third hard link invalidates the proof; recovery must leave all
             # exact names untouched instead of deleting an unrelated alias.
             destination.unlink()
-            m._ConnectorLogWriter._create_named_claim_proof(
-                proof, claim_bytes)
+            m._ConnectorLogWriter._create_named_claim_proof(proof, claim_bytes)
             os.link(proof, stage)
             extra = proof.with_name(proof.name + ".extra")
             os.link(proof, extra)
@@ -2274,8 +2263,7 @@ def test_connector_named_claim_operations_preserve_forged_proof_shapes(tmp):
                                 writer.close()
                             except (FileExistsError, RuntimeError):
                                 pass
-                    assert proof.exists(), (kind, with_stage,
-                                            canonical_present)
+                    assert proof.exists(), (kind, with_stage, canonical_present)
                     assert proof.read_bytes() == proof_before
                     if with_stage:
                         assert stage.exists()
@@ -2482,8 +2470,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1)
         payload = real_read(self, temporary, *args, **kwargs)
         if not swapped["done"]:
             swapped["done"] = True
-            replacement = Path(temporary).with_name(
-                Path(temporary).name + ".foreign")
+            replacement = Path(temporary).with_name(Path(temporary).name + ".foreign")
             replacement.write_bytes(b"FOREIGN-CLEANUP")
             os.replace(replacement, temporary)
             assert temporary.read_bytes() == b"FOREIGN-CLEANUP"
@@ -4279,8 +4266,7 @@ def test_connector_ownership_never_blocks_on_its_own_sidecar(tmp):
     try:
         assert owner._path_handles, "acquisition held no sidecar at all"
         assert len(owner._path_handles) == len(owner._path_lock_paths)
-        held = {m.os.path.realpath(str(path))
-                for path in owner._path_lock_paths}
+        held = {m.os.path.realpath(str(path)) for path in owner._path_lock_paths}
         assert len(held) == len(owner._path_lock_paths), (
             "one sidecar file was locked twice through aliased names")
 
