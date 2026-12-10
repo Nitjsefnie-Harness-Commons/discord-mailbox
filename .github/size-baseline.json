@@ -1,6 +1,6 @@
 {
   "trees": {
-    "tests/": 13339
+    "tests/": 12941
   },
   "schema_version": 1,
   "baseline": {
@@ -8,10 +8,10 @@
     "discord_mb_lib/connector.py": 2849,
     "discord_mb_lib/core.py": 2761,
     "discord_mb_lib/storage.py": 4244,
-    "tests/test_discord_event_stream.py": 521,
-    "tests/test_discord_extensions.py": 727,
-    "tests/test_discord_extras.py": 532,
-    "tests/test_discord_log_rotation.py": 4278,
-    "tests/test_discord_package_contract.py": 2032
+    "tests/test_discord_event_stream.py": 511,
+    "tests/test_discord_extensions.py": 716,
+    "tests/test_discord_extras.py": 521,
+    "tests/test_discord_log_rotation.py": 4251,
+    "tests/test_discord_package_contract.py": 2022
   }
 }
