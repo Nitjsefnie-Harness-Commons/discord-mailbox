@@ -125,7 +125,7 @@ class _MigrationRecovery:
                     f'connector log migration generation is incomplete: '
                     f'{destination.name} has no staged replacement')
             if in_place:
-                # The migration's contract, so a crash inside this copy recovers.
+                # The migration's contract, so a crash inside this copy recovers; marked before the remember, whose payload only the publish's finally forgets.
                 if 'publish_state' not in entries[index]:
                     self._mark_destination_publishing(manifest, index, 'migrate')
                 self._validate_and_remember_staged(
