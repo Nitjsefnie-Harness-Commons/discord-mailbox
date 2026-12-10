@@ -3033,10 +3033,12 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         ``temporary`` is None: a non-empty write over a longer file is synced
         before and after, and the cut comes last.  A migration's ``spare``, the
         larger of the journaled old and new sizes, first gets a copy of the new
-        bytes: until the cut a crash leaves the old bytes, zeros up to
-        ``spare`` and a start of the copy, or the file ``spare`` plus the copy
+        bytes, unless the file already is a start of them: then every state
+        stays such a start.  With the copy, until the cut a crash leaves the old bytes,
+        then, once a byte of the copy has landed, zeros up to ``spare`` and a
+        start of the copy after them, then the file ``spare`` plus the copy
         long, ending in the whole copy after bytes each new, old or zero.  The
-        old bytes are synced before the copy, and the copy before the head.
+        old bytes are synced first, and the copy before the head.
         """
         verified = (tail, None, None) if temporary is None else (
             _ConnectorLogWriter._VERIFIED_STAGED_PAYLOADS.pop(

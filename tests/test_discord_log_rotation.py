@@ -590,8 +590,7 @@ if mode == "count":
 
 
 def test_connector_log_migration_recovers_partial_in_place_publish(tmp):
-    """A crashed in-place copy of the active, by the migration or by the recovery resuming it, as written or as an older release tore it, resumes from its staged temp;
-    a start reading the log as born later drops the journal only of an active found empty or holding another file's bytes."""
+    """A crashed in-place copy of the active, by the migration or by the recovery resuming it, as written or as an older release tore it, resumes from its staged temp; a start reading the log as born later drops the journal only of an active found empty or holding another file's bytes."""
     original, lock_root = b"".join(f"{i:02d}\n".encode() for i in range(12)), Path(os.environ[LOCK_ROOT_ENV])
     # Exits 177 once .1 is replaced ("replace"), 178 halfway through the record marking the active ("torn"), 176 inside an older release's copy, which empties the active,
     # after its first argv[3] bytes ("publish"), else 176 at step argv[4] of the real copy, and 179 once it writes into or cuts the active unsynced since its last write.
@@ -626,13 +625,14 @@ if step == "torn":
     W._mark_destination_publishing = lambda self, manifest, index, kind: (manifest["destinations"][index]["in_place"] and setattr(os, "write", lambda fd, data: (real_write(fd, data[:len(data) // 2]), os._exit(178))), real_mark(self, manifest, index, kind))
 W(sys.argv[2], max_bytes=16, backup_count=2)
 '''
-    # "replace" and "torn" first: the migration stopped before it marked the active, "torn" with its last record torn; a second step is a recovery's. The old bytes are the
-    # last `split` of the 36 (more, as many as, fewer than the 6 new, or none: for 6, an emoji torn after 3 bytes, which the migration replaces), .1 the rest. Each crash
-    # is put to the predicate, then to an unchanged-birth start; a start reading the log as born "later" drops the journal of an empty or crafted active.
-    m, windows = _mod(), ("before-sync", "after-sync", "spare-0", "mid-spare", "after-spare", "mid-overwrite", "before-truncate", "after-truncate")
+    # "replace" and "torn" first: the migration stopped before it marked the active, "torn" with its last record torn; a second step is a recovery's. The old bytes are the last `split` of the 36
+    # (more, as many as, fewer than the 6 new, or none: for 6, an emoji torn after 3 bytes, which the migration replaces), .1 the rest. An active already a start of the new bytes (none, or an older
+    # release's torn copy) gets no copy and no cut: "after-spare" is then its second sync. Each crash is put to the predicate, then to an unchanged-birth start; a "later" start drops an empty or crafted active's journal.
+    m, windows, skipped = _mod(), ("before-sync", "after-sync", "spare-0", "mid-spare", "after-spare", "mid-overwrite", "before-truncate", "after-truncate"), ("before-sync", "after-sync", "mid-overwrite", "after-spare")
     for steps, written, split, later in ((("publish",), 5, 36, False), (("publish",), 0, 36, False), (("replace", "publish"), 5, 36, False), (("replace", "publish"), 0, 36, False), (("publish", "publish"), 5, 36, False),
-                                         (("torn", "publish"), 5, 36, False), *(((*first, step), 0, split, False) for first in ((), ("mid-spare",)) for step in windows for split in (36, 6, 3, 0)),
-                                         *(((step,), 0, 0, True) for step in windows[:3]), *((("mid-spare",), 0, 3, craft) for craft in ("copy", "longer", "gap", "gap-end", "head", "zeros", "emptied"))):
+                                         (("torn", "publish"), 5, 36, False), *(((step,), 0, split, False) for split in (36, 6, 3, 0) for step in (skipped if split == 0 else windows)), *((("mid-spare", step), 0, split, False) for split in (36, 6, 3) for step in windows),
+                                         *((("publish", step), written, 36, False) for written in (5, 0) for step in skipped), *(((*first, step), 0, split, True) for first, split in (((), 0), (("publish",), 36)) for step in skipped[:2]),
+                                         *((("mid-spare",), 0, 3, craft) for craft in ("copy", "longer", "gap", "gap-end", "head", "zeros", "emptied"))):
         (case := Path(tmp) / f"{'-'.join(steps)}-{written}-{split}-{later}").mkdir()
         _ = (path := case / "partial.log").write_bytes(old := original[30:33] + b"\xf0\x9f\x98" if split == 6 else original[36 - split:]), split < 36 and path.with_name("partial.log.1").write_bytes(original[:36 - split])
         _ = [_run_child(child, path, written, step, code={"replace": 177, "torn": 178}.get(step, 176)) for step in steps]
@@ -643,6 +643,7 @@ W(sys.argv[2], max_bytes=16, backup_count=2)
         staged_payload, _ = _mod()._ConnectorLogWriter._staged_payload(staged.read_bytes())
         base, new = old.ljust(max(split, 6), b"\0"), staged_payload  # the old bytes, then zeros up to the copy's offset
         layout = {"publish": new[:written], "mid-spare": base + new[:2], "after-spare": base + new, "mid-overwrite": new[:2] + base[2:] + new, "before-truncate": new + base[6:] + new, "after-truncate": new}
+        _ = new.startswith(ahead := new[:written] if steps[0] == "publish" else old) and steps[-1] != "publish" and layout.update({"mid-overwrite": new[:max(2, len(ahead))], "after-spare": new})
         assert (crashed := layout.get(steps[-1], layout.get(steps[0], base[:split]))) == path.read_bytes() and (crashed != new or steps[-1] != "publish"), ("the crash left another state", steps, split)
         # Another file, not the crashed log: a changed byte of the copy, a byte more, a non-zero byte at either end of the gap or in the old bytes, or no byte of the copy.
         crafts = {"copy": layout["mid-overwrite"][:-1] + b"x", "longer": layout["after-spare"] + b"\n", "gap": base[:split] + b"x" + base[split + 1:] + new[:2], "gap-end": base[:-1] + b"x" + new[:2], "head": b"x" + base[1:] + new[:2], "zeros": base}
