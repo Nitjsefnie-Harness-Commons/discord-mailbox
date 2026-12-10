@@ -83,7 +83,7 @@ class _StaleJournals:
             return False
 
     def _torn_publish(self: Any, manifest: dict, destination: Path, index: int, item: dict) -> bool:
-        """Recovery's interrupted in-place publish into this inode, and the active starts its staged bytes."""
+        """An interrupted in-place publish into this inode, as recovery accepts it, and the active starts its staged bytes."""
         current, temporary = self._owner._identity_for(self._path), self._manifest_path(item['temporary'], destination.parent)
         (published, published_entry), (before, before_entry), staged = (self._journal_pair(item, field) for field in ('publish', 'before', 'temporary'))
         contract = manifest.get('identity_contract') == 'entry-v1'
@@ -92,7 +92,7 @@ class _StaleJournals:
                 published == current == before and (not contract or published_entry == before_entry)):
             return False
         fd = os.open(temporary, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
-        try:  # never blocks on, follows or reads a temp the journal did not record
+        try:  # reads only the temp the journal recorded; where the platform has them, O_NONBLOCK keeps a FIFO from blocking and O_NOFOLLOW a link from opening
             opened = os.fstat(fd)
             if (not stat.S_ISREG(opened.st_mode) or (str(opened.st_dev), str(opened.st_ino)) != staged[0] or
                     contract and self._owner._entry_identity(temporary) != staged[1]):
