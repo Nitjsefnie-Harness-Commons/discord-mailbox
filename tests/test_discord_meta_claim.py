@@ -314,7 +314,7 @@ def test_a_claim_a_killed_connector_left_is_answered_at_startup_and_never_run(tm
 
 def test_a_request_older_than_its_callers_wait_is_answered_with_an_expiry_and_not_run(tmp):
     now = time.time()
-    fields = {"stale": {"created": now - 100, "timeout": 10}, "just-over": {"created": now - 11, "timeout": 10},
+    fields = {"stale": {"created": now - 100, "timeout": 10}, "just-over": {"created": now - 11, "timeout": 10}, "at-wait": {"created": now - 10, "timeout": 10},
               "just-under": {"created": now - 45, "timeout": 60}, "fresh": {"created": now, "timeout": 60},
               "no-timeout": {"created": now - 1e6}, "no-created": {"timeout": 1}, "legacy": {},
               "bad-type": {"created": "yesterday", "timeout": 10}}
@@ -324,6 +324,6 @@ def test_a_request_older_than_its_callers_wait_is_answered_with_an_expiry_and_no
 
     with mock.patch.object(_meta_claim, "time", types.SimpleNamespace(time=lambda: now)):    # each age is its offset, however slow the start
         client = _gateway.run(tmp, script)
-    assert {name: resp["ok"] for name, resp in client.responses.items()} == {n: n not in ("stale", "just-over") for n in fields}, client.responses
+    assert {name: resp["ok"] for name, resp in client.responses.items()} == {n: n not in ("stale", "just-over", "at-wait") for n in fields}, client.responses
     assert "expired" in client.responses["stale"]["error"], client.responses
     assert len(client.bridge.reads) == 6 and not any((Path(tmp) / "state" / "in").iterdir()), client.bridge.reads
