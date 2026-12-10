@@ -42,11 +42,12 @@ jobs:
 
       - name: Install the package and its declared dependencies
         # The suites import the package, so without its runtime dependencies
-        # every suite dies at collection. tests.yml's coverage job installs
-        # it the same way.
+        # every suite dies at collection. Test lock last: the build lock pins
+        # an older packaging.
         run: |
           python -m pip install --require-hashes -r .github/workflows/requirements-runtime.txt
           python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
+          python -m pip install --require-hashes -r .github/workflows/requirements-test.txt
           python -m pip install --no-deps --no-build-isolation .
 
       - name: Run every suite before publishing anything
