@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """A connector log failure never disables logging for good or lifecycle control."""
 import asyncio
 import contextlib
@@ -10,7 +9,7 @@ from pathlib import Path
 
 import _gateway
 import _util
-from test_discord_log_rotation import LIMIT, _filled, _fixture_lock_root, _hidden, _mod, _patched, _rebind, _refuses, _restart, _window, pytestmark  # pylint: disable=unused-import
+from test_discord_log_rotation import LIMIT, _filled, _hidden, _mod, _patched, _rebind, _refuses, _restart, _window, pytestmark  # pylint: disable=unused-import
 
 
 def test_a_deleted_backup_is_absent_and_later_writes_succeed(tmp):
@@ -453,12 +452,3 @@ def test_the_watchdog_closes_first_and_a_failed_log_write_falls_back_to_stderr(t
     assert order == ["close", "log"], order
     lines = [line for line in err.getvalue().splitlines() if "gone, shutting down" in line]
     assert len(lines) == 1 and "injected connector log failure" in lines[0], err.getvalue()
-
-
-def main():
-    tests = [_fixture_lock_root(test) for test in _util.collect(globals())]
-    return _util.runner(tests, "discordlogrecovery_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

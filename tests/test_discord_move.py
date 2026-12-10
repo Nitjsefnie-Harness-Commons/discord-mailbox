@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """discord_mb `move` — attribution rendering and frame splitting.
 
 Discord has no move primitive, so `move` reposts each message as the bot and
@@ -8,7 +7,6 @@ becomes an anonymous wall of bot messages and the originals are already gone.
 These pin the rendering and the chunking that carries it.
 """
 import os
-import sys
 
 import _util
 
@@ -109,11 +107,3 @@ def test_a_hard_split_lands_on_the_last_cluster_boundary_in_the_window(tmp):
     for lead in (0x600, 9, 0x200D):   # a first cut inside a cluster leaves the later cuts between flags
         chunks = MB.chunk_body(chr(lead) * 1899 + chr(0x1F1E8) * 6000, 1900)
         assert all(sum(map(len, chunks[:k])) % 2 for k in range(2, len(chunks))), (lead, [len(c) for c in chunks])
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="dmove_")
-
-
-if __name__ == "__main__":
-    sys.exit(main())

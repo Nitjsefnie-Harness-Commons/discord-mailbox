@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Local message records follow deletions on Discord, on the REAL connector."""
 import asyncio
 import json
@@ -14,7 +13,6 @@ import _gateway
 import _util
 from _gateway import ALICE, BOT, BRIDGE, GUILD
 
-sys.path.insert(0, _util.SCRIPTS)
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
 
 C1, C2, T, A, B = BRIDGE, 960000000000000002, 960000000000000005, 980000000000000001, 980000000000000002
@@ -200,11 +198,3 @@ def test_erase_removes_every_record_the_author_wrote_and_nothing_else(tmp):
         os.chmod(root, stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP)   # group r-x is exposed; stat constants, not a literal, keep CodeQL's py/overly-permissive-file query off this test
         assert mb(tmp, "erase", "--user-id", str(B)).returncode == 1
     assert (stored(root), stored(Path(tmp, "unmarked", "discord-mailbox"))) == (before, sorted(STORED))
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="retention_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

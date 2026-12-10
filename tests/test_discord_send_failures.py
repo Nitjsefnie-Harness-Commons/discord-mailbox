@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """A queued send that can never succeed is dropped with one `send_failed` event; a transient one stays queued, and a re-sent chunk keeps its nonce.
 
 The REAL outbox watcher dispatches every case against a stand-in gateway that fails where the case says.
@@ -6,16 +5,13 @@ The REAL outbox watcher dispatches every case against a stand-in gateway that fa
 import asyncio
 import functools
 import json
-import sys
 import types
 from pathlib import Path
 
 import _gateway
 import _util
-
-sys.path.insert(0, _util.SCRIPTS)
-from discord_mb_lib import core  # noqa: E402
-from discord_mb_lib._send_errors import _send_nonce  # noqa: E402
+from discord_mb_lib import core
+from discord_mb_lib._send_errors import _send_nonce
 
 
 async def _until(waiting):    # the watcher ticks once a second; `waiting()` is what is still unfinished
@@ -170,11 +166,3 @@ def test_a_refused_pin_names_the_pin_messages_permission_and_any_other_failure_d
     assert shown["full"][0].endswith(", PIN FAILED)\n") and not any("Pin Messages" in out for out in shown["full"]), shown["full"]
     assert all("Maximum number of pins reached" in out for out in shown["full"][1:]), shown["full"]
     assert all("fetch_message(7) failed: Unknown Message" in out and "Pin Messages" not in out for out in shown["lost"]), shown["lost"]
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="send_failures_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Suite for discord_mb.py per-identity extensions + the daily heartbeat.
 
 An extension is NOT a status plugin: its registration is durable (it lives
@@ -715,11 +714,3 @@ def test_connector_supplies_its_real_inbox_writer_to_extensions(_tmp):
     body = writer[1].split("\n    @client.event", 1)[0]
     assert "return path" in body, ("write_inbox reports nothing, so ctx.deliver cannot say where the "
                                    "record landed")
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="mbext_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

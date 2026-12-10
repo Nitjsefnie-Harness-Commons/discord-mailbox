@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Secrets off the command line: token files, the token order, the stored password.
 
 Tokens and passwords are random values built at runtime; failure messages name them, never print them.
@@ -14,9 +13,7 @@ from unittest import mock
 
 import _gateway
 import _util
-
-sys.path.insert(0, _util.SCRIPTS)
-from discord_mb_lib import _secrets, cli, core  # noqa: E402
+from discord_mb_lib import _secrets, cli, core
 
 
 class _Tty(io.StringIO):
@@ -193,11 +190,3 @@ def test_the_password_comes_from_the_argument_stdin_or_the_prompt_never_two(tmp)
             assert _warned_once(err, "password", pw), _hide((extra, err), names)
         else:
             assert err == "", _hide((extra, err), names)
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="secrets_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

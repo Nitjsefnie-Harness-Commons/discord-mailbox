@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """An extension module another local user can rewrite is refused by `extension set`
 and by the startup reload; a group-writable one loads with a warning. The registry
 is written through a private temporary file into a private directory."""
@@ -11,8 +10,7 @@ from pathlib import Path
 
 import _gateway
 import _util
-sys.path.insert(0, _util.SCRIPTS)
-from discord_mb_lib import _ext_trust, core  # noqa: E402
+from discord_mb_lib import _ext_trust, core
 
 ME, OTHER, FD = 1000, 1001, "descriptor"
 
@@ -162,11 +160,3 @@ def test_the_connector_refuses_an_exposed_module_at_start_and_on_set(tmp):
     assert (warned["ok"], warned.get("path"), warned.get("warning")) == (True, str(shared), warning), warned
     assert f"extension loaded: {shared} (warning: {warning})" in client.log, client.log
     assert (_loaded(relay), _loaded(exposed), _loaded(shared)) == (False, False, True)
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="mbtrust_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

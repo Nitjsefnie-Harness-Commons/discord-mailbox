@@ -1,8 +1,6 @@
-#!/usr/bin/env python3
 """`conversation --grep`: the CLI filters, the connector never runs the pattern."""
 import functools
 import json
-import sys
 
 import _util
 from test_discord_conversation_dm import _ask, _connector, _conv
@@ -59,11 +57,3 @@ def test_an_invalid_pattern_fails_in_the_cli_before_any_request(tmp):
     code, out, err, sent = _cli(grep="(")
     assert code == 2 and out == "" and sent == [], (code, out, sent)
     assert "invalid --grep pattern '('" in err, err
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="convgrep_")
-
-
-if __name__ == "__main__":
-    sys.exit(main())

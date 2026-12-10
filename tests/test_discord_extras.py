@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """discord_mb.py message ingest: embeds, Components V2, polls, forwards.
 
 `Message.content` is only one of the ways Discord carries text, and for
@@ -60,7 +59,7 @@ def _mod():
             _CACHE['mb'] = _util.load(MB, "discord_mb_extras")
             _CACHE['discord'] = discord
         except ImportError:
-            raise _util.Skipped("discord.py is not installed") from None
+            _util.skip("discord.py is not installed")
     return _CACHE['mb'], _CACHE['discord']
 
 
@@ -520,11 +519,3 @@ def test_fixture_matches_the_shipped_parser(_tmp):
     assert snap.components, "discord.py no longer parses the V2 container"
     assert getattr(snap.components[0].type, "value", None) == 17
     assert json.loads(json.dumps(mb.message_extras(msg))), "must stay JSON-safe"
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="discordextras_")
-
-
-if __name__ == "__main__":
-    sys.exit(main())

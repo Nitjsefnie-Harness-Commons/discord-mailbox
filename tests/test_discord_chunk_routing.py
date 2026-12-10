@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """discord_mb.continuation_chunk_for — routing for chunk-2+ frames.
 
 A chunked mailbox send mentions the recipient only on chunk 1 (the one-ping
@@ -49,11 +48,3 @@ def test_wrong_recipient_and_malformed_do_not_match(tmp):
     assert not _check('**[a→nobody]** note (2/2)\nx')
     assert not _check('**[a→agent_dev_kimi]** subj (3/2)\nx')      # k > n
     assert not _check('**[a→agent_dev_kimi]** subj (2/3) tail\nx')  # suffix not at line end
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="chunkroute_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

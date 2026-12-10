@@ -1,16 +1,12 @@
-#!/usr/bin/env python3
 """Linked messages: at most five are fetched per inbound message.
 
 Runs the REAL connector on the stand-in gateway, whose cache holds none of the channels.
 """
-import sys
 import types
 
 import _gateway
-import _util
 from _gateway import ALICE
 
-sys.path.insert(0, _util.SCRIPTS)
 CHANNEL = 960000000000000000     # each link adds its number
 CAPPED = {"not_fetched": "over the 5-link cap"}
 
@@ -49,11 +45,3 @@ def test_a_message_resolves_five_distinct_links_and_only_lists_the_rest(tmp):
                          "error": "RuntimeError: Missing Access"}, linked[2]
     assert linked[5:] == [{"msg_id": str(n), "channel_id": str(CHANNEL + n), "url": url(CHANNEL + n, n), **CAPPED}
                           for n in (6, 7)], linked
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="linked_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Forum tags: `forum tag-create` against discord.py's own ForumChannel, only its HTTP boundary (the channel edit) a stand-in."""
 import sys
 import types
@@ -8,7 +7,6 @@ import _gateway
 import _util
 from _gateway import BRIDGE
 
-sys.path.insert(0, _util.SCRIPTS)
 FORUM = 950000000000000009
 # A moderated tag with a Unicode emoji and one with a custom emoji: what a resend must carry.
 TAGS = [{"id": "111", "name": "Bug", "moderated": True, "emoji_id": None, "emoji_name": "🐛"},
@@ -93,11 +91,3 @@ def test_forum_create_rejects_overlong_body_before_api(_tmp):
     code, _, err, sent = _util.run_cli(lambda: core.forum_cli(args), {"ok": True})
     assert (code, sent) == (2, []), f"exit {code}, want 2, and no request: {sent}"
     assert "2000" in err and "2001" in err, f"error must name the limit and the actual length: {err!r}"
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="forumtags_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
