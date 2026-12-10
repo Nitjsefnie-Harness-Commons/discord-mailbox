@@ -170,8 +170,7 @@ print("READY", flush=True)
 input()
 writer.close()
 '''
-    proc = subprocess.Popen(_child_argv(child, path, backup_count, *lock_root), stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kwargs)
+    proc = subprocess.Popen(_child_argv(child, path, backup_count, *lock_root), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kwargs)
     try:
         assert proc.stdout.readline().strip() == "READY"
         yield
@@ -677,8 +676,7 @@ print(calls[0], flush=True) if mode == "count" else None
     journal.write_bytes(kept)
     assert "invalid state" in str(caught[0]), caught
     _restart(path, 8, 2)
-    assert [path.read_bytes(), path.with_name("rotation.log.1").read_bytes(), path.with_name("rotation.log.2").read_bytes(), _hidden(case)] == [
-        b"", old_active, old_backup, []]
+    assert [path.read_bytes(), path.with_name("rotation.log.1").read_bytes(), path.with_name("rotation.log.2").read_bytes(), _hidden(case)] == [b"", old_active, old_backup, []]
 
 
 def test_connector_log_background_rotation_recovers_at_every_step(tmp):
@@ -820,8 +818,7 @@ for n in range(240, 440):
         assert window == list(range(window[0], window[0] + len(window))) and window[-1] >= done, (step, window, done)
         with contextlib.closing(_mod()._ConnectorLogWriter(slots[-1], max_bytes=4096, backup_count=3)) as writer:
             writer.write(lines[window[-1] + 1].decode()[:-1])
-        assert slots[-1].read_bytes().endswith(lines[window[-1] + 1]) and all(
-            slot.stat().st_size <= 4096 for slot in slots if slot.exists()), step
+        assert slots[-1].read_bytes().endswith(lines[window[-1] + 1]) and all(slot.stat().st_size <= 4096 for slot in slots if slot.exists()), step
         assert _hidden(case) == [] and not list(lock_root.glob("*.rotate.*")), (step, _hidden(case))
 
 
@@ -963,8 +960,7 @@ def test_a_background_rotation_failure_is_reported_on_the_next_write(tmp):
                 writer.write("b" * 7)
                 if error == "start":  # no thread starts: every write goes on, and the writer rotates synchronously at the ceiling
                     _ = [writer.write(f"{n:07d}") for n in range(9)]
-                    assert log[:4] == ["rotate", None, "rotate", None] and b"".join(p.read_bytes() for p in reversed(_window(path))).endswith(
-                        b"".join(f"{n:07d}\n".encode() for n in range(9))) and all(p.stat().st_size <= LIMIT for p in _window(path)), log
+                    assert log[:4] == ["rotate", None, "rotate", None] and b"".join(p.read_bytes() for p in reversed(_window(path))).endswith(b"".join(f"{n:07d}\n".encode() for n in range(9))) and all(p.stat().st_size <= LIMIT for p in _window(path)), log
                     continue
                 if error == "fork":  # the worker stages, then waits on the lock another thread holds across the fork
                     holder = threading.Thread(target=lambda w=writer: w._thread_lock.acquire() and (locked.set(), release.wait(), w._thread_lock.release()))
@@ -1347,9 +1343,7 @@ os.write(ready_w, b"ready") if False else None
 print("ready", flush=True)
 os._exit(0)
 '''
-    proc = subprocess.Popen(
-        _child_argv(holder, path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
+    proc = subprocess.Popen(_child_argv(holder, path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         assert proc.stdout.readline().strip() == "ready"
         assert proc.wait(timeout=2) == 0
@@ -1411,8 +1405,7 @@ def test_connector_main_preserves_writer_failure_when_process_owner_close_fails(
     class FakeDiscord:
         pass
 
-    with _patched(m, _ConnectorOwnership=lambda *args, **kwargs: FailingOwner(), state_dir=lambda identity: Path(tmp),
-                  _ConnectorLogWriter=FailingWriter), _patched(sys.modules, discord=FakeDiscord()):
+    with _patched(m, _ConnectorOwnership=lambda *args, **kwargs: FailingOwner(), state_dir=lambda identity: Path(tmp), _ConnectorLogWriter=FailingWriter), _patched(sys.modules, discord=FakeDiscord()):
         with contextlib.redirect_stderr(io.StringIO()) as stderr:
             with _refuses("writer startup failure was not raised", ValueError) as failure:
                 m.connector_main("identity", token="token", log_path=Path(tmp) / "writer.log", flavor="claude")
@@ -1480,10 +1473,7 @@ def test_connector_shutdown_sweep_baseexception_does_not_skip_cleanup(tmp):
         def run(self, *args, **kwargs):
             raise ValueError("primary connector failure")
 
-    fake_discord = types.SimpleNamespace(
-        Intents=types.SimpleNamespace(default=types.SimpleNamespace),
-        Client=FakeClient,
-    )
+    fake_discord = types.SimpleNamespace(Intents=types.SimpleNamespace(default=types.SimpleNamespace), Client=FakeClient)
     sweep_calls = []
 
     def sweep(identity):
@@ -2304,8 +2294,7 @@ def test_portable_publication_env_forces_the_named_path(tmp):
     """The CI seam that runs the macOS/Windows protocol on a Linux runner."""
     available = _mod()._anonymous_publication_available
     name, prefixed = "DISCORD_MB_PORTABLE_PUBLICATION", "DISCORD_MAILBOX_DISCORD_MB_PORTABLE_PUBLICATION"
-    for env, forced in (({name: "1"}, True), ({name: "0"}, False), ({}, False), ({prefixed: "1"}, True),
-                        ({prefixed: "0", name: "1"}, False), ({prefixed: "", name: "1"}, True)):
+    for env, forced in (({name: "1"}, True), ({name: "0"}, False), ({}, False), ({prefixed: "1"}, True), ({prefixed: "0", name: "1"}, False), ({prefixed: "", name: "1"}, True)):
         # A platform that publishes anonymously, so only the variable decides.
         with mock.patch.dict(os.environ, {name: "", prefixed: "", **env}), mock.patch.object(os, "O_TMPFILE", 1, create=True), mock.patch.object(os, "name", "posix"):
             assert available() is not forced, env
@@ -2420,13 +2409,7 @@ def test_connector_log_preserves_forged_journal_staging_file(tmp):
     writer.close()
 
     staging = journal.with_name(journal.name + ".tmp")
-    staging.write_text(json.dumps({
-        "version": 2,
-        "kind": "migrate",
-        "token": token,
-        "root": str(path.parent),
-        "log_name": path.name,
-    }), encoding="utf-8")
+    staging.write_text(json.dumps({"version": 2, "kind": "migrate", "token": token, "root": str(path.parent), "log_name": path.name}), encoding="utf-8")
 
     m._ConnectorLogWriter(path, max_bytes=32, backup_count=1).close()
     assert staging.read_text(encoding="utf-8")
@@ -2699,8 +2682,7 @@ mod._ConnectorLogWriter._write_migration_temp = stage_then_crash
 os.open = open_then_crash
 mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1).write("x")
 '''
-    for mode, code, left in (("link", 178, []), ("staged", 178, []), ("create", 178, []), ("rebind", 1, [b"FOREIGN\n"]),
-                             ("fsync", 1, [])):
+    for mode, code, left in (("link", 178, []), ("staged", 178, []), ("create", 178, []), ("rebind", 1, [b"FOREIGN\n"]), ("fsync", 1, [])):
         case = Path(tmp) / mode
         case.mkdir()
         path = case / "a.log"
@@ -2896,8 +2878,7 @@ real = mod._ConnectorLogWriter._mark_generation_publishing
 mod._ConnectorLogWriter._mark_generation_publishing = lambda self, manifest: (real(self, manifest), os._exit(178))
 mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=2).write("x")
 '''
-    for link, name, crashed in ((os.link, "shared.log.1", False), (os.symlink, "shared.log.2", False), (os.symlink, "shared.log.2", True),
-                                (os.symlink, "shared.log.2", "swap"), (os.symlink, "shared.log.2", "rename"), (os.symlink, "shared.log.2", "regular")):
+    for link, name, crashed in ((os.link, "shared.log.1", False), (os.symlink, "shared.log.2", False), (os.symlink, "shared.log.2", True), (os.symlink, "shared.log.2", "swap"), (os.symlink, "shared.log.2", "rename"), (os.symlink, "shared.log.2", "regular")):
         path = Path(tmp) / f"{link.__name__}-{crashed}" / "shared.log"
         path.parent.mkdir()
         external, backup = path.with_name("external"), path.with_name("shared.log.1")
@@ -2969,8 +2950,7 @@ def test_connector_log_preserves_user_notes_and_temps_with_embedded_tokens(tmp):
     writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
     digest = writer._identity_digest
     writer.close()
-    notes = [path.with_name(f".{path.name}.{name}") for name in
-             ("migrate-notes", f"user-notes.migrate-{digest}-42.tmp", f"user-notes.rotate-{digest}-42.tmp")]
+    notes = [path.with_name(f".{path.name}.{name}") for name in ("migrate-notes", f"user-notes.migrate-{digest}-42.tmp", f"user-notes.rotate-{digest}-42.tmp")]
     for note in notes:
         note.write_bytes(b"KEEP-ME")
     m._ConnectorLogWriter(path, max_bytes=32, backup_count=1).close()
@@ -3017,10 +2997,7 @@ def test_connector_startup_exception_releases_ownership_and_pidfile(tmp):
         def __init__(self, *args, **kwargs):
             raise RuntimeError("injected connector startup failure")
 
-    fake_discord = types.SimpleNamespace(
-        Intents=types.SimpleNamespace(default=types.SimpleNamespace),
-        Client=ExplodingClient,
-    )
+    fake_discord = types.SimpleNamespace(Intents=types.SimpleNamespace(default=types.SimpleNamespace), Client=ExplodingClient)
     old_discord = sys.modules.get("discord")
     old_state_dir = m.state_dir
     old_sweep = m.sweep_status_plugin
@@ -3318,9 +3295,7 @@ else:
             case = Path(tmp) / f"{variant}-staging-key-race-{trial}"
             case.mkdir()
             lock_root, start = case / "lock-root", case / "start"
-            processes = [subprocess.Popen(_child_argv(child, case / f"connector-{index}.log", lock_root, start, variant),
-                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                         for index in range(count)]
+            processes = [subprocess.Popen(_child_argv(child, case / f"connector-{index}.log", lock_root, start, variant), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for index in range(count)]
             try:
                 start.touch()
                 outputs = [process.stdout.readline().strip() for process in processes]
@@ -3636,11 +3611,7 @@ def test_connector_staging_key_bootstrap_preserves_unauthenticated_residue(tmp):
 
 def test_connector_named_fallback_crash_loops_do_not_accumulate_uuid_temps(tmp):
     """Portable first-publication crashes keep a bounded residue per target."""
-    scenarios = (
-        ("key", 186, ".connector-staging.key.create-*.tmp"),
-        ("migrate", 187, ".*.migrate.json.create-*.tmp"),
-        ("rotate", 188, ".*.rotate.json.create-*.tmp"),
-    )
+    scenarios = (("key", 186, ".connector-staging.key.create-*.tmp"), ("migrate", 187, ".*.migrate.json.create-*.tmp"), ("rotate", 188, ".*.rotate.json.create-*.tmp"))
     child = r'''
 mod.os.O_TMPFILE = None
 real_link = os.link
@@ -3679,11 +3650,7 @@ if kind == "rotate":
         residue = sorted(lock_root.glob(pattern))
         assert not residue, [item.name for item in residue]
         claim_residue = sorted(item.name for item in lock_root.glob(f".{journal_name}.create.*"))
-        assert claim_residue == [
-            f".{journal_name}.create.claim",
-            f".{journal_name}.create.claim.tmp",
-            f".{journal_name}.create.payload",
-        ], claim_residue
+        assert claim_residue == [f".{journal_name}.create.claim", f".{journal_name}.create.claim.tmp", f".{journal_name}.create.payload"], claim_residue
         assert len(list(lock_root.glob("*.create-proof"))) <= 1
 
         if kind == "key":
