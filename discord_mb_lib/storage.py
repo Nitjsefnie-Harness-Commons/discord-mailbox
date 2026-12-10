@@ -3033,7 +3033,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
 
         The active slot always uses this path: the writer's ownership lock is
         on that inode, so replacing the pathname would strand the lock.
-        A ``temporary`` of None truncates the inode to ``tail``.
+        A ``temporary`` of None rewrites the inode to ``tail`` without emptying it first.
         """
         verified = (tail, None, None) if temporary is None else (
             _ConnectorLogWriter._VERIFIED_STAGED_PAYLOADS.pop(
@@ -3071,13 +3071,9 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 raise RuntimeError(
                     f'connector log destination changed before in-place publish: '
                     f'{destination}')
-            active.truncate(0)
-            view = memoryview(data)
-            while view:
-                written = os.write(active.fileno(), view)
-                if written <= 0:
-                    raise OSError('short write while publishing connector log inode')
-                view = view[written:]
+            if temporary is not None:  # a later-birth start takes only a start of a staged publish's bytes for it
+                active.truncate(0)
+            _ConnectorLogWriter._overwrite_in_place(active.fileno(), data)
             if sync:
                 os.fsync(active.fileno())
         _ConnectorLogWriter._unlink_if_identity(
@@ -3298,12 +3294,12 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 if manifest is None:
                     raise ValueError(
                         'connector log journal has no complete state') from exc
-            if manifest.get('version') not in (2, 3, 4, 5) or manifest.get('kind') != kind:
+            if manifest.get('version') not in (2, 3, 4, 5, 6) or manifest.get('kind') != kind:
                 raise ValueError('unsupported connector log journal version')
             if manifest.get('token') != self._identity_digest:
                 raise ValueError('connector log journal identity mismatch')
             state = manifest.get('state', 'prepared')
-            if state not in ('preparing', 'prepared') and (state, manifest.get('version')) != ('swapped', 5):
+            if state not in ('preparing', 'prepared') and (state, manifest.get('version')) not in (('swapped', 5), ('swapped', 6)):
                 raise ValueError('connector log journal has invalid state')
             manifest['state'] = state
             root = Path(manifest['root'])

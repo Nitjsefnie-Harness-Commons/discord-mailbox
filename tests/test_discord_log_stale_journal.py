@@ -14,7 +14,8 @@ import _util  # noqa: E402
 from test_discord_log_rotation import LIMIT, _fixture_lock_root, _hidden, _mod, _patched, _rebind, _refuses, _restart, _run_child, _window  # noqa: E402
 
 LONGS, REQUESTS = {"x86_64": 8, "aarch64": 8, "riscv64": 8, "s390x": 8, "loongarch64": 8, "i686": 4, "armv7l": 4}, {8: 0x80087601, 4: 0x80047601}
-# Exits 178 once the slot ending in argv[3] is replaced, the swap record is written ("record"), the active is emptied ("torn"), the journal says swapped, or a digit argv[3] of bytes is copied into the active.
+# Exits 178 once the slot ending in argv[3] is replaced, the swap record is written ("record"), the active is emptied ("torn") or its rewrite is 8 bytes in ("overwrite"),
+# the journal says swapped, or a digit argv[3] of bytes is copied into the active.
 CRASH_ROTATION = r'''
 W, real_replace = mod._ConnectorLogWriter, os.replace
 if sys.argv[4] == "bg":
@@ -22,6 +23,8 @@ if sys.argv[4] == "bg":
     W._write_rotation_record = lambda self, context: (real_record(self, context), sys.argv[3] == "record" and os._exit(178))
     W._drop_rotation_journal = lambda self, journal, real=W._drop_rotation_journal: os._exit(178) if sys.argv[3] == "swapped" else real(self, journal)
     W._publish_in_place = staticmethod(lambda path, temporary, *args, **kwargs: real_publish(path, temporary, *args, **kwargs) if temporary or sys.argv[3] != "torn" else (open(path, "r+b").truncate(0), os._exit(178)))
+    if sys.argv[3] == "overwrite":
+        W._publish_in_place = staticmethod(lambda *args, real_write=os.write, **kwargs: (setattr(os, "write", lambda fd, data: (real_write(fd, data[:8]), os._exit(178))), real_publish(*args, **kwargs)))
 if sys.argv[3].isdigit():  # a migration's in-place copy, truncating the active inode
     W._publish_in_place = staticmethod(lambda path, temporary, *args: (f := open(path, "wb"), f.write(W._staged_payload(temporary.read_bytes())[0][:int(sys.argv[3])]), f.close(), os._exit(178)))
 os.replace = lambda source, destination, **kwargs: (real_replace(source, destination, **kwargs), os.fspath(destination).endswith(sys.argv[3]) and os._exit(178))
@@ -56,13 +59,13 @@ def _journals(lock_root, digest=""):
 def test_a_journal_whose_file_returns_after_another_file_rotated_the_log_is_discarded(tmp):
     """Moved aside, another file logged to, then put back: it starts, writing no slot."""
     lock_root = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    rows = (("sync", ".2", None), ("sync", ".2", b"EDITED\n"), ("sync", ".1", None), ("bg", "record", None), ("bg", ".1", None), ("bg", "torn", None), ("bg", "swapped", b""), ("migrate", ".2", None), ("migrate", ".2", None, "idle"))
+    rows = (("sync", ".2", None), ("sync", ".2", b"EDITED\n"), ("sync", ".1", None), ("bg", "record", None), ("bg", ".1", None), ("bg", "torn", None), ("bg", "overwrite", None), ("bg", "swapped", b""), ("migrate", ".2", None), ("migrate", ".2", None, "idle"))
     for mode, at, edited, *idle in rows:
         path = _crashed(Path(tmp) / f"{mode}{at}-{edited is None}{idle}", at, mode)
         aside, temps = path.with_name("aside"), _hidden(path.parent)
         _ = os.replace(path, aside), _rotate(path, 0 if idle else 9)  # idle: moves no slot
         _ = edited is not None and aside.write_bytes(edited)  # the staged copy is then the only one; swapped: cut short after its tail was synced, not torn
-        before = [b"crash 0\ncrash 1\n" if at == "torn" else aside.read_bytes(), *(p.read_bytes() for p in _window(path)[1:])]  # torn: the tail written back
+        before = [b"crash 0\ncrash 1\n" if at in ("torn", "overwrite") else aside.read_bytes(), *(p.read_bytes() for p in _window(path)[1:])]  # the tail written back
         _ = os.replace(path, path.with_name("other.log")), os.replace(aside, path)
         with contextlib.closing(_mod()._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2)) as writer:
             # A crashed migration leaves the active oversized: any start repacks it.
@@ -184,8 +187,11 @@ def _edit_swap(sidecar, content):
 def test_a_journal_is_dropped_for_another_generation_or_a_later_birth_without_its_bytes(tmp):
     """The crashed file recovers unless its generation differs, or it reads as born later and holds no non-empty state its journal recorded."""
     seen, lock_root, window = [], _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, [b"".join(f"line {i:02d}\n".encode() for i in range(*span)) for span in ((8, 10), (4, 8), (0, 4))]
-    writes = {"other": b"OTHER\n", "empty tail": b"OTHER\n", "a start of the tail": b"crash 0\n", "the tail then more": b"crash 0\ncrash 1\nnext\n", "published": window[0], "a backup's": window[2], "a long foreign file": b"OTHER\n" * 2000, "its prefix, the tail and more": window[0] + b"crash 0\ncrash 1\nmore\n", "a negative cut": b"craZZZ", "a huge cut": b"craZZZ", "an infinite cut": b"craZZZ"}
-    rows = [("torn", "bg", edit, None) for edit in ("same", "old", "unknown", "earlier", "later")] + [("record", "bg", edit, None) for edit in ("later", "later?", "generation")] + [("record", "bg", "later", content) for content in ("other", "empty tail", "a start of the tail", "the tail then more", "unreadable", "no slots", "a long foreign file", "its prefix, the tail and more", "a negative cut", "a huge cut", "an infinite cut")]
+    overwritten = b"crash 0\nline 09\ncrash 0\ncrash 1\n"  # the tail's first line written over the prefix's, the tail itself not yet reached
+    writes = {"other": b"OTHER\n", "empty tail": b"OTHER\n", "a start of the tail": b"crash 0\n", "the tail then more": b"crash 0\ncrash 1\nnext\n", "published": window[0], "a backup's": window[2], "a long foreign file": b"OTHER\n" * 2000, "its prefix, the tail and more": window[0] + b"crash 0\ncrash 1\nmore\n", "a negative cut": b"craZZZ", "a huge cut": b"craZZZ", "an infinite cut": b"craZZZ",
+              "overwritten": overwritten, "overwritten, a tail byte changed": overwritten[:-2] + b"2\n", "overwritten, a byte shorter": overwritten[1:]}
+    rows = [("torn", "bg", edit, None) for edit in ("same", "old", "unknown", "earlier", "later")] + [("overwrite", "bg", "later", None)] + [("record", "bg", edit, None) for edit in ("later", "later?", "generation")] + [("record", "bg", "later", content) for content in (
+        "other", "empty tail", "a start of the tail", "the tail then more", "unreadable", "no slots", "a long foreign file", "its prefix, the tail and more", "a negative cut", "a huge cut", "an infinite cut", *(key for key in writes if key.startswith("overwritten")))]
     for index, (at, mode, edit, content) in enumerate(rows + [(".2", "migrate", "later", content) for content in (None, "other", "published", "a backup's")] + [(".2", "migrate", "later?", None)]):  # later?: the generation unknown; torn: empty
         path = _crashed(Path(tmp) / str(index), at, mode)
         first, rest = (journal := next(lock_root.glob("*.json"))).read_bytes().split(b"\n", 1)
@@ -197,9 +203,9 @@ def test_a_journal_is_dropped_for_another_generation_or_a_later_birth_without_it
             edit, content = "same", None  # what this platform or file system does not record
         birth = {"old": None, "unknown": [None, None], "earlier": [born and born + 1, generation], "later": [born and born - 1, generation], "later?": [born and born - 1, None]}.get(edit, [born, generation if edit != "generation" else generation ^ 1])
         _ = journal.write_bytes(json.dumps(record if birth is None else {**record, "birth": birth}).encode() + b"\n" + rest + {"unreadable": b"{}\n", "no slots": json.dumps({**record, "destinations": [], "sidecar": None}).encode() + b"\n"}.get(content, b"")), content in writes and path.write_bytes(writes[content]), content in ("empty tail", "a negative cut", "a huge cut", "an infinite cut") and _edit_swap(journal.with_suffix(".swap"), content)
-        before, dropped = [p.read_bytes() for p in _window(path)], edit == "generation" or edit.startswith("later") and (at == "torn" or content in ("other", "empty tail", "a backup's", "unreadable", "no slots", "a long foreign file", "its prefix, the tail and more", "a negative cut", "a huge cut", "an infinite cut"))
-        _ = setattr(writer := _mod()._ConnectorLogWriter, "_rewrite_matches", lambda self, entry, data, real=writer._rewrite_matches: seen.append(len(data)) or real(self, entry, data)), writer(path, max_bytes=LIMIT, backup_count=2).close()  # a read past the tail and one byte fails the long row; kept: a start of the tail is written back, the tail then more stays
-        assert max(seen, default=0) < len(writes["a long foreign file"]) and (len(writes.get(content, b"")) > LIMIT or [p.read_bytes() for p in _window(path)] == (before if dropped else window if mode == "migrate" else [max(writes.get(content, b""), b"crash 0\ncrash 1\n", key=len), *window[:2]])) and not _journals(lock_root), (at, mode, edit, content, [p.read_bytes() for p in _window(path)])
+        before, dropped = [p.read_bytes() for p in _window(path)], edit == "generation" or edit.startswith("later") and (at == "torn" or content in ("other", "empty tail", "a backup's", "unreadable", "no slots", "a long foreign file", "its prefix, the tail and more", "a negative cut", "a huge cut", "an infinite cut", "overwritten, a tail byte changed", "overwritten, a byte shorter"))
+        _ = setattr(writer := _mod()._ConnectorLogWriter, "_rewrite_matches", lambda self, entry, data, real=writer._rewrite_matches: seen.append(len(data)) or real(self, entry, data)), writer(path, max_bytes=LIMIT, backup_count=2).close()  # a read past the tail and one byte fails the long row; kept: the tail is written back over a start of it or an overwrite, the tail then more stays
+        assert max(seen, default=0) < len(writes["a long foreign file"]) and (len(writes.get(content, b"")) > LIMIT or [p.read_bytes() for p in _window(path)] == (before if dropped else window if mode == "migrate" else [writes[content] if content == "the tail then more" else b"crash 0\ncrash 1\n", *window[:2]])) and not _journals(lock_root), (at, mode, edit, content, [p.read_bytes() for p in _window(path)])
 
 
 def test_a_later_birth_keeps_the_journal_of_a_log_its_in_place_publish_left_partial(tmp):

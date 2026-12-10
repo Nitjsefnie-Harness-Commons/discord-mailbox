@@ -22,7 +22,7 @@ class _RotationRecovery:
         A background rotation syncs its renames only after its swap: they persist in order
         only where metadata commits in order (ext4). Elsewhere a crash loses at most one backup
         and refuses nothing, as the prefix is staged first. One marked ``superseded`` that
-        cannot finish is dropped, a torn tail first written back.
+        cannot finish is dropped, a torn rewrite's tail first written back.
         """
         journal = self._rotation_manifest_path()
         sidecar = self._rotation_sidecar(journal)
@@ -51,7 +51,8 @@ class _RotationRecovery:
                 raise
             active = self._rotation_entries(manifest, root, log_name)[-1]
             data = active['destination'].read_bytes()
-            if active['v5'] and not active['swapped'] and active['tail'].startswith(data):
+            exact, torn, _, overwriting = self._rewrite_matches(active, data)
+            if not active['swapped'] and not exact and (torn or overwriting):  # exact: keep its prefix
                 self._publish_in_place(active['destination'], None, *active['before'], active['tail'])
             if self._sha256_bytes(data[:active['cut']]) == active['prefix_sha256']:
                 self._cleanup_preparing_temps(manifest, root, 'rotate', log_name)
@@ -241,18 +242,19 @@ class _RotationRecovery:
                 holds_prefix = holder is None or (
                     holder[1] in ('complete', 'publish') and
                     holder[0].get('sha256') == entry['prefix_sha256'])
-                exact, torn, appended = self._rewrite_matches(entry, data)
+                exact, torn, appended, overwriting = self._rewrite_matches(entry, data)
                 whole = exact and holds_prefix
                 if data == tail:
                     outcome = 'complete'
-                elif not swapped and (whole or (holds_prefix and torn)):
+                elif not swapped and (whole or holds_prefix and (torn or overwriting and (
+                        holder is None or self._overwrites_prefix(entry, data, self._held_prefix(holder))))):
                     # Or a crash inside the tail's in-place write.
                     if temporary is not None and not staged_temp:
                         raise RuntimeError(
                             f'connector log rotation is incomplete: '
                             f'{destination.name} has no staged replacement')
                     outcome = 'rewrite'
-                elif appended:
+                elif appended and not overwriting:
                     # The tail, then later appends: checked after prefix plus tail, which may begin with the tail.
                     outcome = 'complete'
                 elif holder is not None and holder[1] == 'absent' and exact:
@@ -273,12 +275,34 @@ class _RotationRecovery:
             plan.append((entry, outcome, expected))
         return plan
 
-    def _rewrite_matches(self: Any, entry: dict[str, Any], data: bytes) -> tuple[bool, bool, bool]:
-        """(prefix+tail, a start of the tail, tail+more)"""
+    def _rewrite_matches(self: Any, entry: dict[str, Any], data: bytes) -> tuple[bool, bool, bool, bool]:
+        """(prefix+tail, a start of the tail, tail+more, prefix+tail mid-overwrite)"""
         tail, cut = entry['tail'], entry['cut']
+        kept = max(len(tail), cut)
         exact = (data[cut:] == tail and len(data) == cut + len(tail) and
                  self._sha256_bytes(data[:cut]) == entry['prefix_sha256'])
-        return exact, entry['v5'] and tail.startswith(data), entry['v5'] and data.startswith(tail)
+        return (exact, entry['v5'] and tail.startswith(data), entry['v5'] and data.startswith(tail),
+                cut + len(tail) > kept and data[kept:] == tail[kept - cut:])
+
+    def _overwrites_prefix(self: Any, entry: dict[str, Any], data: bytes, prefix: bytes) -> bool:
+        """Whether each byte before the kept tail is old or, where written, the tail's."""
+        tail = entry['tail']
+        if data[len(tail):entry['cut']] != prefix[len(tail):]:
+            return False
+        old, page = prefix + tail, 4096
+        for start in range(0, len(tail), page):
+            got, new, before = (part[start:start + page] for part in (data, tail, old))
+            if got not in (new, before) and any(byte not in pair for byte, *pair in zip(got, new, before)):
+                return False
+        return True
+
+    def _held_prefix(self: Any, holder: tuple) -> bytes:
+        """``.1``'s prefix, rehashed as read."""
+        entry, outcome = holder
+        prefix = (entry['destination'] if outcome == 'complete' else entry['temporary']).read_bytes()
+        if self._sha256_bytes(prefix) != entry['sha256']:
+            raise RuntimeError(f'connector log journal destination content changed: {entry["destination"]}')
+        return prefix
 
     def _apply_rotation(self: Any, plan: list[tuple]) -> None:
         """Carry out each decided entry, revalidating a slot before changing it."""
