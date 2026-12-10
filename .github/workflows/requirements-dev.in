@@ -20,8 +20,8 @@
 # requirements-build.in is a pair of its own for that reason: it compiles
 # with --allow-unsafe to pin setuptools, which here would pin pip too.
 #
-# The suites' own lock is included, so the linters and pyright, which this
-# lock alone serves, resolve the pytest tests/conftest.py imports.
+# The suites' own lock is included: the coverage job, which runs pytest -n
+# auto, and the lint jobs, which read tests/, install this lock, not that one.
 -r requirements-test.in
 pycodestyle==2.15.0
 pylint==4.1.5
