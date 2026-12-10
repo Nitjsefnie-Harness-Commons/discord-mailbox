@@ -17,7 +17,8 @@
 # Dependabot compiles a directory holding pyproject.toml on the lowest Python
 # its requires-python admits (3.14, not the lock headers' 3.15), and compiles
 # this directory on the Python the first lock header it finds names. The CI
-# toolchain locks (requirements-dev.in, requirements-build.in) sit beside it
-# for the same reason, and all three headers must name the same Python.
+# toolchain, test and build locks (requirements-dev.in, requirements-test.in,
+# requirements-build.in) sit beside it for the same reason, and every header
+# must name the same Python.
 discord.py
 psutil
