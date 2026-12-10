@@ -32,8 +32,10 @@ other type on such a scope.
   adopting test-ratchet (issue #176).
 - `perf.yml` runs the Python that `perf-budget.json` records (3.15.2), since a
   callgrind count moves with the interpreter and the record changes only
-  through the ratchet. Outside the suite matrix in `tests.yml` (3.14 and 3.15),
-  every other job that sets up a Python, with `setup-python` or
+  through the ratchet. The suite matrix in `tests.yml` sets up 3.14 and 3.15,
+  and its `floors` job sets up 3.14, the lowest `requires-python` admits,
+  since it runs on the lowest dependency releases `pyproject.toml` admits.
+  Every other job that sets up a Python, with `setup-python` or
   `dependency-audit`'s `python-version`, sets up 3.15. A job whose steps or
   actions call `python3`, such as `tag.yml`, `ci-gate.yml`,
   `ci-gate-publish.yml`, `size-baseline.yml`, `secrets.yml` and the CodeQL
