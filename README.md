@@ -593,10 +593,10 @@ nothing in CI lowers it.
 
 | Workflow | What it does |
 | --- | --- |
-| `tests` | `pytest -n auto` across 3 OSes × Python 3.14 and 3.15, plus a single-run coverage job — the matrix would otherwise report the same coverage number once per leg. |
+| `tests` | `pytest -n auto` across 3 OSes × Python 3.14 and 3.15; again on Linux on the portable publication path (`portable`) and on Python 3.14 with the lowest discord.py and psutil `pyproject.toml` admits (`floors`); the built wheel installed and started (`wheel`); plus a single-run coverage job — the matrix would otherwise report the same coverage number once per leg. |
 | `lint` / `types` | pylint + pycodestyle, and pyright. |
 | `codeql` | Security analysis of the Python package and the workflow files. Findings go to the Security tab, never the build. Weekly cron on top of push, because a query published today would otherwise only ever run against files touched after it shipped. |
-| `audit` | `Nitjsefnie-Actions/dependency-audit`: `pip-audit` over every hash-pinned manifest, each of which pins the full transitive tree. **Daily** cron: this answers "is a version we froze months ago still safe", and that answer changes with no commit here to hang it on. |
+| `audit` | `Nitjsefnie-Actions/dependency-audit`: `pip-audit` over every hash-pinned manifest in `.github/workflows/`, each of which pins the full transitive tree; the floors lock in `.github/floors/` pins old releases on purpose, feeds only the `floors` job and is not audited. **Daily** cron: this answers "is a version we froze months ago still safe", and that answer changes with no commit here to hang it on. |
 | `actionlint` | `actionlint` + `zizmor` over the workflow YAML. A broken workflow does not go red, it silently stops running. |
 | `open pull request` | Called by each workflow above but `audit`. On a push to the head of an open pull request that GitHub reports mergeable, their jobs skip: that pull request's run gates the same commit. A conflicted pull request gets no run of its own, so its pushes run the gates. |
 | `pr gate` | `Nitjsefnie-Actions/pr-gate`: the pull-request description against `.github/PULL_REQUEST_TEMPLATE.md`, every issue it closes assigned to its author, Conventional Commits subjects, and every commit's author and committer attributable to the pull-request author. |
