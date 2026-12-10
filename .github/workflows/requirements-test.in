@@ -1,0 +1,15 @@
+# What the suites run on, past the package's runtime dependencies: pytest,
+# and pytest-xdist for `pytest -n auto`. The tests jobs install
+# requirements-test.txt, this file compiled with hashes, with
+# --require-hashes, one manifest per pip command as in types.yml.
+# requirements-dev.in includes this file, so the lint and types jobs, which
+# install only that lock, resolve what tests/conftest.py imports.
+#
+# Compile it on Python 3.15 from this directory, for the reason
+# requirements-dev.in gives:
+#   pip-compile --generate-hashes requirements-test.in
+# colorama is listed because pytest needs it on Windows only, and a compile
+# on Linux drops it, so --require-hashes on Windows would refuse the lock.
+pytest
+pytest-xdist
+colorama
