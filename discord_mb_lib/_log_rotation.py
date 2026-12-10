@@ -205,12 +205,17 @@ class _RotationJournal:
             self._fsync_directory(self._path.parent)
 
     @classmethod
-    def _overwrite_in_place(cls: Any, fd: int, data: bytes) -> None:
+    def _overwrite_in_place(cls: Any, fd: int, data: bytes, spare: int | None = None) -> None:
         """Write ``data`` over the file's start, then cut it: never empty first.
 
         Until the cut, a crash or power loss leaves a longer file its old size, each byte new
-        or old: it is synced around a non-empty write."""
-        sync, longer = getattr(os, 'fdatasync', os.fsync), os.fstat(fd).st_size > len(data)
+        or old: it is synced around a non-empty write and a copy first at ``spare``."""
+        sync = getattr(os, 'fdatasync', os.fsync)
+        if spare is not None:
+            sync(fd)
+            os.lseek(fd, spare, os.SEEK_SET)
+            cls._write_fd_bytes(fd, data)
+        longer = os.fstat(fd).st_size > len(data)
         if longer and data:
             sync(fd)
         os.lseek(fd, 0, os.SEEK_SET)

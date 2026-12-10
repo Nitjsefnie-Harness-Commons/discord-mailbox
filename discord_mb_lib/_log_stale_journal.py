@@ -62,7 +62,7 @@ class _StaleJournals:
         return later and not self._holds_journaled(journal)  # setattrlist can move a birth time
 
     def _holds_journaled(self: Any, journal: Path) -> bool:
-        """Whether the active is non-empty and holds a state its journal recorded, its rewrite's size and tail end, or a start of its in-place publish."""
+        """Whether the active is non-empty and holds a state its journal recorded, its pre-rewrite size ending in the tail, or an in-place publish's."""
         try:
             if not (size := self._path.stat().st_size):  # every empty file matches an empty state
                 return False
@@ -83,7 +83,7 @@ class _StaleJournals:
             return False
 
     def _torn_publish(self: Any, manifest: dict, destination: Path, index: int, item: dict) -> bool:
-        """An interrupted in-place publish into this inode, as recovery accepts it, and the active starts its staged bytes."""
+        """An interrupted in-place publish into this inode, as recovery accepts it; the active a start of its bytes, or of its copy at spare after old bytes and zeros, or ends in the copy."""
         current, temporary = self._owner._identity_for(self._path), self._manifest_path(item['temporary'], destination.parent)
         (published, published_entry), (before, before_entry), staged = (self._journal_pair(item, field) for field in ('publish', 'before', 'temporary'))
         contract = manifest.get('identity_contract') == 'entry-v1'
@@ -102,8 +102,11 @@ class _StaleJournals:
                 expected_destination=destination, expected_nonce=manifest.get('transaction_nonce'), raw=self._read_rotation_bytes(fd, 0, opened.st_size))
         finally:
             os.close(fd)
+        old, spare = int(item['before_size']), max(int(item['before_size']), len(payload))
         with self._path.open('rb') as file:
-            return payload.startswith(self._read_rotation_bytes(file.fileno(), 0, min(os.fstat(file.fileno()).st_size, len(payload) + 1)))
+            data = self._read_rotation_bytes(file.fileno(), 0, min(os.fstat(file.fileno()).st_size, spare + len(payload) + 1))
+        return payload.startswith(data) or spare < len(data) and payload.startswith(data[spare:]) and (
+            len(data) == spare + len(payload) or data[old:spare] == bytes(spare - old) and self._sha256_bytes(data[:old]) == item['before_sha256'])
 
     @staticmethod
     def _recorded(journal: Path) -> tuple:

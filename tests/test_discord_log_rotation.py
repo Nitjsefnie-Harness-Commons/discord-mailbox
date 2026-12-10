@@ -590,41 +590,77 @@ if mode == "count":
 
 
 def test_connector_log_migration_recovers_partial_in_place_publish(tmp):
-    """A torn active-inode copy, by the migration or by the recovery resuming it, resumes from its staged temp."""
+    """A crashed in-place copy of the active, by the migration or by the recovery resuming it, as written or as an older release tore it, resumes from its staged temp."""
     original, lock_root = b"".join(f"{i:02d}\n".encode() for i in range(12)), Path(os.environ[LOCK_ROOT_ENV])
-    # Exits 177 once .1 is replaced ("replace"), 178 halfway through the record marking the active ("torn"), else 176 inside the active's copy after its first argv[3] bytes.
+    # Exits 177 once .1 is replaced ("replace"), 178 halfway through the record marking the active ("torn"), 176 inside an older release's copy, which empties the active,
+    # after its first argv[3] bytes ("publish"), else 176 at step argv[4] of the real copy, and 179 once it writes into or cuts the active unsynced since its last write.
     child = r'''
 W, real_replace, real_write, real_mark = mod._ConnectorLogWriter, os.replace, os.write, mod._ConnectorLogWriter._mark_destination_publishing
-def partial_publish(destination, temporary, *args):
+def partial_publish(destination, temporary, *args, **kwargs):
     with open(destination, "r+b", buffering=0) as active:
         active.truncate(0)
         os.write(active.fileno(), W._staged_payload(temporary.read_bytes())[0][:int(sys.argv[3])])
         os.fsync(active.fileno())
     os._exit(176)
-W._publish_in_place = staticmethod(partial_publish)
-if sys.argv[4] == "replace":
+step, active, synced, writes, real_ftruncate = sys.argv[4], os.stat(sys.argv[2]).st_ino, [], [], os.ftruncate
+def sync(fd, real):  # a crash before the first sync or after the first two, of the old bytes and of the copy
+    _ = os.fstat(fd).st_ino == active and step == "before-sync" and os._exit(176)
+    real(fd)
+    _ = os.fstat(fd).st_ino == active and (synced.append(len(writes)), (step, len(synced)) in (("after-sync", 1), ("after-spare", 2)) and os._exit(176))
+def write(fd, data):  # into the copy past the old bytes (offset > 0) or over the start, crashing 0 or 2 bytes in
+    if os.fstat(fd).st_ino == active:
+        _ = synced[-1:] == [len(writes)] or os._exit(179), writes.append(os.lseek(fd, 0, os.SEEK_CUR))
+        _ = (part := ({"spare-0": 0, "mid-spare": 2} if writes[-1] else {"mid-overwrite": 2}).get(step)) is not None and (real_write(fd, data[:part]), os._exit(176))
+    return real_write(fd, data)
+def ftruncate(fd, length):
+    _ = os.fstat(fd).st_ino == active and (synced[-1:] == [len(writes)] or os._exit(179), step == "before-truncate" and os._exit(176))
+    return real_ftruncate(fd, length), os.fstat(fd).st_ino == active and step == "after-truncate" and os._exit(176)
+if step in ("publish", "replace", "torn"):
+    W._publish_in_place = staticmethod(partial_publish)
+else:
+    os.fsync, os.fdatasync, os.write, os.ftruncate = lambda fd, real=os.fsync: sync(fd, real), lambda fd, real=getattr(os, "fdatasync", os.fsync): sync(fd, real), write, ftruncate
+if step == "replace":
     os.replace = lambda source, destination, **kwargs: (real_replace(source, destination, **kwargs), os.fspath(destination).endswith(".1") and os._exit(177))
-if sys.argv[4] == "torn":
+if step == "torn":
     W._mark_destination_publishing = lambda self, manifest, index, kind: (manifest["destinations"][index]["in_place"] and setattr(os, "write", lambda fd, data: (real_write(fd, data[:len(data) // 2]), os._exit(178))), real_mark(self, manifest, index, kind))
 W(sys.argv[2], max_bytes=16, backup_count=2)
 '''
-    # "replace" and "torn" first: the migration stopped before it marked the active, "torn" with its last record torn; a second "publish" is a recovery's.
-    for steps, written in ((("publish",), 5), (("publish",), 0), (("replace", "publish"), 5), (("replace", "publish"), 0), (("publish", "publish"), 5), (("torn", "publish"), 5)):
-        (case := Path(tmp) / f"{'-'.join(steps)}-{written}").mkdir()
-        (path := case / "partial.log").write_bytes(original)
+    # "replace" and "torn" first: the migration stopped before it marked the active, "torn" with its last record torn; a second step is a recovery's, whose states after
+    # "mid-spare" are the first crash's, so only an unchanged birth follows. The old bytes are the last `split` of the 36 (more, as many as, fewer than the 6 new, or none),
+    # .1 the rest; a start reading the log as born "later" keeps the journal by the active's bytes, unless they are empty or crafted.
+    windows = ("before-sync", "after-sync", "spare-0", "mid-spare", "after-spare", "mid-overwrite", "before-truncate", "after-truncate")
+    for steps, written, split, later in ((("publish",), 5, 36, False), (("publish",), 0, 36, False), (("replace", "publish"), 5, 36, False), (("replace", "publish"), 0, 36, False), (("publish", "publish"), 5, 36, False),
+                                         (("torn", "publish"), 5, 36, False), *(((*first, step), 0, split, later) for first in ((), ("mid-spare",)) for step in windows for split in (36, 6, 3, 0) for later in (False, True)[:2 - len(first)]),
+                                         *((("mid-spare",), 0, 3, craft) for craft in ("copy", "longer", "gap", "head", "zeros"))):
+        (case := Path(tmp) / f"{'-'.join(steps)}-{written}-{split}-{later}").mkdir()
+        _ = (path := case / "partial.log").write_bytes(original[36 - split:]), split < 36 and path.with_name("partial.log.1").write_bytes(original[:36 - split])
         _ = [_run_child(child, path, written, step, code={"replace": 177, "torn": 178}.get(step, 176)) for step in steps]
         journals = list(lock_root.glob("*.migrate.json"))
         assert len(journals) == 1, [item.name for item in journals]
         records = [[entry for entry in record["destinations"] if entry["destination"] == str(path)][0] for record in _journal_records(journals[0])]
         assert (staged := Path((active := records[-1])["temporary"])).is_file()
         staged_payload, _ = _mod()._ConnectorLogWriter._staged_payload(staged.read_bytes())
-        assert path.read_bytes() == staged_payload[:written] != staged_payload, "partial-write crash was vacuous"
-        _restart(path, 16, 2)
+        base, new = original[36 - split:].ljust(max(split, 6), b"\0"), staged_payload  # the old bytes, then zeros up to the copy's offset
+        layout = {"publish": new[:written], "mid-spare": base + new[:2], "after-spare": base + new, "mid-overwrite": new[:2] + base[2:] + new, "before-truncate": new + base[6:] + new, "after-truncate": new}
+        assert (crashed := layout.get(steps[-1], layout.get(steps[0], base[:split]))) == path.read_bytes() and (crashed != new or steps[-1] != "publish"), ("the crash left another state", steps, split)
+        # Another file, not the crashed log: a changed byte of the copy, a byte more, a non-zero byte in the gap or the old bytes', or only old bytes and zeros.
+        crafts = {"copy": layout["mid-overwrite"][:-1] + b"x", "longer": layout["after-spare"] + b"\n", "gap": base[:split] + b"x" + base[split + 1:] + new[:2], "head": b"x" + base[1:] + new[:2], "zeros": base}
+        _ = later in crafts and path.write_bytes(crashed := crafts[later])
+        keep = not later or bool(crashed) and later is True
+        if not later:
+            _restart(path, 16, 2)
+        else:  # read as born later in its generation: an empty active is any file's, dropped with the copy left only in the temp
+            first, rest = journals[0].read_bytes().split(b"\n", 1)
+            journals[0].write_bytes(json.dumps({**json.loads(first), "birth": [1, 7]}).encode() + b"\n" + rest)
+            m, kept = _mod(), []
+            with _patched(m._StaleJournals, _file_birth=staticmethod(lambda fd, stat_result: [2, 7])), _patched(m._ConnectorLogWriter, _holds_journaled=lambda self, path, real=m._ConnectorLogWriter._holds_journaled, kept=kept: kept.append(real(self, path)) or kept[-1]):
+                m._ConnectorLogWriter(path, max_bytes=16, backup_count=2).close()
+            assert kept == [keep], (steps, split, later, kept)
         # Marked once, by whichever start first copied into it.
         assert active.get("publish_state") == "publishing" and sum("publish_state" in entry for entry in records) == 1, (steps, written)
         slots = [path.with_name("partial.log.2"), path.with_name("partial.log.1"), path]
-        assert [slot.read_bytes() for slot in slots] == [original[:15], original[15:30], original[30:]], (steps, written)
-        assert _hidden(case) == [] and not list(lock_root.glob("*.migrate.json")), (steps, written, _hidden(case))
+        assert [slot.read_bytes() for slot in slots] == [original[:15], original[15:30], original[30:] if keep else crashed], (steps, written, split, later)
+        assert (_hidden(case) == []) == keep and not list(lock_root.glob("*.migrate.json")), (steps, written, _hidden(case))
 
 
 def test_connector_log_rotation_recovers_after_every_publish_and_truncate(tmp):

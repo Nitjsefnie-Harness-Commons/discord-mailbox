@@ -136,7 +136,7 @@ class _MigrationRecovery:
                 try:
                     self._publish_in_place(
                         destination, temporary, _before_identity,
-                        _before_entry_identity)
+                        _before_entry_identity, spare=max(_before_size, expected_size))
                 finally:
                     self._forget_verified_staged(temporary)
             else:
