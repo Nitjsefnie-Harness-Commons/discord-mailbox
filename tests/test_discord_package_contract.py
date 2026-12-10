@@ -223,12 +223,8 @@ def test_the_connector_resolves_the_guild_setup_works_in(tmp):
 
 def test_package_modules_are_importable_from_the_script_directory(tmp):
     """The package seam is real, not an installer-only path assumption."""
-    script = (
-        "import sys; "
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r}); "
-        "import discord_mb_lib.core, discord_mb_lib.storage, "
-        "discord_mb_lib.connector, discord_mb_lib.cli"
-    )
+    script = (f"import sys; sys.path.insert(0, {str(_util.SCRIPTS)!r}); "
+              "import discord_mb_lib.core, discord_mb_lib.storage, discord_mb_lib.connector, discord_mb_lib.cli")
     _child_ok(script, tmp)
 
 
@@ -257,12 +253,8 @@ def test_importing_the_package_keeps_output_written_before_it(tmp):
 
 def test_canonical_facade_remains_an_exact_module_type(tmp):
     """The compatibility layer must not replace the monolith's module type."""
-    script = (
-        "import sys, types\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
-        "import discord_mb\n"
-        "assert type(discord_mb) is types.ModuleType\n"
-    )
+    script = (f"import sys, types\nsys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
+              "import discord_mb\nassert type(discord_mb) is types.ModuleType\n")
     _child_ok(script, tmp)
 
 
@@ -308,14 +300,8 @@ def test_async_facade_preserves_coroutine_semantics_and_patch_timing(tmp):
 
 def test_facade_functions_are_pickleable_when_imported_normally(tmp):
     """Windows spawn can resolve public functions through ``discord_mb``."""
-    script = (
-        "import pickle, sys; "
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r}); "
-        "import discord_mb; "
-        "[pickle.dumps(value) for value in "
-        "(discord_mb.send, discord_mb.status_plugin_gateway_call, "
-        "discord_mb.connector_main)]"
-    )
+    script = (f"import pickle, sys; sys.path.insert(0, {str(_util.SCRIPTS)!r}); import discord_mb; [pickle.dumps(value) for value in "
+              "(discord_mb.send, discord_mb.status_plugin_gateway_call, discord_mb.connector_main)]")
     _child_ok(script, tmp)
 
 
