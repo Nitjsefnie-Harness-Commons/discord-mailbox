@@ -3161,11 +3161,11 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         """Durably create or update the fixed transaction journal.
 
         The first write is an ``O_EXCL`` create and happens before any data
-        staging.  Subsequent state changes append another complete record to
-        that same owned journal, so a torn update falls back to the last
-        complete state; no fixed ``journal.json.tmp`` is ever created.  A
-        stale file at that legacy pathname is therefore never adopted or
-        removed based on JSON-shaped contents.
+        staging.  Each later state change appends a complete record on its own
+        line to that same owned journal, so a torn one falls back to the last
+        complete state, never taking the next; no fixed ``journal.json.tmp``
+        is ever created.  A stale file at that legacy pathname is therefore
+        never adopted or removed based on JSON-shaped contents.
         """
         payload = (json.dumps({**manifest, 'birth': self._owner.birth} if create else manifest,
                               sort_keys=True, separators=(',', ':')).encode('utf-8') + b'\n')
@@ -3215,7 +3215,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                     _ConnectorOwnership._entry_identity(journal) != opened_identity):
                 raise RuntimeError(
                     f'connector log journal changed before append: {journal}')
-            view = memoryview(payload)
+            view = memoryview(b'\n' + payload)  # a fresh line even after a torn record
             while view:
                 written = os.write(fd, view)
                 if written <= 0:
@@ -3284,9 +3284,9 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             try:
                 manifest = json.loads(raw)
             except json.JSONDecodeError as exc:
-                # Current journals are append-only state records.  If a hard
-                # exit tears the newest append, retain the last complete JSON
-                # line, which is the durable ``preparing`` intent.
+                # Current journals are append-only state records, one per
+                # line.  Skip a line a hard exit tore, wherever it sits: the
+                # last complete JSON line is the newest durable state.
                 manifest = None
                 for line in raw.splitlines():
                     try:

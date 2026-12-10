@@ -196,6 +196,15 @@ def _hidden(case):
     return [p.name for p in case.iterdir() if p.name.startswith(".") and not p.name.endswith(".lock")]
 
 
+def _journal_records(journal):
+    """Each record in `journal` that parses whole, in order: a torn or blank line holds none."""
+    records = []
+    for line in journal.read_text(encoding="utf-8").splitlines():
+        with contextlib.suppress(ValueError):
+            records.append(json.loads(line))
+    return records
+
+
 def _fixture_lock_root(test):
     """Give this suite and its children a private connector journal root."""
     def run(tmp):
@@ -597,9 +606,9 @@ if mode == "count":
 def test_connector_log_migration_recovers_partial_in_place_publish(tmp):
     """A torn active-inode copy, by the migration or by the recovery resuming it, resumes from its staged temp."""
     original, lock_root = b"".join(f"{i:02d}\n".encode() for i in range(12)), Path(os.environ[LOCK_ROOT_ENV])
-    # Exits 177 once .1 is replaced ("replace"), else 176 inside the active's copy after its first argv[3] bytes.
+    # Exits 177 once .1 is replaced ("replace"), 178 halfway through the record marking the active ("torn"), else 176 inside the active's copy after its first argv[3] bytes.
     child = r'''
-W, real_replace = mod._ConnectorLogWriter, os.replace
+W, real_replace, real_write, real_mark = mod._ConnectorLogWriter, os.replace, os.write, mod._ConnectorLogWriter._mark_destination_publishing
 def partial_publish(destination, temporary, *args):
     with open(destination, "r+b", buffering=0) as active:
         active.truncate(0)
@@ -609,17 +618,18 @@ def partial_publish(destination, temporary, *args):
 W._publish_in_place = staticmethod(partial_publish)
 if sys.argv[4] == "replace":
     os.replace = lambda source, destination, **kwargs: (real_replace(source, destination, **kwargs), os.fspath(destination).endswith(".1") and os._exit(177))
+if sys.argv[4] == "torn":
+    W._mark_destination_publishing = lambda self, manifest, index, kind: (manifest["destinations"][index]["in_place"] and setattr(os, "write", lambda fd, data: (real_write(fd, data[:len(data) // 2]), os._exit(178))), real_mark(self, manifest, index, kind))
 W(sys.argv[2], max_bytes=16, backup_count=2)
 '''
-    # "replace" first: the migration stopped before it reached, and so marked, the active; a second "publish" is a recovery's.
-    for steps, written in ((("publish",), 5), (("publish",), 0), (("replace", "publish"), 5), (("replace", "publish"), 0), (("publish", "publish"), 5)):
+    # "replace" and "torn" first: the migration stopped before it marked the active, "torn" with its last record torn; a second "publish" is a recovery's.
+    for steps, written in ((("publish",), 5), (("publish",), 0), (("replace", "publish"), 5), (("replace", "publish"), 0), (("publish", "publish"), 5), (("torn", "publish"), 5)):
         (case := Path(tmp) / f"{'-'.join(steps)}-{written}").mkdir()
         (path := case / "partial.log").write_bytes(original)
-        _ = [_run_child(child, path, written, step, code=177 if step == "replace" else 176) for step in steps]
+        _ = [_run_child(child, path, written, step, code={"replace": 177, "torn": 178}.get(step, 176)) for step in steps]
         journals = list(lock_root.glob("*.migrate.json"))
         assert len(journals) == 1, [item.name for item in journals]
-        records = [[entry for entry in json.loads(line)["destinations"] if entry["destination"] == str(path)][0]
-                   for line in journals[0].read_text(encoding="utf-8").splitlines()]
+        records = [[entry for entry in record["destinations"] if entry["destination"] == str(path)][0] for record in _journal_records(journals[0])]
         assert (staged := Path((active := records[-1])["temporary"])).is_file()
         staged_payload, _ = _mod()._ConnectorLogWriter._staged_payload(staged.read_bytes())
         assert path.read_bytes() == staged_payload[:written] != staged_payload, "partial-write crash was vacuous"
@@ -738,7 +748,7 @@ for n in range(240, 440):
             slot.write_bytes(b"".join(lines[60 * index:60 * index + 60] if index < 3 or extra != "repeat" else lines[241:261] + lines[200:240]))
         done = int(_run_child(child, slots[-1], step, extra, code=190, text=True).stdout.split()[-1])
         # Publishing the stage appends no record of its own: the swap's one in-lock record goes to the sidecar.
-        assert step not in in_lock[3:] or "prepared" not in [json.loads(r)["state"] for r in next(lock_root.glob("*.rotate.json")).read_bytes().splitlines()], step
+        assert step not in in_lock[3:] or "prepared" not in [r["state"] for r in _journal_records(next(lock_root.glob("*.rotate.json")))], step
         if extra in ("digest", "length", "version", "unmarked", "torn") or extra.startswith("stale"):
             sidecar, journal = next(lock_root.glob("*.rotate.swap")), next(lock_root.glob("*.rotate.json"))
             saved, kept, tail = sidecar.read_bytes(), journal.read_bytes(), slots[-1].read_bytes().ljust(4097, b"x")

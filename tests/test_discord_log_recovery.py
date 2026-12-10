@@ -407,6 +407,21 @@ def test_a_version_3_journal_left_by_the_previous_release_recovers_or_refuses(tm
             assert not journal.exists() and _hidden(path.parent) == [], _hidden(path.parent)
 
 
+def test_a_record_appended_after_a_torn_journal_record_is_the_state_read_back(tmp):
+    """A record a crash tore before its newline never takes the next append with it; the first record stays the first line."""
+    path = Path(tmp) / "c.log"
+    with contextlib.closing(writer := _mod()._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=1)):
+        for kind, journal in (("migrate", writer._migration_manifest_path()), ("rotate", writer._rotation_manifest_path())):
+            manifest = {"version": 3, "kind": kind, "token": writer._identity_digest, "state": "preparing", "root": str(path.parent), "log_name": path.name}
+            writer._write_migration_manifest(manifest, kind=kind, create=True)
+            with journal.open("ab") as torn:
+                torn.write(json.dumps({**manifest, "state": "prepared", "torn": True}).encode()[:-9])
+            writer._write_migration_manifest(appended := {**manifest, "state": "prepared", "sources": []}, kind=kind)
+            assert writer._journal_manifest(journal, kind)[0] == appended, (kind, journal.read_bytes())
+            assert writer._recorded(journal) == (path, writer._owner.birth), (kind, journal.read_bytes())
+            journal.unlink()
+
+
 def test_the_watchdog_closes_first_and_a_failed_log_write_falls_back_to_stderr(tmp):
     """A dead parent closes the client even when the connector log write raises."""
     if not _gateway.have_discord():
