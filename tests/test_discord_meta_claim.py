@@ -322,8 +322,8 @@ def test_a_request_older_than_its_callers_wait_is_answered_with_an_expiry_and_no
     async def script(client):
         await client.ask({name: _request(**extra) for name, extra in fields.items()})
 
-    client = _gateway.run(tmp, script)
-    oks = {name: resp["ok"] for name, resp in client.responses.items()}
-    assert oks == {n: n not in ("stale", "just-over") for n in fields}, client.responses
+    with mock.patch.object(_meta_claim, "time", types.SimpleNamespace(time=lambda: now)):    # each age is its offset, however slow the start
+        client = _gateway.run(tmp, script)
+    assert {name: resp["ok"] for name, resp in client.responses.items()} == {n: n not in ("stale", "just-over") for n in fields}, client.responses
     assert "expired" in client.responses["stale"]["error"], client.responses
     assert len(client.bridge.reads) == 6 and not any((Path(tmp) / "state" / "in").iterdir()), client.bridge.reads
