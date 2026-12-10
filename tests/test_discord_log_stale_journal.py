@@ -210,17 +210,17 @@ def test_a_journal_is_dropped_for_another_generation_or_a_later_birth_without_it
 
 def test_a_later_birth_keeps_the_journal_of_a_log_its_in_place_publish_left_partial(tmp):
     """Read as born later in its generation, a non-empty active in a state its journaled in-place publish passes through resumes it; any other is dropped."""
-    lock_root, window, long = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, [b"".join(f"line {i:02d}\n".encode() for i in range(*span)) for span in ((8, 10), (4, 8), (0, 4))], b"OTHER\n" * 2000
+    lock_root, window, long = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, [b"".join(f"line {i:02d}\n".encode() for i in range(*span)) for span in ((8, 10), (4, 8), (0, 4))], b"OTHER\n" * 12000
     edits = {"unmarked": {"publish_state": None}, "replaced": {"in_place": False}, "rebound": {"publish_identity": ["0", "1"], "before_identity": ["0", "1"]}, "moved": {"before_identity": ["0", "1"]}, "entry moved": {"before_entry_identity": ["0", "1"]}, "staged elsewhere": {"temporary_identity": ["0", "1"]}, "staged entry elsewhere": {"temporary_entry_identity": ["0", "1"]}, "renamed": {}, "not a file": {}}  # each alone keeps the journal unproven, or recovery refuses it
-    for index, (written, content, edit) in enumerate(((5, None, None), (0, None, None), (5, long, None), (5, window[0] + b"more\n", None), (5, copied := b"".join(window[::-1]) + window[0][:5], None), *((5, None, edit) for edit in edits))):  # 0: empty, dropped as before; copied: past the old bytes
+    for index, (written, content, edit) in enumerate(((5, None, None), (0, None, None), (5, long, None), (5, window[0] + b"more\n", None), (5, copied := b"".join(window[::-1]) + window[0][:5], None), (5, huge := b"OLD\n" * 20000 + window[0][:5], "huge"), *((5, None, edit) for edit in edits))):  # 0: empty, dropped as before; copied: past the old bytes
         assert (path := _crashed(Path(tmp) / str(index), written, "migrate")).read_bytes() == window[0][:written], path.read_bytes()
         first, *records, last = (journal := next(lock_root.glob("*.migrate.json"))).read_bytes().splitlines(keepends=True)
-        (entry := (record := json.loads(last))["destinations"][-1]).update(edits.get(edit, {}))
+        (entry := (record := json.loads(last))["destinations"][-1]).update({**edits, "huge": {"before_size": 80000, "before_sha256": hashlib.sha256(huge[:80000]).hexdigest()}}.get(edit, {}))
         _ = (temp := Path(entry["temporary"])) and edit == "renamed" and (os.replace(temp, f"{temp}x"), entry.update(temporary=f"{temp}x")), edit == "not a file" and (temp.unlink(), getattr(os, "mkfifo", os.mkdir)(temp), entry.update(temporary_identity=(node := [str(os.stat(temp).st_dev), str(os.stat(temp).st_ino)]), temporary_entry_identity=node))
         _ = journal.write_bytes(b"".join([json.dumps({**json.loads(first), "birth": [1, 7]}).encode() + b"\n", *records, json.dumps(record).encode() + b"\n"])), content and path.write_bytes(content)
-        before, kept = [p.read_bytes() for p in _window(path)], bool(written and content in (None, copied) and not edit)
-        out = _run_child(CRASH_ROTATION, path, "-", "start", code=0, timeout=120).stdout.split()  # a FIFO must not hang the start; long: no read past the payload and one byte
-        assert b"born" in out and max((int(n) for n in out if n != b"born"), default=0) < len(long) and entry["destination"] == str(path) and not _journals(lock_root) and (content == long or [p.read_bytes() for p in _window(path)] == (window if kept else before)) and (_hidden(path.parent) == []) == kept, (written, content and content[:20], edit, [p.read_bytes() for p in _window(path)], _hidden(path.parent))
+        before, kept = [p.read_bytes() for p in _window(path)], bool(written and content in (None, copied, huge) and edit in (None, "huge"))
+        out = _run_child(CRASH_ROTATION, path, "-", "start", code=0, timeout=120).stdout.split()  # a FIFO must not hang the start; no read over 64 KiB: past the payload and one byte (long), of huge's old bytes in one piece
+        assert b"born" in out and max((int(n) for n in out if n != b"born"), default=0) <= 1 << 16 and entry["destination"] == str(path) and not _journals(lock_root) and (content == long or [p.read_bytes() for p in _window(path)] == (window if kept else before)) and (_hidden(path.parent) == []) == kept, (written, content and content[:20], edit, [p.read_bytes() for p in _window(path)], _hidden(path.parent))
 
 
 def test_a_crashed_log_moved_before_its_next_start_keeps_its_journal_until_it_returns(tmp):
