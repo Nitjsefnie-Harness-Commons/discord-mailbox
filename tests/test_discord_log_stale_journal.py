@@ -223,6 +223,14 @@ def test_a_later_birth_keeps_the_journal_of_a_log_its_in_place_publish_left_part
         assert b"born" in out and max((int(n) for n in out if n != b"born"), default=0) <= 1 << 16 and entry["destination"] == str(path) and not _journals(lock_root) and (content == long or [p.read_bytes() for p in _window(path)] == (window if kept else before)) and (_hidden(path.parent) == []) == kept, (written, content and content[:20], edit, [p.read_bytes() for p in _window(path)], _hidden(path.parent))
 
 
+def test_a_swapped_rotation_completes_with_appends_that_end_like_its_tail(tmp):
+    """Once "swapped" is journaled the rewrite was cut: the tail then a cut's worth of appends ending in it (the same two lines) is the tail and more."""
+    lock_root, path = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, _crashed(Path(tmp), "swapped", "bg")
+    assert path.read_bytes() == b"crash 0\ncrash 1\n" and path.write_bytes(b"crash 0\ncrash 1\n" * 2) == 32, path.read_bytes()
+    _restart(path, LIMIT, 2)
+    assert path.read_bytes() == b"crash 0\ncrash 1\n" * 2 and not _journals(lock_root), (path.read_bytes(), _journals(lock_root))
+
+
 def test_a_crashed_log_moved_before_its_next_start_keeps_its_journal_until_it_returns(tmp):
     """A torn rotation's tail is only in the .swap record: a start at the moved file's path refuses, writing nothing."""
     lock_root, path, moved = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, _crashed(Path(tmp), "torn", "bg"), Path(tmp) / "b" / "connector.log"

@@ -254,7 +254,7 @@ class _RotationRecovery:
                             f'connector log rotation is incomplete: '
                             f'{destination.name} has no staged replacement')
                     outcome = 'rewrite'
-                elif appended and not overwriting:
+                elif appended and (swapped or not overwriting):
                     # The tail, then later appends: checked after prefix plus tail, which may begin with the tail.
                     outcome = 'complete'
                 elif holder is not None and holder[1] == 'absent' and exact:
@@ -276,7 +276,7 @@ class _RotationRecovery:
         return plan
 
     def _rewrite_matches(self: Any, entry: dict[str, Any], data: bytes) -> tuple[bool, bool, bool, bool]:
-        """(prefix+tail, a start of the tail, tail+more, prefix+tail mid-overwrite)"""
+        """(prefix+tail, a start of the tail, tail+more, cut+tail bytes ending in the kept tail)"""
         tail, cut = entry['tail'], entry['cut']
         kept = max(len(tail), cut)
         exact = (data[cut:] == tail and len(data) == cut + len(tail) and
