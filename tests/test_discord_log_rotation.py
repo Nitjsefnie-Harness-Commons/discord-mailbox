@@ -1963,9 +1963,7 @@ def test_connector_named_fixed_claim_stage_collision_is_preserved(tmp):
             case.mkdir()
             path = case / f"{kind}.log"
             lock_root = case / "lock-root"
-            seed = m._ConnectorLogWriter(
-                path, max_bytes=max_bytes, backup_count=1,
-                lock_root=lock_root)
+            seed = m._ConnectorLogWriter(path, max_bytes=max_bytes, backup_count=1, lock_root=lock_root)
             if kind == "migrate":
                 path.write_bytes(b"history\n" * 8)
                 destination = seed._migration_manifest_path()
@@ -1985,9 +1983,7 @@ def test_connector_named_fixed_claim_stage_collision_is_preserved(tmp):
                 if kind == "key":
                     m._ConnectorLogWriter._publish_named_bytes(destination, b"K" * 32)
                 else:
-                    writer = m._ConnectorLogWriter(
-                        path, max_bytes=max_bytes, backup_count=1,
-                        lock_root=lock_root)
+                    writer = m._ConnectorLogWriter(path, max_bytes=max_bytes, backup_count=1, lock_root=lock_root)
                     if kind == "rotate":
                         writer.write("x")
             except (FileExistsError, RuntimeError):
@@ -2019,8 +2015,7 @@ def test_connector_named_fallback_preserves_foreign_canonical_claim(tmp):
     claim.write_bytes(record)
     original = claim.read_bytes()
     with _refuses("foreign canonical claim was adopted", FileExistsError):
-        m._ConnectorLogWriter._publish_named_bytes(
-            path, b"LOCAL-PAYLOAD", auth_key=b"A" * 32)
+        m._ConnectorLogWriter._publish_named_bytes(path, b"LOCAL-PAYLOAD", auth_key=b"A" * 32)
     assert claim.read_bytes() == original
     assert not path.exists()
 
@@ -2066,8 +2061,7 @@ def test_connector_named_fallback_reconciles_interrupted_fixed_claim_cleanup(tmp
             case.mkdir()
             path = case / f"{kind}.log"
             lock_root = case / "lock-root"
-            seed = m._ConnectorLogWriter(
-                path, max_bytes=max_bytes, backup_count=1, lock_root=lock_root)
+            seed = m._ConnectorLogWriter(path, max_bytes=max_bytes, backup_count=1, lock_root=lock_root)
             auth_key = seed._staging_key_bytes
             if kind == "key":
                 destination = seed._staging_key_path()
@@ -2080,8 +2074,7 @@ def test_connector_named_fallback_reconciles_interrupted_fixed_claim_cleanup(tmp
                 payload = b"rotation-journal"
             seed.close()
 
-            _temporary, _claim, _payload = m._ConnectorLogWriter._named_publish_paths(
-                destination)
+            _temporary, _claim, _payload = m._ConnectorLogWriter._named_publish_paths(destination)
             stage = m._ConnectorLogWriter._named_claim_staging_path(destination)
             proof = m._ConnectorLogWriter._named_claim_proof_path(destination)
 
@@ -2090,14 +2083,12 @@ def test_connector_named_fallback_reconciles_interrupted_fixed_claim_cleanup(tmp
             # between the two unlink operations.
             if destination.exists():
                 destination.unlink()
-            claim_bytes = m._ConnectorLogWriter._named_claim_record(
-                destination, payload, 0o600, auth_key=auth_key)
+            claim_bytes = m._ConnectorLogWriter._named_claim_record(destination, payload, 0o600, auth_key=auth_key)
             m._ConnectorLogWriter._create_named_claim_proof(proof, claim_bytes)
             os.link(proof, stage)
             stage.unlink()
             assert proof.exists()
-            m._ConnectorLogWriter._publish_named_bytes(
-                destination, payload, auth_key=auth_key)
+            m._ConnectorLogWriter._publish_named_bytes(destination, payload, auth_key=auth_key)
             assert destination.read_bytes() == payload
             assert not proof.exists() and not stage.exists()
 
@@ -2106,8 +2097,7 @@ def test_connector_named_fallback_reconciles_interrupted_fixed_claim_cleanup(tmp
             os.link(proof, stage)
             proof.unlink()
             assert stage.exists()
-            m._ConnectorLogWriter._publish_named_bytes(
-                destination, payload, auth_key=auth_key)
+            m._ConnectorLogWriter._publish_named_bytes(destination, payload, auth_key=auth_key)
             assert destination.read_bytes() == payload
             assert not proof.exists() and not stage.exists()
 
@@ -2121,8 +2111,7 @@ def test_connector_named_fallback_reconciles_interrupted_fixed_claim_cleanup(tmp
             before_stage = stage.read_bytes()
             before_proof = proof.read_bytes()
             try:
-                m._ConnectorLogWriter._publish_named_bytes(
-                    destination, payload, auth_key=auth_key)
+                m._ConnectorLogWriter._publish_named_bytes(destination, payload, auth_key=auth_key)
             except FileExistsError:
                 pass
             else:
@@ -2144,15 +2133,10 @@ def _foreign_named_claim_residue(mod, case, kind, with_stage,
         destination = lock_root / "connector-staging.key"
         payload = b"F" * mod._ConnectorLogWriter._STAGING_KEY_BYTES
     else:
-        seed = mod._ConnectorLogWriter(
-            path, max_bytes=16 if kind == "migrate" else 32,
-            backup_count=1, lock_root=lock_root)
-        destination = (seed._migration_manifest_path()
-                       if kind == "migrate"
-                       else seed._rotation_manifest_path())
+        seed = mod._ConnectorLogWriter(path, max_bytes=16 if kind == "migrate" else 32, backup_count=1, lock_root=lock_root)
+        destination = (seed._migration_manifest_path() if kind == "migrate" else seed._rotation_manifest_path())
         seed.close()
-        payload = (b"foreign-migration-journal"
-                   if kind == "migrate" else b"foreign-rotation-journal")
+        payload = (b"foreign-migration-journal" if kind == "migrate" else b"foreign-rotation-journal")
 
     proof = mod._ConnectorLogWriter._named_claim_proof_path(destination)
     stage = mod._ConnectorLogWriter._named_claim_staging_path(destination)
@@ -2195,13 +2179,10 @@ def test_connector_named_claim_direct_helper_rejects_forged_proof_shapes(tmp):
                     f"{int(canonical_present)}")
                 case.mkdir()
                 _path, _root, destination, proof, stage, _payload = \
-                    _foreign_named_claim_residue(
-                        m, case, kind, with_stage, canonical_present)
+                    _foreign_named_claim_residue(m, case, kind, with_stage, canonical_present)
                 proof_before = proof.read_bytes()
                 stage_before = stage.read_bytes() if stage.exists() else None
-                destination_before = (
-                    destination.read_bytes()
-                    if destination.exists() else None)
+                destination_before = (destination.read_bytes() if destination.exists() else None)
                 try:
                     m._ConnectorLogWriter._recover_named_claim(destination)
                 except FileExistsError:
@@ -2235,22 +2216,16 @@ def test_connector_named_claim_operations_preserve_forged_proof_shapes(tmp):
                         f"{int(canonical_present)}")
                     case.mkdir()
                     path, lock_root, destination, proof, stage, payload = \
-                        _foreign_named_claim_residue(
-                            m, case, kind, with_stage, canonical_present)
+                        _foreign_named_claim_residue(m, case, kind, with_stage, canonical_present)
                     proof_before = proof.read_bytes()
                     stage_before = stage.read_bytes() if stage.exists() else None
-                    destination_before = (
-                        destination.read_bytes()
-                        if destination.exists() else None)
+                    destination_before = (destination.read_bytes() if destination.exists() else None)
                     writer = None
                     try:
                         if kind == "key":
-                            m._ConnectorLogWriter._publish_named_bytes(
-                                destination, payload)
+                            m._ConnectorLogWriter._publish_named_bytes(destination, payload)
                         else:
-                            writer = m._ConnectorLogWriter(
-                                path, max_bytes=16 if kind == "migrate" else 32,
-                                backup_count=1, lock_root=lock_root)
+                            writer = m._ConnectorLogWriter(path, max_bytes=16 if kind == "migrate" else 32, backup_count=1, lock_root=lock_root)
                             if kind == "rotate":
                                 writer.write("x")
                     except (FileExistsError, RuntimeError):
