@@ -1,6 +1,6 @@
 {
   "trees": {
-    "tests/": 13347
+    "tests/": 13345
   },
   "schema_version": 1,
   "baseline": {
@@ -11,7 +11,7 @@
     "tests/test_discord_event_stream.py": 521,
     "tests/test_discord_extensions.py": 727,
     "tests/test_discord_extras.py": 532,
-    "tests/test_discord_log_rotation.py": 4317,
+    "tests/test_discord_log_rotation.py": 4295,
     "tests/test_discord_package_contract.py": 2036
   }
 }
