@@ -154,6 +154,37 @@ jobs:
           ln -sfn "$RUNNER_TEMP/portable-real" "$RUNNER_TEMP/portable-tmp"
           TMPDIR="$RUNNER_TEMP/portable-tmp" python -m pytest -n auto -rs tests/
 
+  floors:
+    # The jobs above install the runtime lock, which Dependabot keeps at the
+    # newest releases, so a discord.py or psutil floor in pyproject.toml that
+    # no longer works would pass them. This one runs every suite on those
+    # floors and the lowest Python pyproject.toml admits, installed from the
+    # lock in .github/floors/, which says why it sits there.
+    name: floors${{ needs.guard.outputs.skip-note }}
+    needs: guard
+    if: ${{ !cancelled() && needs.guard.outputs.skip-note == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install the lowest runtime dependencies and pytest
+        run: |
+          python -m pip install --require-hashes -r .github/floors/requirements-floors.txt
+          python -m pip install --require-hashes -r .github/workflows/requirements-test.txt
+
+      - name: Run every mailbox suite on the floors
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python -m pytest -n auto -rs tests/
+
   coverage:
     # A JOB of its own, not steps inside the matrix above: every leg would
     # measure the same code and report the same number. One run, on one
