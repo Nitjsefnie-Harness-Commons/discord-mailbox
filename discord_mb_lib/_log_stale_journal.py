@@ -1,6 +1,7 @@
 """Connector log journals no start can finish."""
 # pylint: disable=no-member
 import contextlib
+import hashlib
 import json
 import os
 import stat
@@ -102,11 +103,20 @@ class _StaleJournals:
                 expected_destination=destination, expected_nonce=manifest.get('transaction_nonce'), raw=self._read_rotation_bytes(fd, 0, opened.st_size))
         finally:
             os.close(fd)
-        old, spare = int(item['before_size']), max(int(item['before_size']), len(payload))
+        old, new = int(item['before_size']), len(payload)
+        spare, digest = max(old, new), hashlib.sha256()
         with self._path.open('rb') as file:
-            data = self._read_rotation_bytes(file.fileno(), 0, min(os.fstat(file.fileno()).st_size, spare + len(payload) + 1))
-        return payload.startswith(data) or spare < len(data) and payload.startswith(data[spare:]) and (
-            len(data) == spare + len(payload) or data[old:spare] == bytes(spare - old) and self._sha256_bytes(data[:old]) == item['before_sha256'])
+            fd, block = file.fileno(), 1 << 16
+            size = min(os.fstat(fd).st_size, spare + new + 1)
+            if payload.startswith(head := self._read_rotation_bytes(fd, 0, min(size, new + 1))):
+                return bool(head)  # emptied meanwhile
+            if not (spare < size and payload.startswith((rest := self._read_rotation_bytes(fd, old, size))[spare - old:])):
+                return False
+            if size == spare + new:
+                return True
+            for start in range(0, old, block):  # never read whole
+                digest.update(self._read_rotation_bytes(fd, start, min(start + block, old)))
+        return rest[:spare - old] == bytes(spare - old) and digest.hexdigest() == item['before_sha256']
 
     @staticmethod
     def _recorded(journal: Path) -> tuple:
