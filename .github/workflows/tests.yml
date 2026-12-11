@@ -7,8 +7,8 @@ name: tests
 # Windows-only and invisible to a Linux-only run. Running the suites free on
 # public runners across three OSes is the reason this repo is public.
 #
-# The suites are offline (no gateway, no network), so the only installs are
-# the runtime dependencies and pytest, from requirements-test.txt.
+# The suites are offline (no gateway, no network); each job installs only
+# hashed locks and this checkout's own package.
 
 on:
   push:
