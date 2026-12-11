@@ -5,11 +5,12 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, Callable, Container, Iterable
 
-from ._settings import setting
+from ._settings import renamed, setting
 
 MISS_REFRESH_INTERVAL = 15.0  # seconds a lookup miss reuses the last scan's map
 FALLBACK_PREFIX = 'user:'
-TRUSTED = 'DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS'
+TRUSTED = 'DISCORD_MAILBOX_DIRECTORY_TRUSTED_USER_IDS'
+OLD_TRUSTED = 'DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS'
 
 
 def is_user_id(name: Any) -> bool:
@@ -65,9 +66,9 @@ class _Directory:
 
     @staticmethod
     def trusted_authors(token_dir: Path, log: Callable[[str], None]) -> frozenset[int]:
-        """The bots whose token is in `token_dir`, and the ids TRUSTED lists."""
+        """The bots whose token is in `token_dir`, and the ids TRUSTED (else OLD_TRUSTED) lists."""
         try:
-            listed = parse_ids(TRUSTED, setting(TRUSTED))
+            listed = parse_ids(TRUSTED, renamed(setting, OLD_TRUSTED, new=TRUSTED))
         except ValueError as e:
             log(str(e))
             raise SystemExit(1) from e

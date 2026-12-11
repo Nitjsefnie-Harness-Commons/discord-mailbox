@@ -77,11 +77,11 @@ def test_the_trusted_authors_are_the_listed_ids_and_the_token_directorys_bots(tm
     for name, text in (("probe.token", _token(_b64(str(PROBE).encode()))), ("junk.token", junk),
                        ("other.txt", _token(_b64(str(MALLORY).encode())))):
         (d / name).write_text(text, encoding="utf-8")
-    try:
-        _directory.setting = {}.get
-        assert D.trusted_authors(d, logs.append) == {PROBE}
-        _directory.setting = {_directory.TRUSTED: f" {RAW}, 7,"}.get
-        assert D.trusted_authors(d / "none", logs.append) == {RAW, 7}
+    try:   # the new name wins over the old one, which is read when it is the only one set
+        for listed, root, want in (({}, d, {PROBE}), ({_directory.TRUSTED: f" {RAW}, 7,", _directory.OLD_TRUSTED: "5"}, d / "none", {RAW, 7}),
+                                   ({"DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS": str(RAW)}, d / "none", {RAW})):
+            _directory.setting = listed.get
+            assert D.trusted_authors(root, logs.append) == want, (listed, want)
     finally:
         _directory.setting = saved
     assert any("junk.token" in line for line in logs), logs
@@ -121,7 +121,7 @@ def test_every_read_binds_own_and_trusted_entries_however_old_and_a_newer_entry_
         await client.ask({**{k: _send(k) for k in ("probe", "helper", "plain", str(RAW), "²", "alice", "ann", "tom")}, "dm": _send("probe", dm=True),
                           "alice-dm": _send("alice", dm=True), "list": {"op": "list-agents"}, "register": {"op": "register", "body": "new profile"}})
 
-    client, log = _run(tmp, entries, script, env={"DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS": str(RAW)})
+    client, log = _run(tmp, entries, script, env={"DISCORD_MAILBOX_DIRECTORY_TRUSTED_USER_IDS": str(RAW)})
     r, mentioned = client.responses, sorted(s.split(" ", 1)[0] for s in client.bridge.sent)  # the watcher's order is free
     assert set(client.directory.reads) == {None}, client.directory.reads
     labels = [_inbox(tmp, i)["from"] for i in (101, 102, 103)]
