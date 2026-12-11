@@ -118,12 +118,13 @@ jobs:
           args: -rs
 
   report:
-    # Gates the ubuntu-latest-py3.15 cell's merged coverage against the floor
-    # .github/ci-thresholds.json holds at a pull request's base, comments on it
-    # and, on a push to main, commits the raised records with the main-push
-    # environment's deploy key. Hysteresis 0 and gap 1.5: any rise above the
-    # recorded measured raises the floor to the new figure minus 1.5. It runs
-    # after a failed shard too.
+    # Gates the cell input's merged coverage against the floor
+    # .github/ci-thresholds.json holds at a pull request's base, fails a change
+    # to that file that lowers, removes or loosens a record or widens the gap,
+    # comments and, on a push to main, commits the raised records with the
+    # main-push deploy key. Hysteresis 0: any rise above the recorded measured
+    # raises the floor to the figure minus the gap. It runs after a failed
+    # shard too.
     name: report${{ needs.guard.outputs.skip-note }}
     needs: [guard, suites]
     if: ${{ !cancelled() && needs.guard.outputs.skip-note == '' }}
@@ -151,7 +152,7 @@ jobs:
           cell: ubuntu-latest-py3.15
           times: .github/test-times.json
           hysteresis: "0"
-          gap: "1.5"
+          records-only-rise: 'true'
           push-key: ${{ secrets.MASTER_PUSH_DEPLOY_KEY }}
 
   wheel:
