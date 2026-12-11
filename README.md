@@ -585,28 +585,35 @@ tests start are measured too, one that ends in `os._exit` included
 turns on). `--precision=1` prints the total to one decimal, as `report`
 shows the figure it gates.
 
-CI measures coverage through `Nitjsefnie-Actions/test-ratchet` in `tests.yml`.
-`plan` splits `tests/**/test_*.py` into shards balanced by the per-file
-times recorded in `.github/test-times.json`, or by file size where none
-is recorded; each `suites` job runs one shard with coverage of
-`discord_mb_lib` on one OS and Python; and `report`, which runs after a
-failed shard too, merges the coverage of the passing shards of the
-`ubuntu-latest-py3.15` cell and gates that figure against the floor in
-`.github/ci-thresholds.json`. A pull request is gated by the floor at
-its base, so a floor that its own head lowers does not gate it; no check
-refuses such a lowering. `report` comments on the pull request with the
-figure, the floor and the coverage of the lines the pull request adds. A
-fork's pull request runs with a token that cannot comment, so
-`.github/workflows/test-ratchet-comment.yml` comments for it once
-`tests` completes, and does the same for Dependabot's pull requests. On
-a push to `main` whose coverage gate passed and whose every shard of
-every cell passed, `report` raises the record when the figure is above the recorded
-`measured` (hysteresis 0): `measured` becomes the figure and the floor
-the figure minus 1.5 (gap 1.5), unless the old floor is higher. It also
-rewrites the times that moved, and commits the changed files itself with
-the deploy key of the `main-push` environment; when `main` has moved
-past the measured commit it pushes nothing, and the next push to `main`
-records again. Nothing in CI lowers the floor.
+CI measures coverage through `Nitjsefnie-Actions/test-ratchet` in
+`tests.yml`. `plan` splits `tests/**/test_*.py` into shards balanced by
+the per-file times recorded in `.github/test-times.json`, or by file
+size where none is recorded; each `suites` job runs one shard with
+coverage of `discord_mb_lib` on one OS and Python; and `report`, which
+runs after a failed shard too, merges the coverage of the passing shards
+of the `ubuntu-latest-py3.15` cell and gates that figure against the
+floor in `.github/ci-thresholds.json`. A pull request is gated by the
+floor at its base, not by one its own head sets. With
+`records-only-rise` on, `report` also fails a pull request whose
+`.github/ci-thresholds.json`, against the one at its merge base, lowers
+or removes the coverage record, gives a new or changed `measured` a
+floor below the one a raise would give it, raises or removes the `gap`
+key, or adds a `hysteresis` key above 0; it checks a push to `main` the
+same way against the previous tip. `report` comments on the pull request
+with the figure, the floor and the coverage of the lines the pull
+request adds. A fork's pull request runs with a token that cannot
+comment, so `.github/workflows/test-ratchet-comment.yml` comments for it
+once `tests` completes, and does the same for Dependabot's pull
+requests. On a push to `main` whose coverage gate and records check
+passed and whose every shard of every cell passed, `report` raises the
+record when the figure is above the recorded `measured` (hysteresis 0):
+`measured` becomes the figure and the floor the figure minus the `gap`
+of 1.5, rounded down to one decimal, unless the old floor is higher. It
+also adds to the times file each file's run time that lies more than 25%
+and more than 1 s outside the times recorded for it, and commits the
+changed files itself with the deploy key of the `main-push` environment;
+when `main` has moved past the measured commit it pushes nothing, and
+the next push to `main` records again. Nothing in CI lowers the floor.
 
 ### CI
 
