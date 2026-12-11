@@ -1,8 +1,9 @@
 # The CI toolchain, each tool pinned so a release cannot turn CI red on an
 # unchanged commit: pycodestyle and pylint for lint.yml, pyright for
-# types.yml, coverage for the coverage job in tests.yml, diff-cover for
-# that job's patch-coverage report on pull requests, zizmor for
-# actionlint.yml, and pip-audit for audit.yml, which audits this lock too.
+# types.yml, zizmor for actionlint.yml, and pip-audit for audit.yml, which
+# audits this lock too. coverage is the README's local measurement: the
+# tests.yml suites measure through Nitjsefnie-Actions/test-ratchet, which
+# installs its own coverage pin.
 #
 # requirements-dev.txt is this file compiled with every transitive pin and
 # its hashes; CI installs it with --require-hashes. Regenerate it on Python
@@ -20,13 +21,13 @@
 # requirements-build.in is a pair of its own for that reason: it compiles
 # with --allow-unsafe to pin setuptools, which here would pin pip too.
 #
-# The suites' own lock is included: the coverage job, which runs pytest -n
-# auto, and the lint jobs, which read tests/, install this lock, not that one.
+# The suites' own lock is included: the lint jobs, which read tests/, install
+# this lock, not that one, and the README installs it for its local commands,
+# the suite and the coverage run among them.
 -r requirements-test.in
 pycodestyle==2.15.0
 pylint==4.1.5
 pyright==1.1.414
 coverage==7.18.0
-diff-cover==12.0.0
 zizmor==1.33.1
 pip-audit==2.10.1
