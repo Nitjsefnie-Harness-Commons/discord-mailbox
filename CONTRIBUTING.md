@@ -33,8 +33,9 @@ other type on such a scope.
 - `perf.yml` runs the Python that `perf-budget.json` records (3.15.2), since a
   callgrind count moves with the interpreter and the record changes only
   through the ratchet. The suite matrix in `tests.yml` sets up 3.14 and 3.15,
-  and its `floors` job sets up 3.14, the lowest `requires-python` admits,
-  since it runs on the lowest dependency releases `pyproject.toml` admits.
+  and the `floors` job of `tests.yml` sets up 3.14, the lowest
+  `requires-python` admits, since it runs on the lowest dependency releases
+  `pyproject.toml` admits.
   Every other job that sets up a Python, with `setup-python` or
   `dependency-audit`'s `python-version`, sets up 3.15. A job whose steps or
   actions call `python3`, such as `tag.yml`, `ci-gate.yml`,
