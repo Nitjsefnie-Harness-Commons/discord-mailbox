@@ -24,12 +24,13 @@ other type on such a scope.
 
 ## CI choices that differ from the other repositories
 
-- The coverage floor record keeps `gap` and has no `cell`, and
+- `tests.yml` runs test-ratchet's `report` with `hysteresis: "0"`, not the
+  action's default of 1.5, and `gap: "1.5"`: any rise above the recorded
+  `measured` raises the coverage floor, to the new figure minus 1.5. And
   `.github/perf-budget.json` keeps `counter: "callgrind Ir"`, a fractional
   `tolerance` and its `python` and `environment` objects:
-  `scripts/ci/coverage_floor.py` and `scripts/ci/perf_gate.py` read exactly
-  those keys and the README documents them. The shared key names arrive with
-  adopting test-ratchet (issue #176).
+  `scripts/ci/perf_gate.py` reads exactly those keys and the README documents
+  them.
 - `perf.yml` runs the Python that `perf-budget.json` records (3.15.2), since a
   callgrind count moves with the interpreter and the record changes only
   through the ratchet. The suite matrix in `tests.yml` sets up 3.14 and 3.15,
@@ -38,9 +39,11 @@ other type on such a scope.
   `pyproject.toml` admits. Every other job that sets up a Python, with
   `setup-python` or `dependency-audit`'s `python-version`, sets up 3.15. A job
   whose steps or actions call `python3`, such as `tag.yml`, `ci-gate.yml`,
-  `ci-gate-publish.yml`, `size-baseline.yml`, `secrets.yml` and the CodeQL
-  analysis, sets one up rather than use the one the runner image ships, which
-  changes with the image.
+  `ci-gate-publish.yml`, `size-baseline.yml`, `secrets.yml`, the CodeQL
+  analysis, and the `plan` and `report` jobs of `tests.yml` and the job of
+  `test-ratchet-comment.yml`, whose test-ratchet actions call it, sets one up
+  rather than use the one the runner image ships, which changes with the
+  image.
 - `release.yml` attaches no provenance attestation. Only its `publish` job
   holds a write token and it runs no third-party code; attesting needs
   `id-token: write`, `attestations: write` and a third-party action in

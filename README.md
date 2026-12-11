@@ -580,20 +580,38 @@ python3 -m coverage combine && python3 -m coverage report
 pytest as CI runs it, `-n auto` included — measuring a different
 execution shape than CI runs would report coverage for a program nobody
 executes. The pytest-xdist workers and the Python child processes the
-tests start are measured too (`patch = ["subprocess"]` in
-`pyproject.toml`). The floor is `.github/ci-thresholds.json`: a green
-push to `main` stages measured coverage minus the recorded gap when
-that is higher, and the floor rises through
-`.github/workflows/ratchet-push.yml`, which commits the raise when the
-run's records still merge onto `main` and otherwise leaves it to the
-next push to `main`. A pull request that lowers the floor fails, so
-nothing in CI lowers it.
+tests start are measured too, one that ends in `os._exit` included
+(`patch = ["subprocess", "_exit"]` in `pyproject.toml`, the patches CI
+turns on).
+
+CI measures coverage through `Nitjsefnie-Actions/test-ratchet` in `tests.yml`.
+`plan` splits `tests/**/test_*.py` into shards balanced by the per-file
+times recorded in `.github/test-times.json`, or by file size where none
+is recorded; each `suites` job runs one shard with coverage of
+`discord_mb_lib` on one OS and Python; and `report`, which runs after a
+failed shard too, merges the coverage of the passing shards of the
+`ubuntu-latest-py3.15` cell and gates that figure against the floor in
+`.github/ci-thresholds.json`. A pull request is gated by the floor at
+its base, so a floor that its own head lowers does not gate it; no check
+refuses such a lowering. `report` comments on the pull request with the
+figure, the floor and the coverage of the lines the pull request adds. A
+fork's pull request runs with a token that cannot comment, so
+`.github/workflows/test-ratchet-comment.yml` comments for it once
+`tests` completes, and does the same for Dependabot's pull requests. On
+a push to `main` whose coverage gate passed and whose every shard of
+every cell passed, `report` raises the record when the figure is above the recorded
+`measured` (hysteresis 0): `measured` becomes the figure and the floor
+the figure minus 1.5 (gap 1.5), unless the old floor is higher. It also
+rewrites the times that moved, and commits the changed files itself with
+the deploy key of the `main-push` environment; when `main` has moved
+past the measured commit it pushes nothing, and the next push to `main`
+records again. Nothing in CI lowers the floor.
 
 ### CI
 
 | Workflow | What it does |
 | --- | --- |
-| `tests` | `pytest -n auto` across 3 OSes × Python 3.14 and 3.15; again on Linux on the portable publication path (`portable`) and on Python 3.14 with the lowest discord.py and psutil `pyproject.toml` admits (`floors`); the built wheel installed and started (`wheel`); plus a single-run coverage job — the matrix would otherwise report the same coverage number once per leg. |
+| `tests` | `pytest -n auto` with coverage across 3 OSes × Python 3.14 and 3.15 through `Nitjsefnie-Actions/test-ratchet`: `plan` shards the suites, each `suites` job runs one shard on one OS and Python, and `report` gates one cell's coverage (see Coverage above); again on Linux on the portable publication path (`portable`) and on Python 3.14 with the lowest discord.py and psutil `pyproject.toml` admits (`floors`); the built wheel installed and started (`wheel`). |
 | `lint` / `types` | pylint + pycodestyle, and pyright. |
 | `codeql` | Security analysis of the Python package and the workflow files. Findings go to the Security tab, never the build. Weekly cron on top of push, because a query published today would otherwise only ever run against files touched after it shipped. |
 | `audit` | `Nitjsefnie-Actions/dependency-audit`: `pip-audit` over every hash-pinned manifest in `.github/workflows/`, each of which pins the full transitive tree; the floors lock in `.github/floors/` pins old releases on purpose, feeds only the `floors` job and is not audited. **Daily** cron: this answers "is a version we froze months ago still safe", and that answer changes with no commit here to hang it on. |
