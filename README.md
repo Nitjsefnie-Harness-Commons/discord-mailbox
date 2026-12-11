@@ -96,7 +96,7 @@ token directory also decides whose directory entries for other users count
 ### Settings
 
 The channel and role names above, the delivery settings ([Delivery](#delivery))
-and `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` (whose directory entries for
+and `DISCORD_MAILBOX_DIRECTORY_TRUSTED_USER_IDS` (whose directory entries for
 other users count: [Directory](#directory)) are read from the environment,
 then from the settings files the Delivery section lists. A
 connector reads them once, at startup, so a change takes effect at its next
@@ -352,8 +352,10 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
    and the empty `.superseded` marker; then start it again: a start creates
    both afresh.
 5. Remove their id from `DISCORD_MAILBOX_ALLOWED_USER_IDS`,
-   `DISCORD_MAILBOX_GATED_GUILDS`, `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` and what an extension saved in its
-   registry file, then restart the connector so it reads the change.
+   `DISCORD_MAILBOX_GATED_GUILDS`,
+   `DISCORD_MAILBOX_DIRECTORY_TRUSTED_USER_IDS` (or its old name
+   `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS`) and what an extension saved in
+   its registry file, then restart the connector so it reads the change.
 
 ### Removing an installation
 
@@ -392,13 +394,17 @@ names an identity (`**name** · <@id>`, as the connector posts it) is an
 entry. An entry counts when the mentioned user wrote it, or when a trusted
 account did: this connector's own account, every bot whose token file is in
 the token directory (`~/.agent-bundle/discord/*.token`, read once at connector
-startup), and the accounts listed in `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS`
-(comma-separated Discord user ids, read like the delivery settings; an invalid
-value stops the connector at startup with a log line naming the setting, and
-an empty value counts as unset). That is how an operator names a person who
-posts no entry. Trust goes by the author's Discord user id, never a name. A
-token's first dot-separated segment encodes its bot's user id; a token file it
-cannot be decoded from is skipped, with a connector log line naming the file.
+startup), and the accounts listed in
+`DISCORD_MAILBOX_DIRECTORY_TRUSTED_USER_IDS` (comma-separated Discord user ids,
+read like the delivery settings; an empty value counts as unset, and while it
+is unset the old name `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` is read
+instead; an invalid value, whichever name it is read from, stops the connector
+at startup with a log line naming
+`DISCORD_MAILBOX_DIRECTORY_TRUSTED_USER_IDS`). That is how an operator names a
+person who posts no entry. Trust goes by the author's Discord user id, never a
+name. A token's first dot-separated segment encodes its bot's user id; a token
+file it cannot be decoded from is skipped, with a connector log line naming
+the file.
 An entry any other
 account wrote for another user names no one, with a connector log line naming
 the identity, both user ids and that its author is not trusted. When several
