@@ -119,7 +119,7 @@ jobs:
 
   report:
     # Gates the ubuntu-latest-py3.15 cell's merged coverage against the floor
-    # in .github/ci-thresholds.json at the base, comments on the pull request
+    # .github/ci-thresholds.json holds at a pull request's base, comments on it
     # and, on a push to main, commits the raised records with the main-push
     # environment's deploy key. Hysteresis 0 and gap 1.5: any rise above the
     # recorded measured raises the floor to the new figure minus 1.5. It runs
