@@ -593,7 +593,9 @@ coverage of `discord_mb_lib` on one OS and Python; and `report`, which
 runs after a failed shard too, merges the coverage of the passing shards
 of the `ubuntu-latest-py3.15` cell and gates that figure against the
 floor in `.github/ci-thresholds.json`. A pull request is gated by the
-floor at its base, not by one its own head sets. With
+floor at its base or, where its own `.github/ci-thresholds.json` raises
+the floor above the one at its merge base, by the higher of its floor
+and the base's (`gate-raised-floors`). With
 `records-only-rise` on, `report` also fails a pull request whose
 `.github/ci-thresholds.json`, against the one at its merge base, lowers
 or removes the coverage record, gives a new or changed `measured` a

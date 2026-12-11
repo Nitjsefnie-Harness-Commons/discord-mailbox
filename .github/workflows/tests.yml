@@ -119,12 +119,12 @@ jobs:
 
   report:
     # Gates the cell input's merged coverage against the floor
-    # .github/ci-thresholds.json holds at a pull request's base, fails a change
-    # to that file that lowers, removes or loosens a record or widens the gap,
-    # comments and, on a push to main, commits the raised records with the
-    # main-push deploy key. Hysteresis 0: any rise above the recorded measured
-    # raises the floor to the figure minus the gap. It runs after a failed
-    # shard too.
+    # .github/ci-thresholds.json holds at a pull request's base, or a higher
+    # one its head sets; fails a change to it that lowers, removes or loosens
+    # a record or widens the gap; comments; on a push to main, commits raised
+    # records with the main-push deploy key. Any rise above the recorded
+    # measured raises the floor to the figure minus the gap. It runs after a
+    # failed shard too.
     name: report${{ needs.guard.outputs.skip-note }}
     needs: [guard, suites]
     if: ${{ !cancelled() && needs.guard.outputs.skip-note == '' }}
@@ -153,6 +153,7 @@ jobs:
           times: .github/test-times.json
           hysteresis: "0"
           records-only-rise: 'true'
+          gate-raised-floors: 'true'
           push-key: ${{ secrets.MASTER_PUSH_DEPLOY_KEY }}
 
   wheel:
