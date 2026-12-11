@@ -133,8 +133,7 @@ def test_the_connector_runs_only_what_it_claimed_and_clears_every_claim(tmp):
     assert responses["a"]["ok"] and not responses["c"]["ok"] and "b" not in responses, responses
     assert world.bridge.calls == [], "the withdrawn request ran"
     assert not any(in_dir.iterdir()), list(in_dir.iterdir())
-    if _util.POSIX_MODES:       # every answer the connector wrote is private
-        assert {p.stat().st_mode & 0o777 for p in out_dir.iterdir()} == {0o600}, list(out_dir.iterdir())
+    assert not _util.POSIX_MODES or {p.stat().st_mode & 0o777 for p in out_dir.iterdir()} == {0o600}, list(out_dir.iterdir())  # every answer the connector wrote is private
 
 
 def test_a_request_carrying_its_arguments_is_private(tmp):
