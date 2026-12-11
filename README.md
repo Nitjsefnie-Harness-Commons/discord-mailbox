@@ -37,8 +37,8 @@ Each permission, by its discord.py name, with every operation that needs it:
 | Permission | Needed for |
 | --- | --- |
 | `view_channel` | every channel the bot reads or writes |
-| `read_message_history` | every read of messages already in a channel: the directory, credentials and attachments channel reads, `conversation`, `move`, `forum list --archived`, `pins list` and `context`; every command that names a message by id (`pins pin` and `unpin`, `message edit`, `delete`, `reactions`, `react` and `unreact`, `attachments download`, `send --reply-to`); the ✅ receipt; and, for each delivered message, its channel's pins, its forum's pinned posts and the messages it links to or replies to |
-| `send_messages` | `send`, `register` and the directory entry the connector posts at startup, `creds add`, `attachments upload`, `forum create`, `move`, and `thread unarchive` of a thread that is not locked |
+| `read_message_history` | every read of messages already in a channel: the directory and attachments channel reads, `conversation`, `move`, `forum list --archived`, `pins list` and `context`; every command that names a message by id (`pins pin` and `unpin`, `message edit`, `delete`, `reactions`, `react` and `unreact`, `attachments download`, `send --reply-to`); the ✅ receipt; and, for each delivered message, its channel's pins, its forum's pinned posts and the messages it links to or replies to |
+| `send_messages` | `send`, `register` and the directory entry the connector posts at startup, `attachments upload`, `forum create`, `move`, and `thread unarchive` of a thread that is not locked |
 | `send_messages_in_threads` | `send`, `attachments upload` and `move` into a thread or forum post, including the post a `move` into a forum creates |
 | `attach_files` | `send --attach`, `attachments upload`, and `move` of a message with attachments |
 | `add_reactions` | the ✅ receipt and `message react`, when nobody has reacted to the message with that emoji yet |
@@ -70,7 +70,6 @@ mentionable or the bot has `mention_everyone`.
 | Bridge text channel, the default for `send`, `conversation`, `topic` and `pins` | `agents` | `DISCORD_MAILBOX_DISCORD_MB_BRIDGE_CHANNEL` | no |
 | Directory text channel ([Directory](#directory)) | `agent-directory` | `DISCORD_MAILBOX_DISCORD_MB_DIRECTORY_CHANNEL` | no |
 | Attachments text channel | `attachments` | `DISCORD_MAILBOX_DISCORD_MB_ATTACHMENTS_CHANNEL` | yes |
-| Credentials text channel ([Credentials](#credentials)) | `credentials` | `DISCORD_MAILBOX_DISCORD_MB_CREDENTIALS_CHANNEL` | no |
 | Broadcast role, mentioned by a `send` to `all` | `Claude Agents` | `DISCORD_MAILBOX_DISCORD_MB_BROADCAST_ROLE` | no |
 | Category `setup` puts the attachments channel in | `Meta` | `DISCORD_MAILBOX_DISCORD_MB_META_CATEGORY` | no |
 
@@ -91,17 +90,15 @@ connector looks for its token, the token file
 `~/.agent-bundle/discord/<identity>.token` last. `DISCORD_MAILBOX_DISCORD_TOKEN` is read from
 the environment only, never from the settings files. Keep a token file
 readable only by the user that runs the connector (mode 0600 on POSIX). The
-token directory also decides whose credentials entries are trusted
-([Credentials](#credentials)) and whose directory entries for other users
-count ([Directory](#directory)).
+token directory also decides whose directory entries for other users count
+([Directory](#directory)).
 
 ### Settings
 
 The channel and role names above, the delivery settings ([Delivery](#delivery))
-and `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` (whose credentials entries are
-trusted and whose directory entries for other users count:
-[Credentials](#credentials), [Directory](#directory)) are read from the
-environment, then from the settings files the Delivery section lists. A
+and `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` (whose directory entries for
+other users count: [Directory](#directory)) are read from the environment,
+then from the settings files the Delivery section lists. A
 connector reads them once, at startup, so a change takes effect at its next
 start.
 
@@ -277,7 +274,7 @@ cleans that directory on a host also removes what the product keeps there.
 | Inbox records ([Local records](#local-records)) | `<temp>/discord-mailbox/<identity>/inbox/` | each delivered message: body, attachment names and URLs, author id, username, display name, roles and label, channel and server names, and the pinned, replied-to, linked and forwarded messages around it | personal data | the message, its channel or its thread is deleted on Discord while a connector runs, with the exceptions [Local records](#local-records) lists, or `erase` removes it; never pruned by age |
 | Message and pin caches ([Local records](#local-records)) | `<temp>/discord-mailbox/messages/` and `pins/`, shared by every identity | each message fetched, sent, listed or pinned: body, author id and label, attachments | personal data | as inbox records |
 | Outbox | `<temp>/discord-mailbox/<identity>/outbox/` | each queued `send`: recipient, subject, body | personal data | the connector sends it or gives up on it; while no connector runs, it waits |
-| Control requests and answers ([Local records](#local-records)) | `inbox-metadata/` and `outbox-metadata/` beside the inbox | each request's arguments (a `creds add` password) and the connector's answer (`creds get` and `creds list` passwords, `conversation` messages) | secrets, personal data | a request until a connector takes it or its CLI withdraws it at its timeout; a CLI that is interrupted leaves it for the next connector to take; an answer until its CLI reads it or, while a connector runs, 15 minutes |
+| Control requests and answers ([Local records](#local-records)) | `inbox-metadata/` and `outbox-metadata/` beside the inbox | each request's arguments and the connector's answer (`conversation` messages, for example) | personal data | a request until a connector takes it or its CLI withdraws it at its timeout; a CLI that is interrupted leaves it for the next connector to take; an answer until its CLI reads it or, while a connector runs, 15 minutes |
 | Event stream | `<temp>/discord-mailbox/<identity>/events.<generation>.jsonl` | the connector's stdout events, which `leech` follows: each delivered message's sender label, user id, subject and record path | personal data | the active 2 MiB segment and the two before it; each connector start deletes its predecessor's |
 | Connector log | `<temp>/discord-mailbox/<identity>/connector.log`, or the `--log` path, and its backups `.1` to `.3`; a missing log file the connector creates readable and writable only by the user that runs it (mode 0600 on POSIX) | the connector's log lines and discord.py's, including the user and message ids of refused deliveries, the first 60 characters of each message the member gate refuses, and the user ids and names of directory entries it ignores | personal data (user ids, message text) | 10 MiB per file, the active file and three backups |
 | Leech log | `<temp>/discord-mailbox/<identity>/leech.log` and `leech.log.1` | each leech's status lines | none | 2 MiB per file, the active file and one backup |
@@ -294,7 +291,6 @@ On Discord, the product writes:
 | What | Where | Contents | Sensitivity | Written | Kept until |
 | --- | --- | --- | --- | --- | --- |
 | Directory entry ([Directory](#directory)) | directory channel | `**<identity>** · <@bot user id>`, then the host's `sys.platform`, the Python version and the local start time; `register` replaces all of it after the first line | host details | at connector startup when the bot has no entry about itself there; by `register` | deleted |
-| Credentials entries ([Credentials](#credentials)) | credentials channel | domain, login and password, in plain text | secrets | by `creds add` | deleted |
 | Receipts ([Delivery](#delivery)) | each delivered message | a ✅ reaction | none | at each delivery | the message is deleted or `message unreact` removes it |
 | Usage board and lease ([Settings](#settings)) | voice channel names in a server with a usage board | usage figures; `claim · <identity>@<host> · <HH:MM>Z` | host name | when a figure or the lease changes, at most once per 5-minute period | the next rename, or the channel is deleted |
 | Presence | the bot's status | the text the installed status plugin sets | what the plugin shows | while the plugin runs | the plugin is removed or fails; after its `run()` returns, the last text stays until the connector stops |
@@ -316,20 +312,12 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
    - Directory entries: the `list-agents <identity> --json` entries whose
      `author_id` is their id, and those other accounts wrote whose `user_id`
      is their id.
-   - Credentials entries: the `creds <identity> list --json` entries whose
-     `author_id` is their id. With `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS`
-     set that list holds only trusted authors' entries
-     ([Credentials](#credentials)); find the others with
-     `conversation <identity> 100 --channel <credentials channel id> --json`,
-     which lists a channel's messages, 100 a page (`--before` pages back),
-     each with its `from_user_id`.
-     `topic <identity> get --channel credentials --json` prints that
-     channel's id as `channel_id`.
-   - Their DMs with the bot: `conversation <identity> 100 --dm <user id> --json`.
+   - Their DMs with the bot: `conversation <identity> 100 --dm <user id> --json`,
+     100 messages a page (`--before` pages back).
 
    Each carries its `msg_id`: delete it with
    `discord-mb message <identity> delete <msg_id> --channel <channel>`
-   (`directory`, `credentials` or a channel id; for a DM, the `channel_id` in
+   (`directory` or a channel id; for a DM, the `channel_id` in
    that message's `conversation --dm` record, since the user's id is not a
    channel id). Deleting another account's message in a server channel needs
    `manage_messages` ([Bot](#bot)); Discord grants that permission in server
@@ -371,7 +359,7 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
 
 1. While the connectors still run, delete on Discord what the product created:
    each bot's directory entry (`list-agents <identity> --json` entries whose
-   `author_id` is the bot), the credentials entries, and the messages, forum
+   `author_id` is the bot), and the messages, forum
    posts, channels and emoji the agents made, with `message delete`,
    `forum delete`, `channels delete` and `emoji delete`. When nothing else uses
    them, delete the channels `setup` created and those you created for the bot,
@@ -403,9 +391,15 @@ Each unpinned message in the directory channel that mentions a user and
 names an identity (`**name** · <@id>`, as the connector posts it) is an
 entry. An entry counts when the mentioned user wrote it, or when a trusted
 account did: this connector's own account, every bot whose token file is in
-the token directory, and the accounts listed in
-`DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` ([Credentials](#credentials)). That
-is how an operator names a person who posts no entry. An entry any other
+the token directory (`~/.agent-bundle/discord/*.token`, read once at connector
+startup), and the accounts listed in `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS`
+(comma-separated Discord user ids, read like the delivery settings; an invalid
+value stops the connector at startup with a log line naming the setting, and
+an empty value counts as unset). That is how an operator names a person who
+posts no entry. Trust goes by the author's Discord user id, never a name. A
+token's first dot-separated segment encodes its bot's user id; a token file it
+cannot be decoded from is skipped, with a connector log line naming the file.
+An entry any other
 account wrote for another user names no one, with a connector log line naming
 the identity, both user ids and that its author is not trusted. When several
 entries that count name one identity, the oldest keeps the name, whoever
@@ -437,7 +431,7 @@ read of the directory, taken before the message's context is resolved.
 "Registered" means "holds a directory name", not "verified": the directory
 accepts any account's own entry, and a trusted account's entry for any user,
 so check `from_user_id` where who is asking matters. The `conversation`,
-`attachments list`, `pins list`, `creds list`, `creds get` and `move`
+`attachments list`, `pins list` and `move`
 answers, cached messages and the pins in an inbox record use the same label.
 
 Every read sees the whole channel, however old the entry. `register` edits
@@ -478,39 +472,6 @@ attachments are still saved; with nothing saved the CLI exits 2. A file
 already at the target is overwritten. A `--rename` name applies only to a
 message with one attachment and is used as given, without this reduction.
 
-## Credentials
-
-A message in the credentials channel holding exactly three fenced code
-blocks (domain, login, password) is an entry, as `creds add` posts it.
-`creds list`, `creds get` and `creds add` read the whole channel, however
-old the entry.
-
-Whether an entry counts is decided by its author's Discord user id; names,
-display names and directory entries play no part. The trusted authors are
-this connector's own account, every bot whose token file is in the token
-directory (`~/.agent-bundle/discord/*.token`, read once at connector
-startup), and the accounts listed in `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS`
-(comma-separated Discord user ids, read like the delivery settings; an
-invalid value stops the connector at startup with a log line naming the
-setting; an empty value counts as unset, so filtering with only this
-connector's account and the bots trusted needs at least one listed id).
-A token's first dot-separated segment encodes its bot's user id; a token
-file it cannot be decoded from is skipped, with a connector log line
-naming the file. The same trusted authors, with the setting set or unset,
-decide whose directory entries for other users count
-([Directory](#directory)).
-
-Each entry carries `author_id` (the Discord id, as a string) and `trusted`.
-With the setting set, `creds list` and `creds get` answer only trusted
-entries plus `skipped_untrusted`, the number of other entries that matched,
-and `creds add` without `--upsert` counts only trusted entries as existing.
-With it unset, they answer every entry and `creds add` counts every entry.
-Whenever an untrusted entry is skipped or answered, the answer carries a
-`warning`, which the CLI prints to stderr as `warning: ...`, so `--json`
-output stays a list of entries. The text output of `creds list` and
-`creds get` shows each entry's author as `(by <label> user <author_id> ...)`
-and adds `UNTRUSTED` after the id of an untrusted one.
-
 ## Extensions
 
 On POSIX, `extension <identity> set` and the connector's startup reload of the
@@ -529,11 +490,6 @@ Another local user can read a running process's command line (on Linux,
 from `/proc/<pid>/cmdline` unless `/proc` is mounted with `hidepid`), so every
 secret has a source that keeps it off the command line:
 
-- `creds <identity> add <domain> <login>` takes the password from stdin with
-  `--password-stdin` (one trailing newline is dropped, nothing else). With
-  neither the password argument nor `--password-stdin`, it prompts without
-  echo when stdin is a terminal, and otherwise exits 1 with an error naming
-  both. Giving both is an error, and so is an empty password from any source.
 - `setup --token-file PATH` and `connector --token-file PATH` read the bot
   token from a file, without its surrounding whitespace or a UTF-8 byte-order
   mark. A file that cannot be read or holds only whitespace exits 1 with an
@@ -542,9 +498,8 @@ secret has a source that keeps it off the command line:
   `DISCORD_MAILBOX_DISCORD_TOKEN`, then `~/.agent-bundle/discord/<identity>.token`; `setup`
   takes the first of `--token`, `--token-file`, `DISCORD_MAILBOX_DISCORD_TOKEN`.
 
-`--token` and the password argument still work, and each prints a one-line
-`warning:` on stderr. The warning never goes to stdout, which carries the
-connector's event stream.
+`--token` still works, and prints a one-line `warning:` on stderr. The
+warning never goes to stdout, which carries the connector's event stream.
 
 ## Development
 

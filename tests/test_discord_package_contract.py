@@ -25,7 +25,7 @@ import _util
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
 
 EXPECTED_COMMANDS = {
-    "send", "attachments", "creds", "conversation", "register",
+    "send", "attachments", "conversation", "register",
     "list-agents", "topic", "pins", "context", "forum", "move",
     "message", "thread", "emoji", "servers", "channels",
     "status-plugin", "extension", "setup", "connector", "leech", "erase",

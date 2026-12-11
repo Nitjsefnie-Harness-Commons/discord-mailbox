@@ -133,22 +133,23 @@ def test_the_connector_runs_only_what_it_claimed_and_clears_every_claim(tmp):
     assert responses["a"]["ok"] and not responses["c"]["ok"] and "b" not in responses, responses
     assert world.bridge.calls == [], "the withdrawn request ran"
     assert not any(in_dir.iterdir()), list(in_dir.iterdir())
+    if _util.POSIX_MODES:       # every answer the connector wrote is private
+        assert {p.stat().st_mode & 0o777 for p in out_dir.iterdir()} == {0o600}, list(out_dir.iterdir())
 
 
-def test_a_creds_add_request_carrying_a_password_is_private(tmp):
-    password, seen = "pw" + secrets.token_urlsafe(8), []
+def test_a_request_carrying_its_arguments_is_private(tmp):
+    body, seen = "body " + secrets.token_urlsafe(8), []
 
     def answer(in_dir, out_dir):
         for p in in_dir.glob("*.json"):
             seen.append((p.read_text(encoding="utf-8"), p.stat().st_mode & 0o777))
-            (out_dir / p.name).write_text(json.dumps({"ok": True, "action": "added"}), encoding="utf-8")
+            (out_dir / p.name).write_text(json.dumps({"ok": True, "action": "edited"}), encoding="utf-8")
 
-    args = types.SimpleNamespace(creds_action="add", identity="me", domain="a.example", login="login", password=password, upsert=False, timeout=3.5)
     with _cli_side(tmp, answer), contextlib.redirect_stdout(io.StringIO()):
-        core.creds_cli(args)
-    assert len(seen) == 1 and password in seen[0][0], seen
+        core.register_cli("me", body, timeout=3.5)
+    assert len(seen) == 1 and body in seen[0][0], seen
     request = json.loads(seen[0][0])    # it carries its creation time and its wait
-    assert (request["op"], request["timeout"], abs(request["created"] - time.time()) < 60) == ("creds-add", 3.5, True), request
+    assert (request["op"], request["timeout"], abs(request["created"] - time.time()) < 60) == ("register", 3.5, True), request
     if _util.POSIX_MODES:
         assert seen[0][1] == 0o600, oct(seen[0][1])
 

@@ -1,15 +1,39 @@
-"""Who holds which agent-directory name, and when to rescan the channel."""
+"""Who holds which agent-directory name, who may name another user, and when to rescan the channel."""
+import base64
 import re
+from pathlib import Path
 from time import monotonic
 from typing import Any, Callable, Container, Iterable
 
+from ._settings import setting
+
 MISS_REFRESH_INTERVAL = 15.0  # seconds a lookup miss reuses the last scan's map
 FALLBACK_PREFIX = 'user:'
+TRUSTED = 'DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS'
 
 
 def is_user_id(name: Any) -> bool:
     text = str(name)
     return text.isascii() and text.isdigit()
+
+
+def parse_ids(name: str, raw: str | None) -> frozenset[int]:
+    if raw is None:
+        return frozenset()
+    ids = [item.strip() for item in raw.split(',') if item.strip()]
+    if not ids or not all(re.fullmatch('[0-9]+', item) for item in ids):
+        raise ValueError(f'{name}={raw!r}: expected comma-separated Discord ids')
+    return frozenset(int(item) for item in ids)
+
+
+def token_user_id(path: Path) -> int | None:
+    """A token's first dot-separated segment is its bot's user id in base64."""
+    try:
+        head = path.read_text(encoding='utf-8').strip().split('.', 1)[0]
+        raw = base64.b64decode(head + '=' * (-len(head) % 4), validate=True)
+        return int(raw) if re.fullmatch(rb'[0-9]+', raw) else None
+    except (OSError, ValueError):
+        return None
 
 
 class _Directory:
@@ -38,6 +62,23 @@ class _Directory:
     @classmethod
     def label_of(cls, identity_map: dict[str, int], user: Any) -> str:
         return cls.label_for(cls.names_held(identity_map, user.id), user)
+
+    @staticmethod
+    def trusted_authors(token_dir: Path, log: Callable[[str], None]) -> frozenset[int]:
+        """The bots whose token is in `token_dir`, and the ids TRUSTED lists."""
+        try:
+            listed = parse_ids(TRUSTED, setting(TRUSTED))
+        except ValueError as e:
+            log(str(e))
+            raise SystemExit(1) from e
+        bots = set()
+        for path in sorted(token_dir.glob('*.token')):
+            uid = token_user_id(path)
+            if uid is None:
+                log(f'directory: {path.name} names no bot user id; its entries for other users are not trusted')
+            else:
+                bots.add(uid)
+        return listed | frozenset(bots)
 
     def bind_names(self, entries: Iterable[tuple[str, int, int]], trusted: Container[int]) -> dict[str, int]:
         """(name, mentioned id, author id), oldest first -> {name: id}.

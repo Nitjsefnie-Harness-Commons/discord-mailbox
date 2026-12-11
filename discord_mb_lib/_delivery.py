@@ -6,7 +6,7 @@ import re
 import time
 from typing import Any, Callable
 
-from ._directory import _Directory
+from ._directory import _Directory, parse_ids
 from ._settings import setting
 
 USERS = 'DISCORD_MAILBOX_ALLOWED_USER_IDS'
@@ -34,15 +34,6 @@ def train_of(channel_id: int, content: str | None) -> tuple[TrainKey, int] | Non
     if m is None:
         return None
     return (channel_id, m.group(1), m.group(2)), int(m.group(3) or 1)
-
-
-def parse_ids(name: str, raw: str | None) -> frozenset[int]:
-    if raw is None:
-        return frozenset()
-    ids = [item.strip() for item in raw.split(',') if item.strip()]
-    if not ids or not all(re.fullmatch('[0-9]+', item) for item in ids):
-        raise ValueError(f'{name}={raw!r}: expected comma-separated Discord ids')
-    return frozenset(int(item) for item in ids)
 
 
 def parse_rate(name: str, raw: str | None) -> tuple[int, int] | None:
@@ -115,7 +106,7 @@ class _DeliveryGates:
         if await self._gated_member(msg, client, now):
             try:
                 await msg.add_reaction(REFUSED_EMOJI)
-            except Exception as e:  # pylint: disable=broad-exception-caught
+            except Exception as e:
                 self._log(f'react failed on {msg.id}: {e}')
             return True
         return self._spends(msg, now)
@@ -175,7 +166,7 @@ class _DeliveryGates:
                     raise LookupError('the bot is not in that guild')
                 await asyncio.wait_for(guild.fetch_member(user_id), LOOKUP_TIMEOUT)
                 member = True
-            except Exception as e:  # pylint: disable=broad-exception-caught
+            except Exception as e:
                 if getattr(e, 'status', None) != 404:  # discord.NotFound: not a member
                     self._log(f'member gate: lookup of user {user_id} in guild {guild_id} failed '
                               f'({type(e).__name__}: {e}); not judged by that guild')
