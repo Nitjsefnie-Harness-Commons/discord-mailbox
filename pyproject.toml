@@ -42,5 +42,6 @@ pythonpath = [".", "tests"]
 addopts = "--no-fold-skipped"
 
 [tool.coverage.run]
-# Also measure the Python child processes the suites start.
-patch = ["subprocess"]
+# Also measure the Python child processes the suites start, one that ends in
+# os._exit too, as test-ratchet's run does in CI.
+patch = ["subprocess", "_exit"]
