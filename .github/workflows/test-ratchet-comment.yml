@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-      - uses: Nitjsefnie-Actions/test-ratchet/report@ad6505d6da67b129dddbecb326f03d19e834c74c # v1.0.0
+      - uses: Nitjsefnie-Actions/test-ratchet/report@ad9a454a21ff400a876589fab123435436ae2cc0 # v2.5.3
         with:
           github-token: ${{ github.token }}
           cell: ubuntu-latest-py3.15
