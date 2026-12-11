@@ -21,7 +21,6 @@ from .storage import *
 from .core import _ExtensionContext
 from .storage import (_ConnectorLogWriter, _ConnectorOwnership, _ConnectorOwnershipError, _EventStreamReader,
                       _EventStreamWriter, _LeechLogWriter, _OwnershipAccessError, _OwnershipContendedError, _OwnershipLockRootError)
-from ._creds import _CredsTrust
 from ._delivery import _DeliveryGates
 from ._directory import _Directory
 from ._dm import _open_dm_channel, _resolve_dm_user_id
@@ -351,7 +350,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             raise SystemExit(1)
         log(f'identity flavor: {flavor}')
         gates = _DeliveryGates.from_settings(log)
-        creds_trust = _CredsTrust.from_settings(TOKEN_DIR, log)
+        trusted = _Directory.trusted_authors(TOKEN_DIR, log)
         directory = _Directory(log)
 
         if claude_pid is None:
@@ -431,7 +430,6 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             'bridge': BRIDGE_CHANNEL_NAME,
             'directory': DIRECTORY_CHANNEL_NAME,
             'attachments': ATTACHMENTS_CHANNEL_NAME,
-            'credentials': CREDS_CHANNEL_NAME,
         }
         for key, name in names.items():
             state['channels'][key] = discord.utils.get(guild.text_channels, name=name)
@@ -543,15 +541,6 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                 resp['ok'] = True
             elif op == 'attachment-download':
                 resp.update(await op_attachment_download(req.get('msg_id', ''), dest_dir=req.get('dest_dir', ''), rename=req.get('rename'), channel_ref=req.get('channel')))
-                resp['ok'] = True
-            elif op == 'creds-list':
-                resp.update(await op_creds_list())
-                resp['ok'] = True
-            elif op == 'creds-get':
-                resp.update(await op_creds_get(req.get('domain', ''), login=req.get('login')))
-                resp['ok'] = True
-            elif op == 'creds-add':
-                resp.update(await op_creds_add(req.get('domain', ''), req.get('login', ''), req.get('password', ''), upsert=bool(req.get('upsert'))))
                 resp['ok'] = True
             elif op == 'conversation':
                 dm_user = req.get('dm_user')
@@ -702,7 +691,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
 
         Default target is #attachments (binary side-channel on the main server).
         Pass channel_ref — a numeric channel id (any server the bot is in) or a
-        connector-known name (bridge/attachments/credentials/directory) — to post
+        connector-known name (bridge/attachments/directory) — to post
         the file into another channel instead, e.g. the channel a tracked task
         was assigned in so the deliverable lands where the task lives.'''
         all_paths = [str(a) for a in (paths or ([path] if path else []))]
@@ -800,59 +789,6 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         if not msg.attachments:
             return {'saved': [], 'skipped': [], 'reason': 'message has no attachments'}
         return await _attachments.save_all(msg.attachments, Path(dest_dir), rename)
-
-    async def _fetch_creds():
-        channel = ch('credentials')
-        if channel is None:
-            raise RuntimeError(f'credentials channel #{CREDS_CHANNEL_NAME} not resolved')
-        entries, trusted = [], creds_trust.ids(client.user and client.user.id)
-        async for m in channel.history(limit=None):
-            parsed = _CredsTrust.parse_entry(m.content)
-            if parsed is None:
-                continue
-            parsed['msg_id'] = str(m.id)
-            parsed['author'] = _Directory.label_of(state['identity_map'], m.author)
-            parsed['author_id'], parsed['trusted'] = str(m.author.id), m.author.id in trusted
-            parsed['created'] = m.created_at.isoformat()
-            entries.append(parsed)
-        # newest-first from history; reverse for chronological
-        entries.reverse()
-        return entries
-
-    async def op_creds_list():
-        return creds_trust.answer(await _fetch_creds())
-
-    async def op_creds_get(domain, login=None):
-        'Entries for a domain, optionally filtered by login, in the shape creds_trust.answer gives.'
-        if not domain:
-            raise ValueError('domain required')
-        domain_lc = domain.strip().lower()
-        login_lc = login.strip().lower() if login else None
-        entries = await _fetch_creds()
-        matches = [
-            e for e in entries
-            if e['domain'].lower() == domain_lc
-            and (login_lc is None or e['login'].lower() == login_lc)
-        ]
-        return creds_trust.answer(matches)
-
-    async def op_creds_add(domain, login, password, upsert=False):
-        if not (domain and login and password):
-            raise ValueError('domain, login, password all required')
-        channel = ch('credentials')
-        if channel is None:
-            raise RuntimeError(f'credentials channel #{CREDS_CHANNEL_NAME} not resolved')
-        # Dedup on (domain, login) pair — a single platform can have many logins.
-        existing = (await op_creds_get(domain, login=login))['entries']
-        if existing and not upsert:
-            return {
-                'action': 'skipped',
-                'reason': 'already exists (same domain + login)',
-                'existing_msg_ids': [e['msg_id'] for e in existing],
-            }
-        content = CREDS_TEMPLATE.format(domain=domain.strip(), login=login.strip(), password=password.strip())
-        msg = await channel.send(content, allowed_mentions=discord.AllowedMentions.none())
-        return {'action': 'added', 'msg_id': str(msg.id)}
 
     async def op_conversation(limit, channel_id=None, before_id=None, after_id=None, dm_user=None):
         'Fetch messages from any channel (or, with dm_user, the DM with that user). Defaults to #agents. Supports cursor (before/after); --grep is applied by the CLI.'
@@ -962,7 +898,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         # -> Any: callers duck-type the result (send/pins/edit/fetch_message)
         # behind hasattr/isinstance guards; the concrete channel class varies.
         '''Resolve a channel from a numeric id, a connector-known name
-        (bridge / attachments / credentials / directory), or fall back to
+        (bridge / attachments / directory), or fall back to
         default_key when the ref is empty/None.'''
         if channel_ref is None or str(channel_ref).strip() == '':
             channel = ch(default_key)
@@ -2501,7 +2437,8 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             log(f'refresh_directory failed: {e}')
             return
         directory.scan_completed()
-        new_map = directory.bind_names(reversed(entries), creds_trust.ids(self_user_id))  # history is newest-first
+        own = () if self_user_id is None else (self_user_id,)
+        new_map = directory.bind_names(reversed(entries), trusted.union(own))  # history is newest-first
         state['identity_map'] = new_map
         state['self_has_entry'] = any(author == uid == self_user_id for _, uid, author in entries)
         if new_map:
@@ -2826,7 +2763,6 @@ def connector_main(identity, claude_pid=None, token=None, log_path=None,
 
 __all__ = [
     'ConnectorApp',
-    '_CredsTrust',
     '_DeliveryGates',
     '_Directory',
     '_attachments',

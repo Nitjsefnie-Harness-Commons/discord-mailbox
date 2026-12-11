@@ -1,6 +1,6 @@
-"""Secrets off the command line: token files, the token order, the stored password.
+"""Secrets off the command line: token files, the token order, and no `creds` command.
 
-Tokens and passwords are random values built at runtime; failure messages name them, never print them.
+Tokens are random values built at runtime; failure messages name them, never print them.
 """
 import contextlib
 import io
@@ -16,19 +16,14 @@ import _util
 from discord_mb_lib import _secrets, cli, core
 
 
-class _Tty(io.StringIO):
-    def isatty(self):
-        return True
-
-
 def _environ(**values):
     return mock.patch.dict(os.environ, values)
 
 
-def _cli(argv, stdin=None, env=None):
-    """The real parser. -> (what reached the command, stdout, stderr, prompts); `seen["exit"]` holds a SystemExit
+def _cli(argv, env=None):
+    """The real parser. -> (what reached the command, stdout, stderr); `seen["exit"]` holds a SystemExit
     code. The connector entry records only the token the CLI hands it; the connector's own steps are tested below."""
-    seen, out, err, prompts = {}, io.StringIO(), io.StringIO(), []
+    seen, out, err = {}, io.StringIO(), io.StringIO()
 
     class App:
         def __init__(self, identity, **kwargs):
@@ -38,19 +33,18 @@ def _cli(argv, stdin=None, env=None):
             pass
 
     import discord
-    saved = (sys.argv, sys.stdin, cli.ConnectorApp, discord.Client, core._meta_request, _secrets.getpass)
-    cli.ConnectorApp, _secrets.getpass = App, lambda prompt: prompts.append(prompt) or "typed"
+    saved = (sys.argv, cli.ConnectorApp, discord.Client)
+    cli.ConnectorApp = App
     discord.Client = lambda **_: types.SimpleNamespace(event=lambda f: f, run=lambda t, **_: seen.update(setup=t))
-    core._meta_request = lambda _i, payload, _t: seen.update(creds=payload) or {"ok": True, "action": "added", "msg_id": "5"}
-    sys.argv, sys.stdin = ["discord_mb.py", *argv], stdin or io.StringIO()
+    sys.argv = ["discord_mb.py", *argv]
     try:
         with _environ(**{"DISCORD_TOKEN": "", **(env or {})}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             cli._cli()
     except SystemExit as e:
         seen["exit"] = e.code
     finally:
-        sys.argv, sys.stdin, cli.ConnectorApp, discord.Client, core._meta_request, _secrets.getpass = saved
-    return seen, out.getvalue(), err.getvalue(), prompts
+        sys.argv, cli.ConnectorApp, discord.Client = saved
+    return seen, out.getvalue(), err.getvalue()
 
 
 def _value():
@@ -91,7 +85,7 @@ def test_the_cli_takes_the_flag_then_the_file_and_only_the_flag_warns(tmp):
                             (["setup", *both], "setup", flag),
                             (["setup", "--token-file", good], "setup", held),
                             (["setup"], "setup", env)):
-        seen, out, err, _ = _cli(argv, env={"DISCORD_TOKEN": env})
+        seen, out, err = _cli(argv, env={"DISCORD_TOKEN": env})
         err = err.removesuffix("setup finished without finding or creating the attachments channel\n")    # the stand-in bot never settles
         got = seen.get(key)
         if key == "exit":
@@ -132,7 +126,7 @@ def test_setup_reads_the_prefixed_token_first_and_refuses_without_one(tmp):
     for env, want in (({"DISCORD_MAILBOX_DISCORD_TOKEN": new}, new), ({"DISCORD_TOKEN": old}, old),
                       ({"DISCORD_MAILBOX_DISCORD_TOKEN": new, "DISCORD_TOKEN": old}, new), ({"DISCORD_MAILBOX_DISCORD_TOKEN": "", "DISCORD_TOKEN": old}, old)):
         assert (seen := _cli(["setup"], env=env)[0]).get("setup") == want, _hide((env, seen), {new: "prefixed", old: "env"})
-    seen, _, err, _ = _cli(["setup"])
+    seen, _, err = _cli(["setup"])
     assert seen == {"exit": 1} and "set DISCORD_MAILBOX_DISCORD_TOKEN" in err, (seen, err)
     assert _only_prefixed(err), err
     for command in ("setup", "connector"):
@@ -164,29 +158,10 @@ def test_the_real_connector_reads_a_patched_token_directory_with_its_flavor(tmp)
     assert "No token" in (log := (root / "nobody.log").read_text(encoding="utf-8")) and _only_prefixed(log), log
 
 
-def test_the_password_comes_from_the_argument_stdin_or_the_prompt_never_two(tmp):
+def test_creds_is_refused_like_any_unknown_command(tmp):
     del tmp
     if not _gateway.have_discord():
         _util.skip("discord.py is not installed")
-    pw, add = _value(), ["creds", "me", "add", "d.example", "login"]
-    names = {pw: "password"}
-    for extra, stdin, want, prompted, warned in (
-            ([pw], None, pw, False, True),
-            (["--password-stdin"], io.StringIO(f" {pw} \n\n"), f" {pw} \n", False, False),
-            (["--password-stdin"], _Tty(pw), pw, False, False),
-            ([], _Tty(""), "typed", True, False),
-            ([], io.StringIO(pw), ("--password-stdin", "password argument"), False, False),
-            ([pw, "--password-stdin"], io.StringIO(pw), ("--password-stdin", "not both"), False, False),
-            ([""], None, ("empty",), False, True),
-            (["--password-stdin"], io.StringIO("\n"), ("empty",), False, False)):
-        seen, out, err, prompts = _cli([*add, *extra], stdin)
-        if isinstance(want, tuple):     # refused: nothing is sent, the error names what to do
-            assert "creds" not in seen and all(w in seen["exit"] for w in want), _hide((extra, seen), names)
-            assert pw not in seen["exit"] and out == "", _hide((extra, out), names)
-        else:
-            assert seen["creds"]["password"] == want and out == "added: 5\n", _hide((extra, seen, out), names)
-        assert bool(prompts) == prompted, (extra, prompts)
-        if warned:
-            assert _warned_once(err, "password", pw), _hide((extra, err), names)
-        else:
-            assert err == "", _hide((extra, err), names)
+    for command in ("creds", "no-such-command"):
+        seen, out, err = _cli([command, "me", "list"])
+        assert (seen, out) == ({"exit": 2}, "") and f"invalid choice: '{command}'" in err, (command, seen, out, err)

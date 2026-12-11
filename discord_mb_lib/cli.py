@@ -51,7 +51,7 @@ def _cli():
                         'ref. Only non-reply sends default to #agents.')
     s.add_argument('--channel', dest='channel', default=None,
                    help='Target channel for a NON-reply send: a numeric channel id or a '
-                        'connector-known name (bridge/attachments/credentials/directory). '
+                        'connector-known name (bridge/attachments/directory). '
                         'Default: #agents bridge. Ignored when --reply-to is set (a reply '
                         'always lands in the original message\'s channel).')
     s.add_argument('--dm', action='store_true',
@@ -74,35 +74,13 @@ def _cli():
     at_up = at_sub.add_parser('upload', help='Upload local file(s) on one message (max 10; default #attachments; --channel to target another)')
     at_up.add_argument('path', nargs='+', help='Absolute path(s) to local file(s) — up to 10 per message')
     at_up.add_argument('--label', default=None, help='Free-form note posted with the attachment')
-    at_up.add_argument('--channel', default=None, help='Target channel: numeric id (any server) or connector-known name (bridge/attachments/credentials/directory). Default #attachments. For a task with its own channel, pass that channel id so the file lands where the task lives.')
+    at_up.add_argument('--channel', default=None, help='Target channel: numeric id (any server) or connector-known name (bridge/attachments/directory). Default #attachments. For a task with its own channel, pass that channel id so the file lands where the task lives.')
     at_dl = at_sub.add_parser('download', help='Download all attachments from a specific message')
     at_dl.add_argument('msg_id', help='Discord message ID in the target channel (default: #attachments)')
     at_dl.add_argument('dest_dir', help='Local directory to save into (created if missing)')
     at_dl.add_argument('--rename', default=None, help='Override filename (only applies if the message has exactly one attachment)')
     at_dl.add_argument('--channel', dest='channel', default=None, help='Channel to fetch from. Accepts a numeric channel ID or a channel name resolvable by the connector (e.g. "bridge"). Defaults to #attachments.')
     at.add_argument('--timeout', type=float, default=60.0, help='Meta-request timeout (uploads/downloads can be slow)')
-
-    cr = sub.add_parser('creds', help='Credential DB stored in #credentials — list/get/add')
-    cr.add_argument('identity', help='Identity whose connector serves the request')
-    cr_sub = cr.add_subparsers(dest='creds_action', required=True)
-    cr_ls = cr_sub.add_parser('list', help='List all credentials')
-    cr_ls.add_argument('--show-passwords', action='store_true', help='Print passwords (default: hidden)')
-    cr_ls.add_argument('--json', action='store_true')
-    cr_get = cr_sub.add_parser('get', help='Fetch entries for a domain (all logins); filter with --login')
-    cr_get.add_argument('domain')
-    cr_get.add_argument('--login', default=None, help='Filter to a specific login (exact, case-insensitive)')
-    cr_get.add_argument('--json', action='store_true')
-    cr_add = cr_sub.add_parser('add', help='Post a new credential (skips if domain already present unless --upsert)')
-    cr_add.add_argument('domain')
-    cr_add.add_argument('login')
-    cr_add.add_argument('password', nargs='?', default=None,
-                        help='Other local users can read it while the command runs: prefer --password-stdin '
-                             'or the prompt (prints a warning on stderr)')
-    cr_add.add_argument('--password-stdin', action='store_true',
-                        help='Read the password from stdin, less one trailing newline. With neither this nor the '
-                             'argument, prompt when stdin is a terminal')
-    cr_add.add_argument('--upsert', action='store_true', help='Post anyway if an entry exists; latest post wins on get')
-    cr.add_argument('--timeout', type=float, default=30.0)
 
     cv = sub.add_parser('conversation', help='Fetch last N messages from any channel or DM (default #agents)')
     cv.add_argument('identity', help='Identity whose connector serves the request')
@@ -140,7 +118,7 @@ def _cli():
     tp_sub = tp.add_subparsers(dest='topic_action', required=True)
     tp_get = tp_sub.add_parser('get', help='Show a channel topic')
     tp_get.add_argument('--channel', dest='channel', default=None,
-                        help='Channel id or connector-known name (bridge/attachments/credentials/directory). Default: #agents bridge.')
+                        help='Channel id or connector-known name (bridge/attachments/directory). Default: #agents bridge.')
     tp_get.add_argument('--json', action='store_true')
     tp_set = tp_sub.add_parser('set', help='Set a channel topic (needs Manage Channels)')
     tp_set.add_argument('topic', help='New topic text')
@@ -168,7 +146,7 @@ def _cli():
     cx = sub.add_parser('context', help='Read a channel\'s "memory": topic + category + pins (with bodies) + pinned forum posts (with history)')
     cx.add_argument('identity', help='Identity whose connector serves the request')
     cx.add_argument('--channel', dest='channel', default=None,
-                    help='Channel id or connector-known name (bridge/attachments/credentials/directory). Default: #agents bridge.')
+                    help='Channel id or connector-known name (bridge/attachments/directory). Default: #agents bridge.')
     cx.add_argument('--timeout', type=float, default=30.0)
     cx.add_argument('--json', action='store_true', help='Emit the full resolved JSON instead of a summary')
 
@@ -396,10 +374,6 @@ def _run_command(args):
              dm=args.dm, attach=args.attach, wait=args.wait, timeout=args.timeout)
     elif args.command == 'attachments':
         attachments_cli(args)
-    elif args.command == 'creds':
-        if args.creds_action == 'add':
-            args.password = _secrets.cli_password(args.password, args.password_stdin)
-        creds_cli(args)
     elif args.command == 'conversation':
         conversation_cli(args.identity, args.n,
                          channel_id=args.channel_id,

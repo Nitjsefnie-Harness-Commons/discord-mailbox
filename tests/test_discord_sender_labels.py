@@ -107,13 +107,11 @@ def test_every_author_label_in_a_listing_follows_the_same_rule(tmp):
     async def script(client):
         file = types.SimpleNamespace(filename="f.txt", size=1, url="u", content_type="t")
         client.attachments.msgs[:] = _pair(client, client.attachments, 10, attachments=[file])
-        client.credentials.msgs[:] = _pair(client, client.credentials, 20,
-                                           content="```\na.example\n```\n```\nlogin\n```\n```\nsecret\n```")
         client.bridge.msgs[:] = _pair(client, client.bridge, 30)
         client.bridge.pinned = _pair(client, client.bridge, 40)
         move = {"op": "move", "source": "bridge", "dest": "attachments", "dest_kind": "channel", "limit": 10}
         await client.ask({
-            "attachments": {"op": "attachment-list"}, "creds": {"op": "creds-list"},
+            "attachments": {"op": "attachment-list"},
             "conversation": {"op": "conversation", "limit": 10}, "pins": {"op": "pins-list"},
             "plan": {**move, "dry_run": True}})
         await client.ask({"move": move})
@@ -122,7 +120,7 @@ def test_every_author_label_in_a_listing_follows_the_same_rule(tmp):
 
     client = _gateway.run(tmp, script)
     r, newest_first, oldest_first = client.responses, [FALLBACK, "alice"], ["alice", FALLBACK]
-    for op, key, field in (("attachments", "entries", "from"), ("creds", "entries", "author"),
+    for op, key, field in (("attachments", "entries", "from"),
                            ("conversation", "messages", "from"), ("pins", "entries", "from"),
                            ("plan", "messages", "from"), ("move", "messages", "from")):
         assert [e[field] for e in r[op][key]] == oldest_first, (op, r[op])

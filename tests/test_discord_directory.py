@@ -4,10 +4,12 @@ the channel each read sees.
 import asyncio
 import base64
 import json
+import secrets
 from pathlib import Path
 
 import _gateway
 from _gateway import BOT, T0
+from discord_mb_lib import _directory
 from discord_mb_lib._directory import _Directory as D
 
 M, L = D.MAP_SEPARATORS, D.LIST_SEPARATORS
@@ -45,6 +47,45 @@ def test_a_name_is_held_once_and_never_as_a_user_prefix(tmp):
     assert logs == [CONFLICT, f"directory: ignoring the entry 'user:eve' for user {PROBE} from user {MALLORY}: its author is not trusted",
                     user.format("USER:eve", MALLORY), digits.format("12", MALLORY), held("alice", PLAIN, MALLORY), held("probe", PROBE, PLAIN),
                     user.format("user:x", PLAIN), digits.format("7", PLAIN)], logs
+
+
+def _b64(raw):
+    return base64.b64encode(raw).decode().rstrip("=")
+
+
+def _token(head):
+    """Token-shaped text built at runtime from `head` and random segments."""
+    return ".".join((head, secrets.token_urlsafe(4), secrets.token_urlsafe(20)))
+
+
+def test_a_token_files_first_segment_names_its_bot_or_the_file_is_skipped(tmp):
+    d = Path(tmp)
+    cases = {"probe": ("\n" + _token(_b64(str(PROBE).encode())) + "\n", PROBE),
+             "padded": (_token(base64.b64encode(b"12").decode()), 12), "unpadded": (_token(_b64(b"12")), 12),
+             "words": (_token(_b64(b"bridge-bot")), None), "underscore": (_token(_b64(b"1_2")), None),
+             "spaced": (_token(_b64(b" 12")), None), "alphabet": (_token("MT!I="), None),
+             "one-char": (_token("a"), None), "empty": ("", None)}
+    for name, (text, _) in cases.items():
+        (d / f"{name}.token").write_text(text, encoding="utf-8")
+    got = {name: _directory.token_user_id(d / f"{name}.token") for name in [*cases, "missing"]}
+    assert got == {**{n: uid for n, (_, uid) in cases.items()}, "missing": None}, got
+
+
+def test_the_trusted_authors_are_the_listed_ids_and_the_token_directorys_bots(tmp):
+    d, logs, saved = Path(tmp), [], _directory.setting
+    junk = _token("!!!!")
+    for name, text in (("probe.token", _token(_b64(str(PROBE).encode()))), ("junk.token", junk),
+                       ("other.txt", _token(_b64(str(MALLORY).encode())))):
+        (d / name).write_text(text, encoding="utf-8")
+    try:
+        _directory.setting = {}.get
+        assert D.trusted_authors(d, logs.append) == {PROBE}
+        _directory.setting = {_directory.TRUSTED: f" {RAW}, 7,"}.get
+        assert D.trusted_authors(d / "none", logs.append) == {RAW, 7}
+    finally:
+        _directory.setting = saved
+    assert any("junk.token" in line for line in logs), logs
+    assert not any(part in line for line in logs for part in junk.split(".")[1:]), "token text was logged"
 
 
 # --- the real connector -----------------------------------------------------
@@ -97,6 +138,18 @@ def test_every_read_binds_own_and_trusted_entries_however_old_and_a_newer_entry_
     assert len(conflicts) == 1 and conflicts[0].endswith(CONFLICT) and f"user {PROBE} from user {MALLORY}: its author is not trusted" in log, log
     assert r["register"] == {"op": "register", "ok": True, "action": "edited", "msg_id": "1"} and client.directory.sent == [], r
     assert client.directory.edits == [(1, f"**dir-test** · <@{BOT}>\n\nnew profile")], client.directory.edits
+
+
+def test_an_invalid_trusted_list_stops_the_connector_at_startup(tmp):
+    async def script(client):
+        raise AssertionError("the connector reached the gateway")
+
+    try:
+        _run(tmp, [], script, env={_directory.TRUSTED: "bridge-bot"})
+    except SystemExit as e:
+        assert e.code == 1 and _directory.TRUSTED in (Path(tmp) / "connector.log").read_text(encoding="utf-8"), e.code
+    else:
+        raise AssertionError("the connector started with an invalid setting")
 
 
 def test_a_miss_rescans_only_once_the_last_scan_is_old_but_startup_always_scans(tmp):

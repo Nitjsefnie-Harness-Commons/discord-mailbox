@@ -43,7 +43,6 @@ if TYPE_CHECKING:  # pragma: no cover
     BRIDGE_CHANNEL_NAME: str
     DIRECTORY_CHANNEL_NAME: str
     ATTACHMENTS_CHANNEL_NAME: str
-    CREDS_CHANNEL_NAME: str
     BROADCAST_ROLE_NAME: str
     META_CATEGORY_NAME: str
     SCRIPT_ROOT: Path
@@ -100,7 +99,6 @@ __SETTING_SPECS = (
      'agent-directory'),
     ('ATTACHMENTS_CHANNEL_NAME', 'DISCORD_MB_ATTACHMENTS_CHANNEL',
      'attachments'),
-    ('CREDS_CHANNEL_NAME', 'DISCORD_MB_CREDENTIALS_CHANNEL', 'credentials'),
     ('BROADCAST_ROLE_NAME', 'DISCORD_MB_BROADCAST_ROLE', 'Claude Agents'),
     ('META_CATEGORY_NAME', 'DISCORD_MB_META_CATEGORY', 'Meta'),
 )
@@ -192,13 +190,6 @@ def __refresh_reload_state(dependencies=None):
 
 
 globals().update(__refresh_reload_state())
-
-# Credentials message template — 3 fenced code blocks: website, login, password.
-CREDS_TEMPLATE = (
-    "website:\n```\n{domain}\n```\n"
-    "name/email/whatever is used to login:\n```\n{login}\n```\n"
-    "password:\n```\n{password}\n```"
-)
 
 MAX_BODY = 1900          # single-message budget; longer bodies auto-chunk
 MAX_BODY_TOTAL = 12000   # hard CLI cap (fat-finger guard, ~7 chunks)
@@ -1361,59 +1352,6 @@ def attachments_cli(args):
             sys.exit(2)
         for s in saved:
             print(f'saved: {s["path"]}  ({s["size"]} bytes, {s["filename"]})')
-
-
-def creds_cli(args):
-    action = args.creds_action
-    if action == 'list':
-        req = {'op': 'creds-list'}
-    elif action == 'get':
-        req = {'op': 'creds-get', 'domain': args.domain}
-        if args.login:
-            req['login'] = args.login
-    else:
-        req = {'op': 'creds-add', 'domain': args.domain, 'login': args.login, 'password': args.password,
-               'upsert': bool(args.upsert)}
-    try:
-        resp = _meta_request(args.identity, req, args.timeout)
-    except TimeoutError as e:
-        print(str(e), file=sys.stderr)
-        sys.exit(1)
-    if not resp.get('ok'):
-        print(f'error: {resp.get("error", resp)}', file=sys.stderr)
-        sys.exit(1)
-    if resp.get('warning'):
-        print(f'warning: {resp["warning"]}', file=sys.stderr)
-    entries = resp.get('entries', [])
-    if action == 'add':
-        print(f'{resp.get("action")}: {resp.get("msg_id", "")} {resp.get("reason", "")}'.strip())
-        return
-    if action == 'get' and not entries:
-        tgt = f'{args.domain!r}' + (f' + login {args.login!r}' if args.login else '')
-        print(f'(no entry for {tgt})', file=sys.stderr)
-        sys.exit(2)
-    if args.json:
-        if action == 'list' and not args.show_passwords:
-            for e in entries:
-                e.pop('password', None)
-        print(json.dumps(entries, indent=2))
-        return
-    for e in entries:
-        e['author'] = (f'{e.get("author")}' + (f' user {e["author_id"]}' if e.get('author_id') else '')
-                       + (' UNTRUSTED' if e.get('trusted') is False else ''))
-    if action == 'list':
-        if not entries:
-            print('(no credentials)')
-        for e in entries:
-            pw = e.get('password', '') if args.show_passwords else '<hidden — pass --show-passwords>'
-            print(f'{e["domain"]:<30}  login={e["login"]!r:<40}  password={pw!r}  (by {e.get("author")} {e.get("created", "")[:19]})')
-    else:
-        for e in entries:
-            print(f'domain:   {e["domain"]}')
-            print(f'login:    {e["login"]}')
-            print(f'password: {e["password"]}')
-            print(f'(by {e.get("author")} {e.get("created", "")[:19]})')
-            print()
 
 
 def conversation_cli(identity, n, channel_id=None, before_id=None, after_id=None, grep=None, timeout=15.0, as_json=False, dm=None):
@@ -2611,8 +2549,6 @@ __all__ = [
     'CODEX_TOKEN_DIR',
     'CONNECTOR_LOG_BACKUP_COUNT',
     'CONNECTOR_LOG_MAX_BYTES',
-    'CREDS_CHANNEL_NAME',
-    'CREDS_TEMPLATE',
     'DEFAULT_STATUS_PLUGIN',
     'DIRECTORY_CHANNEL_NAME',
     'EVENT_STREAM_RETAINED_SEGMENTS',
@@ -2684,7 +2620,6 @@ __all__ = [
     'context_cli',
     'continuation_chunk_for',
     'conversation_cli',
-    'creds_cli',
     'default_status_plugin',
     'duration_secs',
     'embed_record',

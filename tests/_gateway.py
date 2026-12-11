@@ -17,7 +17,7 @@ from pathlib import Path
 import _util
 
 BOT, ALICE = 940000000000000001, 940000000000000002
-GUILD, BRIDGE, DIRECTORY, ATTACHMENTS, CREDENTIALS = (950000000000000001 + i for i in range(5))
+GUILD, BRIDGE, DIRECTORY, ATTACHMENTS = (950000000000000001 + i for i in range(4))
 T0 = 1_000_000.0                      # a monotonic-looking origin, never 0
 _OWN_GUILD = object()
 
@@ -110,9 +110,9 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
 
     history = entries if entries is not None else [
         message(1, BOT, f"**{identity}** · <@{BOT}>"), message(2, ALICE, f"**alice** · <@{ALICE}>")]
-    names = (c.BRIDGE_CHANNEL_NAME, c.DIRECTORY_CHANNEL_NAME, c.ATTACHMENTS_CHANNEL_NAME, c.CREDS_CHANNEL_NAME)
+    names = (c.BRIDGE_CHANNEL_NAME, c.DIRECTORY_CHANNEL_NAME, c.ATTACHMENTS_CHANNEL_NAME)
     guild.text_channels = [Text(i, n, history if n == c.DIRECTORY_CHANNEL_NAME else (), guild)
-                           for i, n in zip((BRIDGE, DIRECTORY, ATTACHMENTS, CREDENTIALS), names)]
+                           for i, n in zip((BRIDGE, DIRECTORY, ATTACHMENTS), names)]
     for m in history:
         m.channel = guild.text_channels[1]
     ext = root / "relay.py"
@@ -124,7 +124,7 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
             self.user = types.SimpleNamespace(id=BOT)
             self.guilds = [*others, guild]
             self.loop = types.SimpleNamespace(create_task=self.tasks.append)
-            self.bridge, self.directory, self.attachments, self.credentials = guild.text_channels
+            self.bridge, self.directory, self.attachments = guild.text_channels
             self.guild, self.dm, self.dms, self.responses, self.fresh = guild, DM, {}, {}, {}
             self.reactions, self.events, self.log = [], [], ""
             self.message = functools.partial(message, reactions=self.reactions)
