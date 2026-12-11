@@ -35,10 +35,9 @@ other type on such a scope.
   through the ratchet. The suite matrix in `tests.yml` sets up 3.14 and 3.15,
   and the `floors` job of `tests.yml` sets up 3.14, the lowest
   `requires-python` admits, since it runs on the lowest dependency releases
-  `pyproject.toml` admits.
-  Every other job that sets up a Python, with `setup-python` or
-  `dependency-audit`'s `python-version`, sets up 3.15. A job whose steps or
-  actions call `python3`, such as `tag.yml`, `ci-gate.yml`,
+  `pyproject.toml` admits. Every other job that sets up a Python, with
+  `setup-python` or `dependency-audit`'s `python-version`, sets up 3.15. A job
+  whose steps or actions call `python3`, such as `tag.yml`, `ci-gate.yml`,
   `ci-gate-publish.yml`, `size-baseline.yml`, `secrets.yml` and the CodeQL
   analysis, sets one up rather than use the one the runner image ships, which
   changes with the image.
