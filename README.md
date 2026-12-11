@@ -574,7 +574,7 @@ Coverage:
 ```sh
 python3 -m coverage run --parallel-mode --source=discord_mb_lib \
   -m pytest -n auto tests/
-python3 -m coverage combine && python3 -m coverage report
+python3 -m coverage combine && python3 -m coverage report --precision=1
 ```
 
 pytest as CI runs it, `-n auto` included — measuring a different
@@ -582,7 +582,8 @@ execution shape than CI runs would report coverage for a program nobody
 executes. The pytest-xdist workers and the Python child processes the
 tests start are measured too, one that ends in `os._exit` included
 (`patch = ["subprocess", "_exit"]` in `pyproject.toml`, the patches CI
-turns on).
+turns on). `--precision=1` prints the total to one decimal, as `report`
+shows the figure it gates.
 
 CI measures coverage through `Nitjsefnie-Actions/test-ratchet` in `tests.yml`.
 `plan` splits `tests/**/test_*.py` into shards balanced by the per-file
