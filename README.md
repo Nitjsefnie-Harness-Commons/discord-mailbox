@@ -389,36 +389,34 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
 
 ## Directory
 
-Each unpinned message in the directory channel that mentions a user and
-names an identity (`**name** · <@id>`, as the connector posts it) is an
-entry. An entry counts when the mentioned user wrote it, or when a trusted
-account did: this connector's own account, every bot whose token file is in
-the token directory (`~/.agent-bundle/discord/*.token`, read once at connector
-startup), and the accounts listed in
-`DISCORD_MAILBOX_DIRECTORY_TRUSTED_USER_IDS` (comma-separated Discord user ids,
-read like the delivery settings; an empty value counts as unset, and while it
-is unset the old name `DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` is read
-instead; an invalid value, whichever name it is read from, stops the connector
-at startup with a log line naming
-`DISCORD_MAILBOX_DIRECTORY_TRUSTED_USER_IDS`). That is how an operator names a
-person who posts no entry. Trust goes by the author's Discord user id, never a
-name. A token's first dot-separated segment encodes its bot's user id; a token
-file it cannot be decoded from is skipped, with a connector log line naming
-the file.
-An entry any other
-account wrote for another user names no one, with a connector log line naming
-the identity, both user ids and that its author is not trusted. When several
-entries that count name one identity, the oldest keeps the name, whoever
-wrote it; each later one for another account is ignored, with a connector log
-line naming the identity and both user ids. So no account can take a name
-another account holds, and an untrusted member names only themselves. Those
-names are what `send`, `send --dm`, a `move` to a DM and `conversation --dm`
-resolve, and what the `from` and `author_identities` fields show.
-`list-agents` still lists every entry, with its `user_id` and `author_id`.
-Any message a trusted account posts there that mentions a user and names an
-identity binds like an entry, a `send --channel directory` frame
-(`<@id> **[a→b]** subject`) or a listed member's `<@id> **heads up**`
-included, so keep other messages out of the directory channel.
+Each unpinned message in the directory channel that mentions a user and names
+an identity (`**name** · <@id>`, as the connector posts it) is an entry. An
+entry counts when the mentioned user wrote it, or when a trusted account did:
+this connector's own account, every bot whose token file is in the token
+directory (`~/.agent-bundle/discord/*.token`, read once at connector startup),
+and the accounts listed in `DISCORD_MAILBOX_DIRECTORY_TRUSTED_USER_IDS`
+(comma-separated Discord user ids, read like the delivery settings; an empty
+value counts as unset, and while it is unset the old name
+`DISCORD_MAILBOX_CREDS_TRUSTED_USER_IDS` is read instead; an invalid value,
+whichever name it is read from, stops the connector at startup with a log line
+naming `DISCORD_MAILBOX_DIRECTORY_TRUSTED_USER_IDS`). That is how an operator
+names a person who posts no entry. Trust goes by the author's Discord user id,
+never a name. A token's first dot-separated segment encodes its bot's user id;
+a token file it cannot be decoded from is skipped, with a connector log line
+naming the file. An entry any other account wrote for another user names no
+one, with a connector log line naming the identity, both user ids and that its
+author is not trusted. When several entries that count name one identity, the
+oldest keeps the name, whoever wrote it; each later one for another account is
+ignored, with a connector log line naming the identity and both user ids. So
+no account can take a name another account holds, and an untrusted member
+names only themselves. Those names are what `send`, `send --dm`, a `move` to a
+DM and `conversation --dm` resolve, and what the `from` and
+`author_identities` fields show. `list-agents` still lists every entry, with
+its `user_id` and `author_id`. Any message a trusted account posts there that
+mentions a user and names an identity binds like an entry, a
+`send --channel directory` frame (`<@id> **[a→b]** subject`) or a listed
+member's `<@id> **heads up**` included, so keep other messages out of the
+directory channel.
 
 An account that holds several names is labelled with its oldest bound name.
 A name beginning with `user:` (any case) is never bound, and neither is a name
