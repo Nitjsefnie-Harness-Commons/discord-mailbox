@@ -11,7 +11,7 @@ name: tests
 # hashed locks and this checkout's own package. They run through
 # Nitjsefnie-Actions/test-ratchet: `plan` shards them, each `suites` leg runs
 # one shard with coverage, and `report` gates and ratchets the coverage;
-# test-ratchet-comment.yml comments for a fork's pull request.
+# test-ratchet-comment.yml comments for a fork's or Dependabot's pull request.
 
 on:
   push:
