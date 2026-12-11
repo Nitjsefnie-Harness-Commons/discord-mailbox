@@ -1,7 +1,10 @@
-# The lowest release of each runtime dependency pyproject.toml admits, for
-# the floors job in tests.yml, which installs requirements-floors.txt, this
-# file compiled with hashes, with --require-hashes and runs every suite on
-# it. Each pin equals the floor pyproject.toml declares, and
+# The lowest release of each runtime dependency pyproject.toml admits. The
+# floors job in tests.yml installs requirements-floors.txt, this file
+# compiled with hashes, with --require-hashes, and runs every suite on it.
+# The job installs the hashed requirements-build.txt first and this lock with
+# --no-build-isolation: psutil 5.9.0 has no wheel for that job's Python and
+# builds from its sdist, and an isolated build would download an unhashed
+# setuptools. Each pin equals the floor pyproject.toml declares, and
 # tests/test_ci_gates.py fails when they differ: move both together.
 #
 # It sits here, not in .github/workflows/ beside the other locks:

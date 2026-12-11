@@ -176,8 +176,11 @@ jobs:
           python-version: "3.14"
 
       - name: Install the lowest runtime dependencies and pytest
+        # psutil 5.9.0 builds from its sdist here; isolation would fetch an
+        # unhashed setuptools, so it builds with the build lock's.
         run: |
-          python -m pip install --require-hashes -r .github/floors/requirements-floors.txt
+          python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
+          python -m pip install --require-hashes --no-build-isolation -r .github/floors/requirements-floors.txt
           python -m pip install --require-hashes -r .github/workflows/requirements-test.txt
 
       - name: Run every mailbox suite on the floors
