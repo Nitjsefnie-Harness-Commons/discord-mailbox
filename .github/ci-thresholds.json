@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "gap": 1.5,
   "coverage": {
     "python": {
       "floor": 73.0,
