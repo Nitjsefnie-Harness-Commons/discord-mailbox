@@ -25,9 +25,11 @@ other type on such a scope.
 ## CI choices that differ from the other repositories
 
 - `tests.yml` runs test-ratchet's `report` with `hysteresis: "0"`, not the
-  action's default of 1.5, and `gap: "1.5"`: any rise above the recorded
-  `measured` raises the coverage floor, to the new figure minus 1.5. And
-  `.github/perf-budget.json` keeps `counter: "callgrind Ir"`, a fractional
+  action's default of 1.5: any rise above the recorded `measured` raises the
+  coverage floor, to the new figure minus the gap of 1.5. The gap is the
+  `gap` key of `.github/ci-thresholds.json`, not a `report` input, so
+  `records-only-rise` fails a change that raises or removes it.
+- `.github/perf-budget.json` keeps `counter: "callgrind Ir"`, a fractional
   `tolerance` and its `python` and `environment` objects:
   `scripts/ci/perf_gate.py` reads exactly those keys and the README documents
   them.
