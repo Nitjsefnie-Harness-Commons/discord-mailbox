@@ -609,11 +609,14 @@ passed and whose every shard of every cell passed, `report` raises the
 record when the figure is above the recorded `measured` (hysteresis 0):
 `measured` becomes the figure and the floor the figure minus the `gap`
 of 1.5, rounded down to one decimal, unless the old floor is higher. It
-also adds to the times file each file's run time that lies more than 25%
-and more than 1 s outside the times recorded for it, and commits the
-changed files itself with the deploy key of the `main-push` environment;
-when `main` has moved past the measured commit it pushes nothing, and
-the next push to `main` records again. Nothing in CI lowers the floor.
+also records each file's run time in every cell in the times file: a
+file new to the cell starts a list with it, a later time is appended
+only when it lies more than 25% and more than 1 s outside the range of
+the file's list, which keeps its 10 newest times, and a file the cell no
+longer runs is dropped. It commits the changed files itself with the
+deploy key of the `main-push` environment; when `main` has moved past
+the measured commit it pushes nothing, and the next push to `main`
+records again. Nothing in CI lowers the floor.
 
 ### CI
 
