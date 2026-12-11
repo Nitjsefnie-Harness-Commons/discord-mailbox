@@ -54,6 +54,7 @@
 !/.github/floors/requirements-floors.txt
 !/.github/perf-budget.json
 !/.github/size-baseline.json
+!/.github/test-times.json
 !/.github/zizmor.yml
 !/.github/workflows/actionlint.yml
 !/.github/workflows/audit.yml
