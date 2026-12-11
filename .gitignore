@@ -90,7 +90,6 @@
 !/scripts/
 !/scripts/ci/
 !/scripts/ci/ci_gate.py
-!/scripts/ci/coverage_floor.py
 !/scripts/ci/perf_gate.py
 !/scripts/ci/perf_workloads.py
 
