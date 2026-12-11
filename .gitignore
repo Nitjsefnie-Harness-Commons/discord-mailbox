@@ -63,7 +63,6 @@
 !/.github/workflows/claim.yml
 !/.github/workflows/codeql.yml
 !/.github/workflows/comment-share.yml
-!/.github/workflows/coverage-comment.yml
 !/.github/workflows/lint.yml
 !/.github/workflows/open-pull-request.yml
 !/.github/workflows/perf.yml
@@ -83,6 +82,7 @@
 !/.github/workflows/secrets.yml
 !/.github/workflows/size-baseline.yml
 !/.github/workflows/tag.yml
+!/.github/workflows/test-ratchet-comment.yml
 !/.github/workflows/tests.yml
 !/.github/workflows/types.yml
 
