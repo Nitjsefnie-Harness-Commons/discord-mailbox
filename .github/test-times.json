@@ -52,7 +52,8 @@
         3.91
       ],
       "tests/test_discord_log_rotation.py": [
-        203.13
+        203.13,
+        138.69
       ],
       "tests/test_discord_log_stale_journal.py": [
         57.41,
@@ -149,7 +150,8 @@
         2.71
       ],
       "tests/test_discord_log_rotation.py": [
-        232.04
+        232.04,
+        172.91
       ],
       "tests/test_discord_log_stale_journal.py": [
         65.5,
@@ -219,7 +221,8 @@
         10.71
       ],
       "tests/test_discord_event_stream.py": [
-        5.16
+        5.16,
+        3.74
       ],
       "tests/test_discord_extension_trust.py": [
         1.53
@@ -382,7 +385,8 @@
         0.69
       ],
       "tests/test_discord_connector_lock.py": [
-        4.64
+        4.64,
+        8.4
       ],
       "tests/test_discord_conversation_dm.py": [
         7.48
@@ -397,7 +401,8 @@
         11.3
       ],
       "tests/test_discord_event_stream.py": [
-        3.95
+        3.95,
+        6.01
       ],
       "tests/test_discord_extension_trust.py": [
         0.04
@@ -445,7 +450,8 @@
         0.42
       ],
       "tests/test_discord_retention.py": [
-        8.12
+        8.12,
+        11.72
       ],
       "tests/test_discord_secrets.py": [
         0.54
@@ -454,7 +460,8 @@
         6.53
       ],
       "tests/test_discord_sender_labels.py": [
-        4.4
+        4.4,
+        9.38
       ],
       "tests/test_discord_usage_status.py": [
         3.73,
@@ -485,7 +492,8 @@
         0.65
       ],
       "tests/test_discord_delivery_gates.py": [
-        0.61
+        0.61,
+        2.06
       ],
       "tests/test_discord_directory.py": [
         11.63
