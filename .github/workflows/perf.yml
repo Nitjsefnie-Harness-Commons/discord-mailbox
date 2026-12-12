@@ -60,8 +60,11 @@ jobs:
 
       - name: Install valgrind
         run: |
-          sudo apt-get update -o Acquire::Retries=5
-          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 valgrind
+          # Valgrind comes from Ubuntu. Ignore unrelated runner image repositories.
+          ubuntu=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+                  -o Dir::Etc::sourceparts=- -o Acquire::Retries=5)
+          sudo apt-get "${ubuntu[@]}" update
+          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends valgrind
 
       - name: Measure
         id: measure
