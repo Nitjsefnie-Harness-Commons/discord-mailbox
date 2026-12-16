@@ -265,7 +265,8 @@ jobs:
         # object first, then the ref under refs/tags that names it.
         run: |
           object="$(gh api --method POST "repos/$DISCORD_MAILBOX_REPO/git/tags" \
-            -f tag="$DISCORD_MAILBOX_TAG" -f message="$DISCORD_MAILBOX_TAG" -f object="$DISCORD_MAILBOX_SHA" -f type=commit \
+            -f tag="$DISCORD_MAILBOX_TAG" -f message="$DISCORD_MAILBOX_TAG" \
+            -f object="$DISCORD_MAILBOX_SHA" -f type=commit \
             -f 'tagger[name]=github-actions[bot]' \
             -f 'tagger[email]=41898282+github-actions[bot]@users.noreply.github.com' \
             -f "tagger[date]=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
