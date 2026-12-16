@@ -11,7 +11,9 @@
 # Dependabot's pip entry watches that directory, and its bumps there are
 # merged, which would move these pins to the newest releases and stop
 # testing the floors. audit.yml audits this lock along with
-# .github/workflows/requirements-*.txt.
+# .github/workflows/requirements-*.txt; when its daily run flags a floor
+# release, raise that floor in pyproject.toml and this lock together, or list
+# the advisory id in audit.yml's ignore-vulns with the reason.
 #
 # Compile it on Python 3.14, the lowest requires-python admits and the one
 # the floors job runs, from this directory:
