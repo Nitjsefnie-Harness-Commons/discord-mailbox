@@ -10,9 +10,8 @@
 # It sits here, not in .github/workflows/ beside the other locks:
 # Dependabot's pip entry watches that directory, and its bumps there are
 # merged, which would move these pins to the newest releases and stop
-# testing the floors. audit.yml audits .github/workflows/requirements-*.txt
-# only, so this lock, which pins old releases on purpose and feeds only that
-# CI job, is not audited.
+# testing the floors. audit.yml audits this lock along with
+# .github/workflows/requirements-*.txt.
 #
 # Compile it on Python 3.14, the lowest requires-python admits and the one
 # the floors job runs, from this directory:
