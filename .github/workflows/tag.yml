@@ -64,24 +64,24 @@ jobs:
         id: commit
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ inputs.sha || github.sha }}
+          DISCORD_MAILBOX_REPO: ${{ github.repository }}
+          DISCORD_MAILBOX_SHA: ${{ inputs.sha || github.sha }}
         # A dispatch names any commit from any branch, so the input and the
         # default alike must be a full SHA that main contains. The shape is
         # checked first: the compare API also resolves short and uppercase SHAs;
         # `ahead` or `identical` means the commit is main or an ancestor of it.
         run: |
-          if [ "${#SHA}" -ne 40 ] || [ -n "${SHA//[0-9a-f]/}" ]; then
-            echo "Not a full lowercase commit SHA: '$SHA'" >&2
+          if [ "${#DISCORD_MAILBOX_SHA}" -ne 40 ] || [ -n "${DISCORD_MAILBOX_SHA//[0-9a-f]/}" ]; then
+            echo "Not a full lowercase commit SHA: '$DISCORD_MAILBOX_SHA'" >&2
             exit 1
           fi
           status="$(gh api -H "Cache-Control: no-cache" \
-            "repos/$REPO/compare/$SHA...refs/heads/main" --jq .status)"
+            "repos/$DISCORD_MAILBOX_REPO/compare/$DISCORD_MAILBOX_SHA...refs/heads/main" --jq .status)"
           if [ "$status" != ahead ] && [ "$status" != identical ]; then
-            echo "$SHA is not on main (compare status: $status); refusing." >&2
+            echo "$DISCORD_MAILBOX_SHA is not on main (compare status: $status); refusing." >&2
             exit 1
           fi
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "sha=$DISCORD_MAILBOX_SHA" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,10 +120,10 @@ jobs:
         id: retag
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
+          DISCORD_MAILBOX_TAG: ${{ steps.version.outputs.tag }}
+          DISCORD_MAILBOX_REPO: ${{ github.repository }}
+          DISCORD_MAILBOX_EVENT: ${{ github.event_name }}
+          DISCORD_MAILBOX_BEFORE: ${{ github.event.before }}
         # An existing tag means either a mistaken edit or a rerun after a
         # partial failure. Both want a human, and both are silent if this
         # step is a no-op instead of an error.
@@ -136,7 +136,7 @@ jobs:
         # still gets tagged.
         run: |
           if gh api -H "Cache-Control: no-cache" \
-               "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+               "repos/$DISCORD_MAILBOX_REPO/git/ref/tags/$DISCORD_MAILBOX_TAG" >/dev/null 2>&1; then
             pat='^__version__ *='
             now="$(grep -E "$pat" discord_mb_lib/core.py || true)"
             if [ -z "$now" ]; then
@@ -144,30 +144,30 @@ jobs:
               exit 1
             fi
             before=""
-            if [ "$EVENT" = push ]; then
+            if [ "$DISCORD_MAILBOX_EVENT" = push ]; then
               # An empty ref= would read the default branch.
-              if [ -n "$BEFORE" ]; then
+              if [ -n "$DISCORD_MAILBOX_BEFORE" ]; then
                 before="$(gh api -H "Cache-Control: no-cache" \
                     -H "Accept: application/vnd.github.raw+json" \
-                    "repos/$REPO/contents/discord_mb_lib/core.py?ref=$BEFORE" \
+                    "repos/$DISCORD_MAILBOX_REPO/contents/discord_mb_lib/core.py?ref=$DISCORD_MAILBOX_BEFORE" \
                     2>/dev/null | grep -E "$pat" || true)"
               fi
               if [ -z "$before" ]; then
-                echo "Could not read __version__ at $BEFORE; refusing as usual." >&2
+                echo "Could not read __version__ at $DISCORD_MAILBOX_BEFORE; refusing as usual." >&2
               fi
             fi
             if [ -n "$now" ] && [ "$now" = "$before" ]; then
-              echo "$TAG already exists and this push left the version alone:"
+              echo "$DISCORD_MAILBOX_TAG already exists and this push left the version alone:"
               echo "nothing to release."
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "Tag $TAG already exists — __version__ was set to a version" >&2
+            echo "Tag $DISCORD_MAILBOX_TAG already exists — __version__ was set to a version" >&2
             echo "that has already shipped. Bump it further, or delete that" >&2
             echo "tag and its release if it was cut in error." >&2
             exit 1
           fi
-          echo "$TAG is free"
+          echo "$DISCORD_MAILBOX_TAG is free"
 
   tag:
     # No `name:`, so `github.job` is this job's check-run name, which
@@ -186,11 +186,11 @@ jobs:
       - name: Wait for the other gates on this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ needs.version.outputs.sha }}
+          DISCORD_MAILBOX_REPO: ${{ github.repository }}
+          DISCORD_MAILBOX_SHA: ${{ needs.version.outputs.sha }}
           # Matched by equality: this job, though the workflow id below already
           # drops its run.
-          EXCLUDED: ${{ github.job }}
+          DISCORD_MAILBOX_EXCLUDED: ${{ github.job }}
         # Counts only check runs of other workflows' push and pull_request
         # runs: a comment-triggered run neither gates nor blocks, and no run of
         # this workflow, an earlier failed one included, counts either way. It
@@ -201,7 +201,7 @@ jobs:
         # its checks dropped.
         run: |
           own="$(gh api -H "Cache-Control: no-cache" \
-            "repos/$REPO/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)"
+            "repos/$DISCORD_MAILBOX_REPO/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)"
           case "$own" in
             '' | *[!0-9]*)
               echo "Could not read this run's workflow id: '$own'" >&2
@@ -211,15 +211,15 @@ jobs:
           deadline=$(( SECONDS + 45 * 60 ))
           while [ "$SECONDS" -lt "$deadline" ]; do
             checks="$(gh api --paginate -H "Cache-Control: no-cache" \
-              "repos/$REPO/commits/$SHA/check-runs?per_page=100")"
+              "repos/$DISCORD_MAILBOX_REPO/commits/$DISCORD_MAILBOX_SHA/check-runs?per_page=100")"
             suites="$(gh api --paginate -H "Cache-Control: no-cache" \
-              "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
+              "repos/$DISCORD_MAILBOX_REPO/actions/runs?head_sha=$DISCORD_MAILBOX_SHA&per_page=100" \
               | jq -s --argjson own "$own" '[.[].workflow_runs[]
                         | select(.event == "push" or .event == "pull_request")
                         | select(.workflow_id != $own)
                         | .check_suite_id]')"
             runs="$(printf '%s' "$checks" \
-              | jq -r --argjson suites "$suites" --arg excluded "$EXCLUDED" '
+              | jq -r --argjson suites "$suites" --arg excluded "$DISCORD_MAILBOX_EXCLUDED" '
                   ($excluded | split("\n")) as $ex
                   | .check_runs[]
                   | select(.check_suite.id | IN($suites[]))
@@ -252,48 +252,48 @@ jobs:
             echo "Every check passed — proceeding."
             exit 0
           done
-          echo "Timed out after 45 minutes waiting for checks on $SHA" >&2
+          echo "Timed out after 45 minutes waiting for checks on $DISCORD_MAILBOX_SHA" >&2
           exit 1
 
       - name: Create the tag
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ needs.version.outputs.sha }}
-          TAG: ${{ needs.version.outputs.tag }}
+          DISCORD_MAILBOX_REPO: ${{ github.repository }}
+          DISCORD_MAILBOX_SHA: ${{ needs.version.outputs.sha }}
+          DISCORD_MAILBOX_TAG: ${{ needs.version.outputs.tag }}
         # An annotated tag, which records who created it and when: the tag
         # object first, then the ref under refs/tags that names it.
         run: |
-          object="$(gh api --method POST "repos/$REPO/git/tags" \
-            -f tag="$TAG" -f message="$TAG" -f object="$SHA" -f type=commit \
+          object="$(gh api --method POST "repos/$DISCORD_MAILBOX_REPO/git/tags" \
+            -f tag="$DISCORD_MAILBOX_TAG" -f message="$DISCORD_MAILBOX_TAG" -f object="$DISCORD_MAILBOX_SHA" -f type=commit \
             -f 'tagger[name]=github-actions[bot]' \
             -f 'tagger[email]=41898282+github-actions[bot]@users.noreply.github.com' \
             -f "tagger[date]=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --jq .sha)"
-          gh api --method POST "repos/$REPO/git/refs" \
-            -f ref="refs/tags/$TAG" -f sha="$object" >/dev/null
-          echo "Created $TAG at $SHA."
+          gh api --method POST "repos/$DISCORD_MAILBOX_REPO/git/refs" \
+            -f ref="refs/tags/$DISCORD_MAILBOX_TAG" -f sha="$object" >/dev/null
+          echo "Created $DISCORD_MAILBOX_TAG at $DISCORD_MAILBOX_SHA."
           {
-            echo "### Tagged \`$TAG\`"
+            echo "### Tagged \`$DISCORD_MAILBOX_TAG\`"
             echo
-            echo "Commit \`$SHA\`, after every check on it passed."
+            echo "Commit \`$DISCORD_MAILBOX_SHA\`, after every check on it passed."
             echo "\`release.yml\` builds and publishes the wheel from here."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Start the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.tag }}
-          REPO: ${{ github.repository }}
+          DISCORD_MAILBOX_TAG: ${{ needs.version.outputs.tag }}
+          DISCORD_MAILBOX_REPO: ${{ github.repository }}
         # release.yml also triggers on `push: tags: v*`, which fires for a
         # tag a HUMAN pushes but not for one created with GITHUB_TOKEN.
         # Dispatching is the documented way through, and the two compose: on
         # a release that already exists, release.yml uploads only missing
         # assets and fails without uploading if one there differs.
         run: |
-          gh workflow run release.yml --repo "$REPO" --ref "$TAG"
-          echo "Dispatched release.yml against $TAG."
+          gh workflow run release.yml --repo "$DISCORD_MAILBOX_REPO" --ref "$DISCORD_MAILBOX_TAG"
+          echo "Dispatched release.yml against $DISCORD_MAILBOX_TAG."
           {
-            echo "\`release.yml\` dispatched against \`$TAG\`; it builds"
+            echo "\`release.yml\` dispatched against \`$DISCORD_MAILBOX_TAG\`; it builds"
             echo "and publishes the wheel and its checksums from there."
           } >> "$GITHUB_STEP_SUMMARY"

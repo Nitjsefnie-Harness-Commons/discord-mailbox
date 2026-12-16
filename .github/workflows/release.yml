@@ -139,12 +139,12 @@ jobs:
       - name: Wait for the other gates on this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
+          DISCORD_MAILBOX_REPO: ${{ github.repository }}
+          DISCORD_MAILBOX_SHA: ${{ github.sha }}
           # Matched by equality: `tag` and `version`, tag.yml's two jobs, whose
           # own waiter gates the commit before it tags; and this job, though
           # the workflow id below already drops its run.
-          EXCLUDED: |-
+          DISCORD_MAILBOX_EXCLUDED: |-
             ${{ github.job }}
             tag
             version
@@ -158,7 +158,7 @@ jobs:
         # its checks dropped.
         run: |
           own="$(gh api -H "Cache-Control: no-cache" \
-            "repos/$REPO/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)"
+            "repos/$DISCORD_MAILBOX_REPO/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)"
           case "$own" in
             '' | *[!0-9]*)
               echo "Could not read this run's workflow id: '$own'" >&2
@@ -168,15 +168,15 @@ jobs:
           deadline=$(( SECONDS + 45 * 60 ))
           while [ "$SECONDS" -lt "$deadline" ]; do
             checks="$(gh api --paginate -H "Cache-Control: no-cache" \
-              "repos/$REPO/commits/$SHA/check-runs?per_page=100")"
+              "repos/$DISCORD_MAILBOX_REPO/commits/$DISCORD_MAILBOX_SHA/check-runs?per_page=100")"
             suites="$(gh api --paginate -H "Cache-Control: no-cache" \
-              "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
+              "repos/$DISCORD_MAILBOX_REPO/actions/runs?head_sha=$DISCORD_MAILBOX_SHA&per_page=100" \
               | jq -s --argjson own "$own" '[.[].workflow_runs[]
                         | select(.event == "push" or .event == "pull_request")
                         | select(.workflow_id != $own)
                         | .check_suite_id]')"
             runs="$(printf '%s' "$checks" \
-              | jq -r --argjson suites "$suites" --arg excluded "$EXCLUDED" '
+              | jq -r --argjson suites "$suites" --arg excluded "$DISCORD_MAILBOX_EXCLUDED" '
                   ($excluded | split("\n")) as $ex
                   | .check_runs[]
                   | select(.check_suite.id | IN($suites[]))
@@ -209,23 +209,23 @@ jobs:
             echo "Every check passed — proceeding."
             exit 0
           done
-          echo "Timed out after 45 minutes waiting for checks on $SHA" >&2
+          echo "Timed out after 45 minutes waiting for checks on $DISCORD_MAILBOX_SHA" >&2
           exit 1
 
       - name: Check the built wheel against its checksum
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          SUMS: ${{ needs.build.outputs.sha256sums }}
+          DISCORD_MAILBOX_REPO: ${{ github.repository }}
+          DISCORD_MAILBOX_RUN_ID: ${{ github.run_id }}
+          DISCORD_MAILBOX_SUMS: ${{ needs.build.outputs.sha256sums }}
         # The checksum comes from `build`'s output, not from the artifact it
         # vouches for. The artifact lands in a directory made fresh here.
         run: |
           dir="$RUNNER_TEMP/wheel"
           mkdir "$dir"
-          gh run download "$RUN_ID" --repo "$REPO" --name wheel --dir "$dir"
-          printf '%s\n' "$SUMS" > "$dir/SHA256SUMS"
+          gh run download "$DISCORD_MAILBOX_RUN_ID" --repo "$DISCORD_MAILBOX_REPO" --name wheel --dir "$dir"
+          printf '%s\n' "$DISCORD_MAILBOX_SUMS" > "$dir/SHA256SUMS"
           cd "$dir"
           wheel="$(awk '{print $2}' SHA256SUMS)"
           present="$(find . -mindepth 1 -maxdepth 1 ! -name SHA256SUMS -printf '%P\n')"
@@ -245,8 +245,8 @@ jobs:
       - name: Attach the wheel and its checksums to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          WHEEL: ${{ steps.verify.outputs.wheel }}
+          DISCORD_MAILBOX_REPO: ${{ github.repository }}
+          DISCORD_MAILBOX_WHEEL: ${{ steps.verify.outputs.wheel }}
         # A published asset never changes. On an existing release each asset
         # already there must match this build byte for byte, and only missing
         # ones are uploaded, so a rerun against an intact release changes
@@ -254,24 +254,24 @@ jobs:
         run: |
           tag="${GITHUB_REF#refs/tags/}"
           cd "$RUNNER_TEMP/wheel"
-          if ! gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$REPO" --verify-tag --title "$tag" \
-              --generate-notes "$WHEEL" SHA256SUMS
+          if ! gh release view "$tag" --repo "$DISCORD_MAILBOX_REPO" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$DISCORD_MAILBOX_REPO" --verify-tag --title "$tag" \
+              --generate-notes "$DISCORD_MAILBOX_WHEEL" SHA256SUMS
             echo "Published $tag."
             exit 0
           fi
 
-          names="$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name')"
+          names="$(gh release view "$tag" --repo "$DISCORD_MAILBOX_REPO" --json assets --jq '.assets[].name')"
           published="$RUNNER_TEMP/published"
           mkdir "$published"
           missing=()
           differ=()
-          for asset in "$WHEEL" SHA256SUMS; do
+          for asset in "$DISCORD_MAILBOX_WHEEL" SHA256SUMS; do
             if ! printf '%s\n' "$names" | grep -Fxq -- "$asset"; then
               missing+=("$asset")
               continue
             fi
-            gh release download "$tag" --repo "$REPO" --pattern "$asset" --dir "$published"
+            gh release download "$tag" --repo "$DISCORD_MAILBOX_REPO" --pattern "$asset" --dir "$published"
             if [ "$(sha256sum < "$published/$asset")" != "$(sha256sum < "$asset")" ]; then
               differ+=("$asset")
             fi
@@ -284,5 +284,5 @@ jobs:
             echo "Release $tag already carries this build; nothing to upload."
             exit 0
           fi
-          gh release upload "$tag" --repo "$REPO" "${missing[@]}"
+          gh release upload "$tag" --repo "$DISCORD_MAILBOX_REPO" "${missing[@]}"
           echo "Uploaded ${missing[*]} to $tag."

@@ -2645,7 +2645,7 @@ def test_connector_log_partial_rotation_stage_crash_loop_has_bounded_temps(tmp):
     path.write_bytes(payload)
     # The portable path names the temp before writing it, so only its claim makes a torn one ours.
     child = r'''
-os.environ["DISCORD_MB_PORTABLE_PUBLICATION"] = "1"
+os.environ["DISCORD_MAILBOX_DISCORD_MB_PORTABLE_PUBLICATION"] = "1"
 real_write = os.write
 def partial_write(fd, data):
     if bytes(data) == b"a" * 31:

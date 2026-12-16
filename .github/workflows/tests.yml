@@ -226,7 +226,7 @@ jobs:
       - name: Run every mailbox suite on the portable publication path
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          DISCORD_MB_PORTABLE_PUBLICATION: "1"
+          DISCORD_MAILBOX_DISCORD_MB_PORTABLE_PUBLICATION: "1"
         run: |
           mkdir -p "$RUNNER_TEMP/portable-real"
           ln -sfn "$RUNNER_TEMP/portable-real" "$RUNNER_TEMP/portable-tmp"
