@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-'Discord-backed mailbox for selected-harness agent communication. CLI reference: the composed `discord` skill.'
+'File-backed Discord mailbox and connector for autonomous agents.'
 
 __version__ = "0.45.0"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls without a

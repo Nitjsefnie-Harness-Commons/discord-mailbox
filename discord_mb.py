@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Discord-backed mailbox for selected-harness agent communication.
+"""File-backed Discord mailbox and connector for autonomous agents.
 
 The implementation lives in :mod:`discord_mb_lib`; this module remains the
 canonical executable and compatibility import surface.
