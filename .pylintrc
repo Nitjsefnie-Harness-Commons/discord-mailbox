@@ -18,7 +18,7 @@ disable=
     broad-exception-raised,
     global-statement,
     too-few-public-methods,
-# The package is one logical unit split across four modules, and its whole
+# The package is one logical unit split across modules, and its whole
 # hardened surface -- _ConnectorOwnership, _ConnectorLogWriter, every staging
 # and journal helper -- is underscore-prefixed. The public surface is the CLI
 # in discord_mb.py. Cross-module access to those internals is the design.
