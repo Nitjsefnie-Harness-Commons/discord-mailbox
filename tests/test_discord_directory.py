@@ -140,18 +140,6 @@ def test_every_read_binds_own_and_trusted_entries_however_old_and_a_newer_entry_
     assert client.directory.edits == [(1, f"**dir-test** · <@{BOT}>\n\nnew profile")], client.directory.edits
 
 
-def test_an_invalid_trusted_list_stops_the_connector_at_startup(tmp):
-    async def script(client):
-        raise AssertionError("the connector reached the gateway")
-
-    try:
-        _run(tmp, [], script, env={_directory.TRUSTED: "bridge-bot"})
-    except SystemExit as e:
-        assert e.code == 1 and _directory.TRUSTED in (Path(tmp) / "connector.log").read_text(encoding="utf-8"), e.code
-    else:
-        raise AssertionError("the connector started with an invalid setting")
-
-
 def test_a_miss_rescans_only_once_the_last_scan_is_old_but_startup_always_scans(tmp):
     entries = [_msg(1, PROBE, f"**probe** · <@{PROBE}>")]       # no entry of its own yet
 

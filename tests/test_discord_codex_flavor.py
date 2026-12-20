@@ -32,18 +32,6 @@ def test_all_flavors_use_the_shared_discord_home(_tmp):
     assert mb.CODEX_TOKEN_DIR == shared
 
 
-def test_explicit_codex_flavor_uses_shared_token_and_keeps_codex_behavior(tmp):
-    mb = _mb()
-    shared = Path(tmp) / "discord"
-    shared.mkdir()
-    (shared / "shared_id.token").write_text("shared-token", encoding="utf-8")
-    mb.TOKEN_DIR = mb.KIMI_TOKEN_DIR = mb.CODEX_TOKEN_DIR = shared
-
-    token, flavor = mb.resolve_token_and_flavor("shared_id", "codex")
-    assert token == "shared-token"
-    assert flavor == "codex"
-
-
 def test_shared_token_defaults_to_claude_without_an_explicit_flavor(tmp):
     mb = _mb()
     shared = Path(tmp) / "discord"

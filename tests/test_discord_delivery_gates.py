@@ -1,10 +1,12 @@
 """Delivery gates: continuation frames, the allow-lists, the per-sender cap."""
+import json
 import types
 from pathlib import Path
+from unittest import mock
 
 import _gateway
 from _gateway import ALICE, BOT, GUILD, T0
-from discord_mb_lib import _delivery as D
+from discord_mb_lib import _delivery as D, _directory, _settings
 
 RAW, MALLORY, OTHER = 940000000000000003, 940000000000000004, 940000000000000005
 OTHER_GUILD = 950000000000000002
@@ -47,6 +49,20 @@ def _refused(call, name):
         assert name in str(e), e
     else:
         raise AssertionError(f"{name}: an invalid value was accepted")
+
+
+def test_an_empty_value_in_a_settings_file_falls_through_to_the_next_source(tmp):
+    neutral, legacy = Path(tmp) / ".agent-bundle", Path(tmp) / ".claude"
+    files = [folder / name for folder in (neutral, legacy) for name in ("settings.local.json", "settings.json")]
+    neutral.mkdir()
+    legacy.mkdir()
+    for values, want in ((("", "2", None, None), "2"), (("", "", "3", "4"), "3"), ((None, None, "", "4"), "4"),
+                         (("", "", "", ""), "default"), (("1", "2", "3", "4"), "1")):   # highest precedence first
+        for path, value in zip(files, values):
+            path.write_text(json.dumps({"env": {_directory.TRUSTED: value}}), encoding="utf-8")
+        with mock.patch.multiple(_settings, SETTINGS_DIR=neutral, LEGACY_SETTINGS_DIR=legacy, _cache=None):
+            got = _settings.setting(_directory.TRUSTED, "default")
+        assert got == want, (values, got)
 
 
 # --- allow-lists ------------------------------------------------------------
@@ -222,7 +238,7 @@ def test_an_invalid_setting_stops_the_connector_at_startup(tmp):
     async def script(client):
         raise AssertionError("the connector reached the gateway")
 
-    for name in ENV:
+    for name in (*ENV, _directory.TRUSTED):
         (Path(tmp) / name).mkdir()
         try:
             _run(Path(tmp) / name, {name: "10 per minute"}, script)
