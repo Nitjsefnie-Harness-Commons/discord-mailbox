@@ -1,28 +1,21 @@
-"""Deployment values for the canonical scripts: env first, settings.json second.
+"""Per-machine settings: environment first, settings files second.
 
-WHY THIS EXISTS
----------------
-Values that describe THIS deployment — R2 credentials, the docs-hub host, the
-bundle mirror repo, the Discord channel layout — were literals inside the
-scripts that use them. That is wrong twice over:
-
-  * the scripts ship in the bundle and are mirrored to git, so every one of
-    those values travelled with the code, and
-  * changing one meant editing a canonical script, which is the thing the
-    canonical-scripts rule exists to discourage.
-
-Configuration belongs in `~/.agent-bundle/settings.json`, a neutral
-per-machine home. Claude Code receives the same shared env block in its native
-settings and exports it into sessions. Outside a session — cron, a systemd
-unit, or a bare `python3 script.py` — this reader uses the neutral file, so a
-Kimi-only installation has the same configuration contract.
+`setting` reads the names of the bridge, directory and attachments channels,
+the broadcast role and the category `setup` uses (core.py), the delivery
+allow-lists, member gate and rate limit (_delivery.py) and the trusted
+directory authors (_directory.py). In the files they sit in the `env` block,
+so a connector that inherits no such environment, under cron or a systemd
+unit, still finds them.
 
 Precedence: os.environ -> ~/.agent-bundle/settings.local.json `env` ->
-~/.agent-bundle/settings.json `env` -> legacy ~/.claude settings -> the
-caller's default. Local-over-base mirrors how Claude Code itself merges the two
-files; the legacy fallback preserves existing machines through migration.
+~/.agent-bundle/settings.json `env` -> the legacy ~/.claude settings.local.json
+and settings.json `env`, in that order -> the caller's default.
 
-Stdlib only, OS-agnostic (SETUP.md edit discipline).
+The bot token, the usage_query.py path, the lock root and the portable
+publication switch come from the environment only: their callers pass
+`os.environ.get`, not `setting`, to `renamed`.
+
+Stdlib only, OS-agnostic.
 """
 import json
 import os
