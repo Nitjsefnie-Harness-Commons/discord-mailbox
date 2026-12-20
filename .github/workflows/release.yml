@@ -1,8 +1,8 @@
 name: release
 
-# Publishes the wheel a consumer installs, with SHA256SUMS beside it: an
-# installer that fetches "the newest release" has no other way to prove it got
-# the artifact this workflow built.
+# Publishes the wheel a consumer installs, with SHA256SUMS beside it, which
+# proves an intact download, not who or what built the wheel: one job
+# publishes both, with no attestation.
 #
 # Only `publish` holds a write token, and it runs no repository or third-party
 # code: `suites` and `build` run the code and install packages read-only, and
