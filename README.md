@@ -528,10 +528,14 @@ installs, Nitjsefnie-OSC/actionlint v1.7.12-queue.3, for `queue: max` in
 `claim.yml` and the `$/` calls to the pull request guard.
 
 `pip install --require-hashes -r .github/workflows/requirements-dev.txt`
-gets the pinned toolchain. Use `-co --exclude-standard`, not a bare
-`git ls-files`: a brand-new module is untracked until you stage it, and
-pylint would otherwise report a clean run over every file except the one
-you just wrote.
+gets pytest, pylint, pycodestyle, pyright, coverage, pip-audit and zizmor at
+their pinned versions, but not actionlint. The suite and pyright also need
+the runtime lock, installed by a second command:
+`pip install --require-hashes -r .github/workflows/requirements-runtime.txt`.
+
+Use `-co --exclude-standard`, not a bare `git ls-files`: a brand-new module
+is untracked until you stage it, and pylint would otherwise report a clean
+run over every file except the one you just wrote.
 
 Coverage:
 
