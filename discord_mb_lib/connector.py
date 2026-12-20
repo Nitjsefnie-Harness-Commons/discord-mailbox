@@ -275,7 +275,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             print(line, file=sys.stderr, flush=True)
 
     # Keep the legacy PID/cmdline guard for stale locks and connectors started
-    # by an older bundle version that did not have the OS sidecar yet.  It runs
+    # by an older version that did not have the OS sidecar yet.  It runs
     # before the log writer so a live master's log is never migrated or opened.
     if pidfile.exists():
         try:
@@ -2660,8 +2660,8 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             client.loop.create_task(usage_status_watcher())
             client.loop.create_task(heartbeat_watcher())
             client.loop.create_task(version_watcher())
-            # Built-in default status plugin: load it once at startup if the user
-            # hasn't installed one. A later `status-plugin set` replaces it (single
+            # Default status plugin: load it once at startup if its file exists and
+            # the user hasn't installed one. A later `status-plugin set` replaces it (single
             # slot). Best-effort — a failure here must never break the connector.
             try:
                 _default_plugin = default_status_plugin(flavor)

@@ -89,10 +89,9 @@ from ._temp_provenance import _linklike, ensure_owned_temp_dir  # noqa: E402
 from ._meta_claim import MetaRequestPending, _submitted, _take_response, _withdraw  # noqa: E402
 
 # --- Server topology (resolved by name at connector startup — no hardcoded IDs) ---
-# Overridable per machine: a server that lays its channels out differently sets
-# these in the `env` block of ~/.agent-bundle/settings.json instead of editing this
-# canonical script. The literals are the defaults a fresh server gets from
-# `discord_mb.py setup`, so an untouched install needs no configuration at all.
+# Overridable per machine: for a server that names its channels, role or category
+# differently, set these in the environment or in the `env` block of
+# ~/.agent-bundle/settings.json. The literals are the defaults.
 __SETTING_SPECS = (
     ('BRIDGE_CHANNEL_NAME', 'DISCORD_MB_BRIDGE_CHANNEL', 'agents'),
     ('DIRECTORY_CHANNEL_NAME', 'DISCORD_MB_DIRECTORY_CHANNEL',
@@ -1113,8 +1112,8 @@ def fetch_usage(timeout=60):
     candidates = [Path(override)] if override else []
     # Installed as a wheel there is no sibling helper at all: site-packages is
     # not the caller's scripts directory. The probe stays for a flat install,
-    # but the env var is what an installer sets, and a missing helper means
-    # "publish no board", never a crash.
+    # but a wheel install names the helper in the env var, and a missing helper
+    # means "publish no board", never a crash.
     candidates += [here / 'usage_query.py', here.parent / 'usage_query.py']
     script = next((candidate for candidate in candidates
                    if candidate.is_file()), None)
@@ -2044,14 +2043,14 @@ def status_plugin_down_event(identity, reason, attempts, manifest=None):
     if source:
         event['source'] = source
     return event
-# Built-in default status plugin (ships in the bundle next to the discord skill).
-# The connector loads it at startup when no status plugin is set; a `status-plugin
-# set` replaces it. It is also the reference example for authoring a custom one.
-# The built-in status-plugin paths and flavor map are refreshed above.
+# Default status plugin. This package ships none: __refresh_reload_state above
+# names a path per flavor under the harness's `skills/discord` directory. The
+# connector loads the file there, if any, at startup when no status plugin is
+# set; a `status-plugin set` replaces it.
 
 
 def default_status_plugin(flavor):
-    """The built-in status plugin for the identity flavor.
+    """The default status plugin's path for the identity flavor.
 
     'kimi' -> kimi-code wire, 'codex' -> Codex rollout, else Claude transcript.
     A flavor without its own adapter must NOT fall back to another provider's:

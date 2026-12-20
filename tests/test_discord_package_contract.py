@@ -1819,9 +1819,8 @@ def test_package_fetch_usage_resolves_the_helper_from_the_environment(tmp):
     """A wheel install has no sibling helper, so the path must be injectable.
 
     site-packages is not the caller's scripts directory, so a sibling probe
-    finds nothing in a wheel install. The installer points
-    DISCORD_MAILBOX_DISCORD_MB_USAGE_QUERY at the real helper; without it the
-    board is simply not published.
+    finds nothing in a wheel install. DISCORD_MAILBOX_DISCORD_MB_USAGE_QUERY
+    names the real helper; without it the board is simply not published.
     """
     core = importlib.import_module("discord_mb_lib.core")
     new, old = (Path(tmp) / name for name in ("new_usage_query.py", "old_usage_query.py"))
