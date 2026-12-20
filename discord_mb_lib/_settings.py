@@ -11,9 +11,9 @@ Precedence: os.environ -> ~/.agent-bundle/settings.local.json `env` ->
 ~/.agent-bundle/settings.json `env` -> the legacy ~/.claude settings.local.json
 and settings.json `env`, in that order -> the caller's default.
 
-The bot token, the usage_query.py path, the lock root and the portable
-publication switch come from the environment only: their callers pass
-`os.environ.get`, not `setting`, to `renamed`.
+The environment variables for the bot token, the usage_query.py path, the lock
+root and the portable publication switch are never looked up in the settings
+files: their callers pass `os.environ.get`, not `setting`, to `renamed`.
 
 Stdlib only, OS-agnostic.
 """
