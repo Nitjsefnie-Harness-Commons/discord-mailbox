@@ -533,9 +533,11 @@ their pinned versions, but not actionlint. The suite and pyright also need
 the runtime lock, installed by a second command:
 `pip install --require-hashes -r .github/workflows/requirements-runtime.txt`.
 
-Use `-co --exclude-standard`, not a bare `git ls-files`: a brand-new module
-is untracked until you stage it, and pylint would otherwise report a clean
-run over every file except the one you just wrote.
+Name a new module in `.gitignore` first: that file is deny-by-default and
+hides the module from `git ls-files -co --exclude-standard` until then. Once
+named, the module is untracked until you stage it, so keep the `-co`: with a
+bare `git ls-files`, pylint would report a clean run over every file except
+the one you just wrote.
 
 Coverage:
 
