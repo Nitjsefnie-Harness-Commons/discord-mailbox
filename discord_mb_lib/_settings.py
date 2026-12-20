@@ -52,7 +52,7 @@ def _file_env(force=False):
                     continue
                 if isinstance(block, dict):
                     merged.update({k: v for k, v in block.items()
-                                   if isinstance(v, str)})
+                                   if v and isinstance(v, str)})
         _cache = merged
     return _cache
 
@@ -60,7 +60,7 @@ def _file_env(force=False):
 def setting(name, default=None):
     """Value for `name`: environment, then settings.json, then `default`.
 
-    An empty environment variable counts as unset — an exported-but-blank value
+    An empty value counts as unset in every source — an exported-but-blank one
     is how a shell accident looks, and silently adopting "" would take a
     deployment value down to nothing without a word.
     """

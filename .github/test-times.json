@@ -249,7 +249,8 @@
         0.01
       ],
       "tests/test_discord_log_recovery.py": [
-        2.96
+        2.96,
+        3.99
       ],
       "tests/test_discord_log_rotation.py": [
         258.8
@@ -344,7 +345,8 @@
         3.66
       ],
       "tests/test_discord_log_rotation.py": [
-        274.75
+        274.75,
+        192.49
       ],
       "tests/test_discord_log_stale_journal.py": [
         71.25
@@ -404,7 +406,8 @@
         0.61
       ],
       "tests/test_discord_delivery_gates.py": [
-        0.8
+        0.8,
+        2.51
       ],
       "tests/test_discord_directory.py": [
         11.3
@@ -533,7 +536,8 @@
         0.1
       ],
       "tests/test_discord_log_recovery.py": [
-        10.09
+        10.09,
+        17.56
       ],
       "tests/test_discord_log_rotation.py": [
         386.57
@@ -546,7 +550,8 @@
         2.07
       ],
       "tests/test_discord_meta_claim.py": [
-        4.22
+        4.22,
+        6.35
       ],
       "tests/test_discord_move.py": [
         0.08
@@ -565,7 +570,8 @@
         0.73
       ],
       "tests/test_discord_send_failures.py": [
-        6.56
+        6.56,
+        11.79
       ],
       "tests/test_discord_sender_labels.py": [
         4.7

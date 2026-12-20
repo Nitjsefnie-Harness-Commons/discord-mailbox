@@ -1,7 +1,7 @@
 {
   ".github/dependabot.yml": [
-    1102,
-    1476
+    991,
+    1464
   ],
   ".github/workflows/actionlint.yml": [
     2038,
@@ -28,8 +28,8 @@
     6261
   ],
   ".github/workflows/tests.yml": [
-    3212,
-    8401
+    3065,
+    8270
   ],
   ".github/workflows/types.yml": [
     957,
@@ -40,8 +40,8 @@
     56
   ],
   "discord_mb_lib/_settings.py": [
-    2002,
-    2881
+    1909,
+    2907
   ],
   "discord_mb_lib/_temp_provenance.py": [
     1367,
