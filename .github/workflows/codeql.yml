@@ -5,15 +5,10 @@ name: codeql
 # repository; findings land in the Security tab rather than turning the
 # build red, so a new upstream query cannot block an unrelated push.
 #
-# TRIGGER DIFFERS FROM THE OTHER WORKFLOWS ON PURPOSE. The rest of the
-# suite builds on `pull_request_review` once an approving review lands.
-# CodeQL does not, because `analyze` uploads its SARIF against the ref and
-# SHA of the *event*, while our checkout step deliberately takes
-# `pull_request.head.sha`. On a review event those two are different
-# commits, so the alerts would be filed against a tree that was never the
-# one analysed. A mergeable same-repo PR's head is analysed, merged onto its
-# base, by its `pull_request` run (its push run skips once the lookup sees
-# it mergeable); `push` covers the rest.
+# The push and pull_request triggers are those of tests, lint and types. A
+# mergeable same-repo PR's head is analysed, merged onto its base, by its
+# `pull_request` run (its push run skips once the lookup sees it mergeable);
+# `push` covers the rest.
 #
 # The weekly cron is not redundant with push: CodeQL's query packs are
 # updated continuously, and a new query only ever runs against code that
@@ -79,9 +74,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # No `ref:` here, unlike the other workflows: CodeQL must analyse
-          # exactly the commit it will file alerts against, which is the
-          # event's own SHA.
+          # No `ref:` here: `analyze` uploads its SARIF against the event's
+          # ref and SHA, so CodeQL must analyse exactly that commit.
           persist-credentials: false
 
       # The extractor runs on the python3 in PATH.
