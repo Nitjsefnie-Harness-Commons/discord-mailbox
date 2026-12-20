@@ -859,7 +859,7 @@ def test_reload_refreshes_environment_backed_configuration(tmp):
 
 
 def test_reload_refreshes_home_derived_paths(tmp):
-    """Reload follows a changed home for token and built-in plugin paths."""
+    """Reload follows a changed home for token and default status plugin paths."""
     script = (
         "import importlib, os, pathlib, sys, tempfile\n"
         f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"

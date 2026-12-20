@@ -1112,7 +1112,7 @@ def fetch_usage(timeout=60):
     candidates = [Path(override)] if override else []
     # Installed as a wheel there is no sibling helper at all: site-packages is
     # not the caller's scripts directory. The probe stays for a flat install,
-    # but a wheel install names the helper in the env var, and a missing helper
+    # but for a wheel install the env var names the helper, and a missing helper
     # means "publish no board", never a crash.
     candidates += [here / 'usage_query.py', here.parent / 'usage_query.py']
     script = next((candidate for candidate in candidates
