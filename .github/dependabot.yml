@@ -1,14 +1,10 @@
-# Every dependency in this repo is pinned to an exact version, deliberately:
-# a tool or library release must never turn CI red on an unchanged commit.
+# pyproject.toml declares only lower bounds. CI installs its Python packages
+# from hashed locks and runs each action at a commit SHA, deliberately: a tool
+# or library release must never turn CI red on an unchanged commit.
 # The cost of that choice is that pins go stale silently, and a stale pin is
 # how a fixed CVE stays exploitable. Dependabot pays that cost back — it is
-# the counterpart to audit.yml, which detects the problem but cannot fix it.
-#
-# Note the interaction with the repo's CI policy: PRs are not built until an
-# approving review lands (see tests.yml), so a Dependabot PR sits unbuilt
-# until a human looks at it. That is the existing policy working as intended,
-# not an extra cost of enabling this — an unreviewed bump is exactly the kind
-# of change that should not get a runner.
+# the counterpart to audit.yml, which finds a vulnerable package in the locks
+# but cannot fix it.
 #
 # There is no npm entry: this repo has no JavaScript at all.
 
