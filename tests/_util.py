@@ -1,10 +1,9 @@
-"""Shared helpers for the bundle's source-only test suites.
+"""Shared helpers for this repository's test suites.
 
 Not a suite itself -- pytest's test-file patterns do not match its name.
 
 Stdlib only at import, so scripts/ci/perf_workloads.py loads it without
-pytest; skip() imports pytest when a test calls it. OS-agnostic (SETUP.md
-edit discipline).
+pytest; skip() imports pytest when a test calls it. OS-agnostic.
 """
 import contextlib
 import importlib.util

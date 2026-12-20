@@ -10,7 +10,7 @@ These pin the three things the flavor selects, and the failure direction that
 matters most: a flavor must never fall back to another provider's adapter,
 because a wrong adapter reports confidently wrong presence rather than none.
 
-Stdlib only, OS-agnostic (SETUP.md edit discipline).
+Stdlib only, OS-agnostic.
 """
 import os
 from pathlib import Path

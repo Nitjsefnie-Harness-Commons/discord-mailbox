@@ -5,7 +5,7 @@ voice-channel names. Everything asserted here is a PURE function — no gateway,
 so the suite is offline and safe to run anywhere. The live end of the feature
 (renaming a real channel) is exercised by running a connector, not by tests.
 
-Stdlib only, OS-agnostic (SETUP.md edit discipline).
+Stdlib only, OS-agnostic.
 """
 # pylint: disable=subprocess-run-check
 # Every subprocess.run below is a probe whose exit status is the

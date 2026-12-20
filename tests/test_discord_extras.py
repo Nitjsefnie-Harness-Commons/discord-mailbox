@@ -10,7 +10,7 @@ The Components-V2 fixture below is a verbatim payload of a forwarded status
 post. Objects are built with discord.py's own factories, so this exercises the
 real parsing path rather than a hand-made stand-in, and needs no network.
 
-Stdlib only apart from discord.py itself, OS-agnostic (SETUP.md edit discipline).
+Stdlib only apart from discord.py itself, OS-agnostic.
 """
 import json
 import os

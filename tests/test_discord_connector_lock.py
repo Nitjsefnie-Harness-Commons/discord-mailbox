@@ -11,7 +11,7 @@ failure direction: when the cmdline cannot be read the answer is "unknown", and
 unknown must behave as "still a connector". Guessing "stale" starts a SECOND
 connector on one identity, which is worse than the stale lock.
 
-Stdlib only, OS-agnostic (SETUP.md edit discipline).
+Stdlib only, OS-agnostic.
 """
 import contextlib
 import errno

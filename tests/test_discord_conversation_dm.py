@@ -6,7 +6,7 @@ connector runs on a stand-in gateway client whose `on_ready` and `meta_watcher`
 are the production closures, a request file is dropped in the connector's
 metadata inbox and the response file is read back.
 
-Stdlib only apart from discord.py itself, OS-agnostic (SETUP.md edit discipline).
+Stdlib only apart from discord.py itself, OS-agnostic.
 """
 import asyncio
 import contextlib
