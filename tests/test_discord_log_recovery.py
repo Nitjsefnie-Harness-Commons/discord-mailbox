@@ -45,9 +45,11 @@ def test_a_replaced_backup_or_a_vanished_owned_file_is_still_refused(tmp):
         assert "namespace path was replaced" in str(caught[0]), caught
     finally:
         owner.close()
+
     def foreign_file(backup):
         backup.with_name("foreign").write_bytes(b"FOREIGN\n")
         os.replace(backup.with_name("foreign"), backup)
+
     def dangling_link(backup):
         backup.unlink()
         try:
@@ -56,10 +58,12 @@ def test_a_replaced_backup_or_a_vanished_owned_file_is_still_refused(tmp):
             _util.skip("this platform cannot create a symlink")
     real = {name: m._ConnectorLogWriter.__dict__[name] for name in
             ("_journal_file_state", "_write_migration_manifest", "_write_migration_temp", "_cleanup_journal_temp", "_fsync_directory")}
+
     def hardlink(backup):
         backup.with_name("external").write_bytes(b"EXTERNAL\n")
         backup.unlink()
         os.link(backup.with_name("external"), backup)
+
     def hardlink_at(name, method, fault=True, when=lambda *args: True):  # swap .1 when the rotation reaches `method`
         def row(backup):
             def swap_then_fault(self, *args, **kwargs):
@@ -74,6 +78,7 @@ def test_a_replaced_backup_or_a_vanished_owned_file_is_still_refused(tmp):
         row.__name__ = name
         return row
     staging_fault = hardlink_at("hardlink_then_staging_fault", "_write_migration_temp")
+
     def rotation_then_hardlink_staging_fault(backup):  # a completed rotation clears its own mark
         writer.write("x" * 25)
         staging_fault(backup)
@@ -104,12 +109,12 @@ def test_a_slot_swapped_during_a_rotation_is_refused_and_never_written(tmp):
     """A backup or the active file swapped in before a rotation ends refuses every later write."""
     m = _mod()
     cls = m._ConnectorLogWriter
-    # The swap lands after the last publish, then after the journal unlink and before the reopen.
     for seam, victim, refusal in (("_publish_in_place", "connector.log.1", "namespace path"),
                                   ("_cleanup_journal_temp", "connector.log", "identity")):
         path = Path(tmp) / seam / "connector.log"
         path.parent.mkdir()
         writer, real = _filled(m, path), cls.__dict__[seam]
+
         def swap(*args, call=getattr(writer, seam), seam=seam, real=real, target=path.with_name(victim)):
             setattr(cls, seam, real)  # one swap per row
             result = call(*args)
@@ -126,12 +131,11 @@ def test_a_slot_swapped_during_a_rotation_is_refused_and_never_written(tmp):
             setattr(cls, seam, real)
             writer.close()
         assert path.with_name(victim).read_bytes() == b"FOREIGN\n", seam  # swapped, and never written
-    # A rotation, synchronous or on its worker, reads the active only through a handle on the owned inode: a file put at its
-    # name for that open, then swapped back, refuses the rotation and moves no slot. Windows refuses to rename the open active.
     for background in (False, True)[:2 * (os.name != "nt")]:
         path, swapped = Path(tmp) / f"read-{background}" / "connector.log", threading.Event()
         path.parent.mkdir()
         writer = _filled(m, path)
+
         def swap_open(name, flags, *args, path=path, swapped=swapped, real=os.open):  # once, for the active's read-only open
             if swapped.is_set() or os.fspath(name) != str(path) or flags & (os.O_WRONLY | os.O_RDWR):
                 return real(name, flags, *args)
@@ -173,9 +177,11 @@ def test_a_rotation_that_failed_after_publishing_recovers_once_the_fault_clears(
     real_replace, real_fsync = os.replace, m._ConnectorLogWriter._fsync_directory
     real_cleanup = m._ConnectorLogWriter._cleanup_journal_temp
     fault = {"published": False, "left": 2, "fired": 0}
+
     def replace(src, dst, *args, **kwargs):
         real_replace(src, dst, *args, **kwargs)
         fault["published"] |= Path(dst).name.startswith("connector.log.")
+
     def fsync(directory):
         if fault["left"] and fault["published"]:
             fault["left"], fault["fired"] = fault["left"] - 1, fault["fired"] + 1
@@ -231,7 +237,6 @@ def test_a_backup_deleted_while_a_rotation_journal_is_pending_is_absent(tmp):
             fault["left"] -= 1
             raise OSError("injected fault after a published slot")
         real_fsync.__func__(directory)
-    # .1 moves to .2 first, then the stage takes .1: deleting .1 then leaves the active's bytes in the active alone.
     for victim, after in (("connector.log.2", 1), ("connector.log.2", 2), ("connector.log.1", 2)):
         path = Path(tmp) / f"{victim}-{after}" / "connector.log"
         path.parent.mkdir()
@@ -291,8 +296,6 @@ def test_a_finished_rotation_whose_journal_unlink_failed_is_discarded(tmp):
 def test_a_slot_swapped_while_a_rotation_journal_recovers_is_refused(tmp):
     """Recovery holds each slot to the identity it expects there, so a swap during it refuses every write."""
     m = _mod()
-    # The rotation faults before its active publish and a foreign file takes .2 once recovery's active publish lands; or it
-    # faults before its first shift and the swap lands between recovery's classification and its apply.
     for fault_at, swap_at, refusal, error in (("_publish_in_place", "_publish_in_place", "namespace path was replaced while owned", m._ConnectorOwnershipError),
                                               ("_publish_rotation_slot", "_apply_rotation", "journal destination was rebound", RuntimeError)):
         path = Path(tmp) / fault_at / "connector.log"
@@ -432,7 +435,6 @@ def test_the_watchdog_closes_first_and_a_failed_log_write_falls_back_to_stderr(t
                 if "log" in order:
                     break
                 await asyncio.sleep(0.1)
-
     try:
         _gateway.run(tmp, script, keep=("parent_watchdog",))
     finally:
@@ -443,9 +445,7 @@ def test_the_watchdog_closes_first_and_a_failed_log_write_falls_back_to_stderr(t
 
 
 def test_a_rotation_journal_with_an_infinite_cut_is_refused_as_damaged(tmp):
-    """A journal whose active cut is not finite fails like any other damaged journal, not with OverflowError."""
-    m = _mod()
-    lock_root, path = m._ConnectorOwnership._IDENTITY_LOCK_ROOT, _crashed(Path(tmp), "record", "bg")
+    lock_root, path = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, _crashed(Path(tmp), "record", "bg")
     _edit_swap(next(lock_root.glob("*.rotate.swap")), "an infinite cut")
     before = [p.read_bytes() for p in _window(path)]
     with _refuses("the infinite cut escaped as a raw OverflowError", RuntimeError) as caught:
