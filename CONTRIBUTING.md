@@ -39,12 +39,12 @@ other type on such a scope.
   `tolerance` and its `python` and `environment` objects: `perf_gate.py`
   reads exactly those keys and the README documents them.
 - `perf.yml` runs on the `ubuntu-24.04` image and the Python (3.15.2) that
-  `perf-budget.json` records, since a callgrind count moves with both and the
-  record changes only through the ratchet. The suite matrix in `tests.yml`
-  sets up 3.14 and 3.15, and its `floors` job sets up 3.14, the lowest
-  `requires-python` admits, since it runs on the lowest dependency releases
-  `pyproject.toml` admits. Every other job that sets up a Python, with
-  `setup-python` or `dependency-audit`'s `python-version`, sets up 3.15. A job
+  `perf-budget.json` records, since a callgrind count moves with both. The
+  suite matrix in `tests.yml` sets up 3.14 and 3.15, and its `floors` job
+  sets up 3.14, the lowest `requires-python` admits, since it runs on the
+  lowest dependency releases `pyproject.toml` admits. Every other job that
+  sets up a Python, with `setup-python` or `dependency-audit`'s
+  `python-version`, sets up 3.15. A job
   whose steps or actions call `python3`, such as `tag.yml`, `ci-gate.yml`,
   `ci-gate-publish.yml`, `size-baseline.yml`, `secrets.yml`, the CodeQL
   analysis, and the `plan` and `report` jobs of `tests.yml` and the job of
@@ -57,7 +57,9 @@ other type on such a scope.
   gates. A branch with no pull request, or with a conflicted one, which gets
   no `pull_request` run, is still gated. `codeql.yml` needs `pull_request`
   too: a fork's push runs nothing here, and `analyze (python)` is a required
-  check. The push trigger ignores Markdown, `LICENSE` and `.gitignore`;
+  check. The push trigger ignores Markdown, `LICENSE` and `.gitignore`, which
+  hold no code or workflow; the wheel builds package `README.md` and
+  `LICENSE`, and a pull request's run builds a change to either.
   `pull_request` has no filter, since the required checks, `ci-gate` over
   these workflows among them, must report on every pull request. A newer
   push to a branch other than main cancels the older run; each push to main
@@ -73,8 +75,8 @@ other type on such a scope.
   `pnpm-version` have no effect while `ecosystems` is `python`; the workflow
   spells out every input of the action.
 - `actionlint.yml` installs zizmor from `requirements-dev.txt`, the lock of
-  the CI toolchain, not from a lock of its own. It has no PyYAML step, which
-  serves to lint an `action.yml`, and this repository has none.
+  the CI toolchain, not from a lock of its own. It has no PyYAML step: that
+  step serves to lint an `action.yml`, and this repository has none.
 - `release.yml` attaches no provenance attestation. Only its `publish` job
   holds a write token and it runs no third-party code; attesting needs
   `id-token: write`, `attestations: write` and a third-party action in
@@ -83,8 +85,8 @@ other type on such a scope.
 - `release.yml` runs the suites in a job apart from `build`, so nothing they
   install is in the environment that builds the wheel. `publish` waits for
   the commit's other gates, because a `v*` tag pushed by hand never went
-  through `tag.yml`. It has no `replace` input: a published asset never
-  changes, a rerun uploads only what is missing and fails if an asset
+  through `tag.yml`. The workflow has no `replace` input: a published asset
+  never changes, a rerun uploads only what is missing and fails if an asset
   differs, and rebuilding a tag gives the same wheel bytes.
 - `tag.yml` watches only `discord_mb_lib/core.py`, which holds `__version__`,
   so a push that cannot change the version starts no run. Its `version` job
