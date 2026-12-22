@@ -45,26 +45,21 @@ def test_a_replaced_backup_or_a_vanished_owned_file_is_still_refused(tmp):
         assert "namespace path was replaced" in str(caught[0]), caught
     finally:
         owner.close()
-
     def foreign_file(backup):
         backup.with_name("foreign").write_bytes(b"FOREIGN\n")
         os.replace(backup.with_name("foreign"), backup)
-
     def dangling_link(backup):
         backup.unlink()
         try:
             os.symlink(backup.with_name("missing-target"), backup)
         except (OSError, NotImplementedError):
             _util.skip("this platform cannot create a symlink")
-
     real = {name: m._ConnectorLogWriter.__dict__[name] for name in
             ("_journal_file_state", "_write_migration_manifest", "_write_migration_temp", "_cleanup_journal_temp", "_fsync_directory")}
-
     def hardlink(backup):
         backup.with_name("external").write_bytes(b"EXTERNAL\n")
         backup.unlink()
         os.link(backup.with_name("external"), backup)
-
     def hardlink_at(name, method, fault=True, when=lambda *args: True):  # swap .1 when the rotation reaches `method`
         def row(backup):
             def swap_then_fault(self, *args, **kwargs):
@@ -78,13 +73,10 @@ def test_a_replaced_backup_or_a_vanished_owned_file_is_still_refused(tmp):
             setattr(m._ConnectorLogWriter, method, swap_then_fault)
         row.__name__ = name
         return row
-
     staging_fault = hardlink_at("hardlink_then_staging_fault", "_write_migration_temp")
-
     def rotation_then_hardlink_staging_fault(backup):  # a completed rotation clears its own mark
         writer.write("x" * 25)
         staging_fault(backup)
-
     for replace in (foreign_file, hardlink_at("hardlink_mid_rotation", "_journal_file_state", fault=False),
                     hardlink_at("hardlink_then_journal_fault", "_write_migration_manifest"),
                     hardlink_at("hardlink_then_journal_create_fsync_fault", "_fsync_directory"),
@@ -118,7 +110,6 @@ def test_a_slot_swapped_during_a_rotation_is_refused_and_never_written(tmp):
         path = Path(tmp) / seam / "connector.log"
         path.parent.mkdir()
         writer, real = _filled(m, path), cls.__dict__[seam]
-
         def swap(*args, call=getattr(writer, seam), seam=seam, real=real, target=path.with_name(victim)):
             setattr(cls, seam, real)  # one swap per row
             result = call(*args)
@@ -141,7 +132,6 @@ def test_a_slot_swapped_during_a_rotation_is_refused_and_never_written(tmp):
         path, swapped = Path(tmp) / f"read-{background}" / "connector.log", threading.Event()
         path.parent.mkdir()
         writer = _filled(m, path)
-
         def swap_open(name, flags, *args, path=path, swapped=swapped, real=os.open):  # once, for the active's read-only open
             if swapped.is_set() or os.fspath(name) != str(path) or flags & (os.O_WRONLY | os.O_RDWR):
                 return real(name, flags, *args)
@@ -183,17 +173,14 @@ def test_a_rotation_that_failed_after_publishing_recovers_once_the_fault_clears(
     real_replace, real_fsync = os.replace, m._ConnectorLogWriter._fsync_directory
     real_cleanup = m._ConnectorLogWriter._cleanup_journal_temp
     fault = {"published": False, "left": 2, "fired": 0}
-
     def replace(src, dst, *args, **kwargs):
         real_replace(src, dst, *args, **kwargs)
         fault["published"] |= Path(dst).name.startswith("connector.log.")
-
     def fsync(directory):
         if fault["left"] and fault["published"]:
             fault["left"], fault["fired"] = fault["left"] - 1, fault["fired"] + 1
             raise OSError(5, "injected I/O fault after a rotated slot was published")
         real_fsync(directory)
-
     os.replace, m._ConnectorLogWriter._fsync_directory = replace, staticmethod(fsync)
     try:
         for attempt in (1, 2):  # the rotation itself, then a recovery while the fault holds

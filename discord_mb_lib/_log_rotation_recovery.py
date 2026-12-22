@@ -43,7 +43,7 @@ class _RotationRecovery:
             else:
                 plan = self._classify_rotation(
                     self._rotation_entries(manifest, root, log_name))
-        except (KeyError, TypeError, ValueError, ArithmeticError) as exc:  # int(Infinity)
+        except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
             raise RuntimeError(
                 f'cannot recover connector log journal {journal}: {exc}') from exc
         except RuntimeError:
