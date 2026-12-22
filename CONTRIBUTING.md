@@ -26,17 +26,22 @@ other type on such a scope.
 
 - `tests.yml` runs test-ratchet's `report` with `hysteresis: "0"`, not the
   action's default of 1.5: any rise above the recorded `measured` raises the
-  coverage floor, to the new figure minus the gap of 1.5. The gap is the
-  `gap` key of `.github/ci-thresholds.json`, not a `report` input, so
+  coverage floor, to the new figure minus the gap of 1.5. The floor only
+  rises, and is lower than in the other repositories because the suites cover
+  less of the package. The gap is the `gap` key of
+  `.github/ci-thresholds.json`, not a `report` input, written out so that
   `records-only-rise` fails a change that raises or removes it.
-- `.github/perf-budget.json` keeps `counter: "callgrind Ir"`, a fractional
-  `tolerance` and its `python` and `environment` objects:
-  `scripts/ci/perf_gate.py` reads exactly those keys and the README documents
-  them.
-- `perf.yml` runs the Python that `perf-budget.json` records (3.15.2), since a
-  callgrind count moves with the interpreter and the record changes only
-  through the ratchet. The suite matrix in `tests.yml` sets up 3.14 and 3.15,
-  and the `floors` job of `tests.yml` sets up 3.14, the lowest
+- The perf gate is a workflow of its own, `perf.yml`, with its script in
+  `scripts/ci/` beside `ci_gate.py`: `ci-gate` covers the workflow by its
+  path, and `scripts/ci/perf_gate.py` reads a change to `perf.yml`,
+  `perf_gate.py` or `perf_workloads.py` as a change of the measurement.
+  `.github/perf-budget.json` keeps `counter: "callgrind Ir"`, a fractional
+  `tolerance` and its `python` and `environment` objects: `perf_gate.py`
+  reads exactly those keys and the README documents them.
+- `perf.yml` runs on the `ubuntu-24.04` image and the Python (3.15.2) that
+  `perf-budget.json` records, since a callgrind count moves with both and the
+  record changes only through the ratchet. The suite matrix in `tests.yml`
+  sets up 3.14 and 3.15, and its `floors` job sets up 3.14, the lowest
   `requires-python` admits, since it runs on the lowest dependency releases
   `pyproject.toml` admits. Every other job that sets up a Python, with
   `setup-python` or `dependency-audit`'s `python-version`, sets up 3.15. A job
@@ -46,11 +51,49 @@ other type on such a scope.
   `test-ratchet-comment.yml`, whose test-ratchet actions call it, sets one up
   rather than use the one the runner image ships, which changes with the
   image.
+- `tests.yml`, `lint.yml`, `types.yml`, `codeql.yml`, `actionlint.yml` and
+  `perf.yml` run on every pull request and on a push to any branch; their
+  `guard` job skips a push that an open, mergeable pull request already
+  gates. A branch with no pull request, or with a conflicted one, which gets
+  no `pull_request` run, is still gated. `codeql.yml` needs `pull_request`
+  too: a fork's push runs nothing here, and `analyze (python)` is a required
+  check. The push trigger ignores Markdown, `LICENSE` and `.gitignore`;
+  `pull_request` has no filter, since the required checks, `ci-gate` over
+  these workflows among them, must report on every pull request. A newer
+  push to a branch other than main cancels the older run; each push to main
+  runs in a group of its own.
+- `lint.yml` keeps the jobs `pycodestyle` and `pylint`, and `types.yml` the
+  job `pyright`: main's required checks go by these names, and one job per
+  tool names the tool that failed.
+- `audit.yml` passes `require-hashes: 'true'` because pip-audit is installed
+  from a hash-pinned lock, and `--disable-pip` because every manifest it
+  audits is a lock of the full transitive tree with hashes, so pip-audit
+  reads the pins and neither resolves nor builds anything. `manifests` and
+  `pip-audit-requirements` name the locks where they are. `node-version` and
+  `pnpm-version` have no effect while `ecosystems` is `python`; the workflow
+  spells out every input of the action.
+- `actionlint.yml` installs zizmor from `requirements-dev.txt`, the lock of
+  the CI toolchain, not from a lock of its own. It has no PyYAML step, which
+  serves to lint an `action.yml`, and this repository has none.
 - `release.yml` attaches no provenance attestation. Only its `publish` job
   holds a write token and it runs no third-party code; attesting needs
   `id-token: write`, `attestations: write` and a third-party action in
   `publish` or in `build`, which installs packages. `SHA256SUMS` is the
   integrity record.
+- `release.yml` runs the suites in a job apart from `build`, so nothing they
+  install is in the environment that builds the wheel. `publish` waits for
+  the commit's other gates, because a `v*` tag pushed by hand never went
+  through `tag.yml`. It has no `replace` input: a published asset never
+  changes, a rerun uploads only what is missing and fails if an asset
+  differs, and rebuilding a tag gives the same wheel bytes.
+- `tag.yml` watches only `discord_mb_lib/core.py`, which holds `__version__`,
+  so a push that cannot change the version starts no run. Its `version` job
+  builds the package with a read-only token; its `tag` job holds the write
+  token, runs no repository code, and both waits and creates the tag, so
+  nothing stands between the last read of the checks and the tag.
+  `release.yml` leaves both jobs out of its own wait by name. No job bumps
+  the version after a release: main keeps the released version until the
+  next bump.
 - `tag.yml` waits on every other check run of the commit rather than on one
   aggregate, because `ci-gate` is published for pull request heads only:
   `ci-gate-publish.yml` posts it as a commit status after a covered
@@ -78,8 +121,10 @@ other type on such a scope.
   its `name:` alone (the publisher matches workflows by name), takes two: the
   first removes it from `COVERED` and `workflows:`, and the second changes the
   workflow file and adds it back to both under its new path and `name:`.
-- `size-baseline.yml` holds both the merge-conflict marker check and the
-  gate-freshness check, in one required job.
+- `size-baseline.yml` holds the merge-conflict marker check, the
+  gate-freshness check and the commit-scopes check in one required job: it
+  runs on every pull request and every push to main with no path filter,
+  while the lint workflows skip a push that changes only documentation.
 
 ## Licence
 
