@@ -101,10 +101,9 @@ jobs:
         run: ./actionlint -color .github/workflows/*.yml
 
       - name: zizmor
-        # Runs even when actionlint is red, so one push reports both gates —
-        # the same pattern lint.yml uses for pylint/pycodestyle. Not when
-        # the install itself failed, which would report a tool bug as a
-        # clean audit.
+        # Runs even when actionlint is red, so one push reports both gates.
+        # Not when the install itself failed, which would report a tool bug
+        # as a clean audit.
         if: ${{ !cancelled() && steps.install_zizmor.outcome == 'success' }}
         env:
           # Enables the online audits (resolving action refs, checking for
