@@ -10,6 +10,7 @@ from pathlib import Path
 import _gateway
 import _util
 from test_discord_log_rotation import LIMIT, _filled, _hidden, _mod, _patched, _rebind, _refuses, _restart, _window, pytestmark  # pylint: disable=unused-import
+from test_discord_log_stale_journal import _crashed, _edit_swap
 
 
 def test_a_deleted_backup_is_absent_and_later_writes_succeed(tmp):
@@ -452,3 +453,15 @@ def test_the_watchdog_closes_first_and_a_failed_log_write_falls_back_to_stderr(t
     assert order == ["close", "log"], order
     lines = [line for line in err.getvalue().splitlines() if "gone, shutting down" in line]
     assert len(lines) == 1 and "injected connector log failure" in lines[0], err.getvalue()
+
+
+def test_a_rotation_journal_with_an_infinite_cut_is_refused_as_damaged(tmp):
+    """A journal whose active cut is not finite fails like any other damaged journal, not with OverflowError."""
+    m = _mod()
+    lock_root, path = m._ConnectorOwnership._IDENTITY_LOCK_ROOT, _crashed(Path(tmp), "record", "bg")
+    _edit_swap(next(lock_root.glob("*.rotate.swap")), "an infinite cut")
+    before = [p.read_bytes() for p in _window(path)]
+    with _refuses("the infinite cut escaped as a raw OverflowError", RuntimeError) as caught:
+        _restart(path, LIMIT, 2)
+    assert "cannot recover connector log journal" in str(caught[0]), caught
+    assert [p.read_bytes() for p in _window(path)] == before and lock_root.exists()
