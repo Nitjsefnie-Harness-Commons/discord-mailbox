@@ -35,7 +35,7 @@ class _MigrationRecovery:
             try:
                 self._cleanup_preparing_temps(
                     manifest, root, 'migrate', log_name)
-            except (ValueError, TypeError) as exc:
+            except (ValueError, TypeError, ArithmeticError) as exc:
                 raise RuntimeError(
                     f'cannot recover connector log journal {journal}: {exc}') from exc
             journal.unlink()
@@ -58,7 +58,7 @@ class _MigrationRecovery:
                 if source.name not in slot_names:
                     raise ValueError('connector log journal contains an unsafe source')
                 sources.append(source)
-        except (KeyError, TypeError, ValueError) as exc:
+        except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
             raise RuntimeError(
                 f'cannot recover connector log journal {journal}: {exc}') from exc
 
@@ -85,7 +85,7 @@ class _MigrationRecovery:
                     'before_sha256', self._sha256_bytes(b'')))
                 before_present = bool(entry.get('before_present',
                                                 before_identity is not None))
-            except (KeyError, TypeError, ValueError) as exc:
+            except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
                 raise RuntimeError(
                     f'cannot recover connector log journal {journal}: bad destination') from exc
             destinations.append((destination, temporary, True, expected_size,
@@ -214,7 +214,7 @@ class _MigrationRecovery:
                 present = bool(raw.get('present', False))
                 size = int(raw.get('size', 0))
                 digest = str(raw.get('sha256', self._sha256_bytes(b'')))
-            except (KeyError, TypeError, ValueError) as exc:
+            except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
                 raise RuntimeError(
                     'connector log journal has invalid pathname state') from exc
             states[path] = {

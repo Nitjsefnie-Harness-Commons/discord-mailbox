@@ -450,11 +450,22 @@ def test_the_watchdog_closes_first_and_a_failed_log_write_falls_back_to_stderr(t
     assert len(lines) == 1 and "injected connector log failure" in lines[0], err.getvalue()
 
 
-def test_a_rotation_journal_with_an_infinite_cut_is_refused_as_damaged(tmp):
-    lock_root, path = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, _crashed(Path(tmp), "record", "bg")
-    _edit_swap(next(lock_root.glob("*.rotate.swap")), "an infinite cut")
-    before = [p.read_bytes() for p in _window(path)]
-    with _refuses("the infinite cut escaped as a raw OverflowError", RuntimeError) as caught:
-        _restart(path, LIMIT, 2)
-    assert "cannot recover connector log journal" in str(caught[0]), caught
-    assert [p.read_bytes() for p in _window(path)] == before and lock_root.exists()
+def test_a_journal_with_an_infinite_number_is_refused_as_damaged(tmp):
+    lock_root = _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT
+    for key, slots, state in (("size", "destinations", "prepared"), ("before_size", "destinations", "prepared"), ("backup_count", None, "prepared"),
+                              ("size", "path_states", "prepared"), ("size", "destinations", "preparing"), ("cut", None, None)):
+        path = _crashed(Path(tmp) / f"{key}-{slots}-{state}", ".2" if state else "record", "migrate" if state else "bg")
+        journal = next(lock_root.glob("*.json"))
+        if state:
+            record = json.loads(journal.read_bytes().splitlines()[-1])
+            (record[slots][0] if slots else record)[key] = float("inf")
+            with journal.open("ab") as file:
+                file.write(json.dumps({**record, "state": state}).encode() + b"\n")
+        else:
+            _edit_swap(journal.with_suffix(".swap"), "an infinite cut")
+        before = [p.read_bytes() for p in _window(path)]
+        with _refuses(f"{key}, {slots}, {state}: a journal with an infinite number was accepted") as caught:
+            _restart(path, LIMIT, 2)
+        assert ("journal has invalid pathname state" if slots == "path_states" else "cannot recover connector log journal") in str(caught[0]), (key, slots, state, caught)
+        assert [p.read_bytes() for p in _window(path)] == before and journal.exists(), (key, slots, state)
+        journal.unlink()
