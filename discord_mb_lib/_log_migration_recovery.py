@@ -182,14 +182,14 @@ class _MigrationRecovery:
         old generation stands and ``next`` names the new one's temps; after it ``leftovers`` names the old one's.
         """
         slots: list[tuple] = []
-        for index, (destination, temporary, _present, size, digest, in_place, *before, _temporary, _temporary_entry,
-                    _size, _digest, before_present) in enumerate(destinations):
+        for index, (destination, temporary, _present, size, digest, in_place, *_, before_present) in enumerate(destinations):
             if temporary.exists():
                 chunk = self._read_staged_payload(
                     temporary, expected_size=size, expected_digest=digest, expected_kind='migrate', expected_slot=index,
                     expected_destination=destination, expected_nonce=manifest.get('transaction_nonce'))
                 if not in_place:
-                    self._revalidate_destination(destination, *self._unpublished_pair(destination, tuple(before), before_present))
+                    before = self._journal_pair(manifest['destinations'][index], 'before')
+                    self._revalidate_destination(destination, *self._unpublished_pair(destination, before, before_present))
             elif self._file_matches_state(destination, size, digest):
                 chunk = destination.read_bytes()
             else:

@@ -363,16 +363,16 @@ def test_a_version_3_journal_left_by_the_previous_release_recovers_or_refuses(tm
 
     def ident(path):
         return list(m._ConnectorOwnership._identity_for(path))
-    for drop in (False, True):
-        path = Path(tmp) / f"v3-{drop}" / "c.log"
+    for drop, header in ((False, False), (False, True), (True, False)):
+        path = Path(tmp) / f"v3-{drop}-{header}" / "c.log"
         path.parent.mkdir()
         path.write_bytes(active)
         path.with_name("c.log.1").write_bytes(backup)
         writer, slots = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1), (path.with_name("c.log.1"), path)
         temps = [path.with_name(f".c.log.rotate-{writer._identity_digest}-{nonce}-{i}.tmp") for i in (0, 1)]
-        # As that release left them: .1's payload already stripped of its envelope, the active's empty one not.
+        # As that release left them: .1's payload with or already stripped of its envelope, the active's empty one with it.
         writer._transaction_nonce = nonce
-        temps[0].write_bytes(active)
+        temps[0].write_bytes(_envelope(writer, "rotate", 0, slots[0], active) if header else active)
         temps[1].write_bytes(_envelope(writer, "rotate", 1, path, b""))
         journal, manifest = writer._rotation_manifest_path(), {
             "version": 3, "kind": "rotate", "token": writer._identity_digest, "state": "prepared", "root": str(path.parent),
