@@ -33,12 +33,12 @@ class _BackupSlots:
 class _RotationJournal(_BackupSlots):
     """Rotation methods of the connector log writer."""
 
-    # A journal carrying this ``staging`` value stages bare payloads, owned by their claimed inode.
+    # A journal of this ``staging`` stages bare payloads, owned by their claimed inode.
     _PAYLOAD_STAGING = 'payload-v1'
 
     def _write_rotation_temp(self: Any, data: bytes, mode: Any, name: Path,
                              directory: Path, anonymous: bool) -> Path:
-        """Write one payload once, claiming its inode before its name holds a byte."""
+        """Write one payload, claiming its inode before its name holds a byte."""
         if anonymous:
             staged = self._link_rotation_temp(data, mode, name, directory)
             if staged is not None:
