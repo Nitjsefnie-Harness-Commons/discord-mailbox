@@ -25,7 +25,7 @@ from .core import *
 from .core import _DEFAULT_CONNECTOR_LOCK_ROOT, _connector_lock_root, _linklike, _renamed
 from . import _log_chunks
 from ._log_migration_recovery import _MigrationRecovery
-from ._log_rotation import _RotationJournal
+from ._log_rotation import _BackupSlots, _RotationJournal
 from ._log_rotation_recovery import _RotationRecovery
 from ._log_rotation_worker import _RotationWorker
 from ._log_stale_journal import _StaleJournals
@@ -805,9 +805,6 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         register_at_fork = getattr(os, 'register_at_fork', None)
         if register_at_fork is not None:
             register_at_fork(after_in_child=self._after_fork_in_child)
-
-    def _backup_path(self, index):
-        return self._path.with_name(f'{self._path.name}.{index}')
 
     def _migration_manifest_path(self):
         root = self._owner._ensure_secure_lock_root(self._owner.lock_root)
@@ -4110,7 +4107,7 @@ class _SharedFileLock:
         return False
 
 
-class _LeechLogWriter:
+class _LeechLogWriter(_BackupSlots):
     """Bounded human log shared by every leech process of one identity.
 
     The size check, the rotation and the append all happen under one
@@ -4144,9 +4141,6 @@ class _LeechLogWriter:
     def path(self):
         return self._path
 
-    def _backup_path(self, index):
-        return self._path.with_name(f'{self._path.name}.{index}')
-
     def _current_size(self):
         try:
             return self._path.stat().st_size
@@ -4155,26 +4149,16 @@ class _LeechLogWriter:
 
     def _rotate(self):
         """Shift the retained window down; drop whatever falls off the end."""
-        if self._backup_count == 0:
-            try:
-                self._path.unlink()
-            except OSError:
-                pass
-            return
+        window = [*self._backup_slots(), self._path]
         try:
-            self._backup_path(self._backup_count).unlink()
+            window[0].unlink()
         except OSError:
             pass
-        for index in range(self._backup_count - 1, 0, -1):
+        for older, newer in zip(window, window[1:]):
             try:
-                os.replace(self._backup_path(index),
-                           self._backup_path(index + 1))
+                os.replace(newer, older)
             except OSError:
                 pass
-        try:
-            os.replace(self._path, self._backup_path(1))
-        except OSError:
-            pass
 
     def write(self, line):
         data = (line + '\n').encode('utf-8', 'replace')
@@ -4212,6 +4196,7 @@ class _LeechLogWriter:
 # test_module_exports_cover_the_package pins the exported set.
 __all__ = [
     'PORTABLE_PUBLICATION_ENV',
+    '_BackupSlots',
     '_ConnectorLogWriter',
     '_ConnectorOwnership',
     '_ConnectorOwnershipError',

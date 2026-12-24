@@ -13,7 +13,24 @@ _NO_ANONYMOUS = frozenset((errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EPER
                            errno.EACCES, getattr(errno, 'EOPNOTSUPP', errno.ENOTSUP)))
 
 
-class _RotationJournal:
+class _BackupSlots:
+    """The numbered backups beside a log writer's ``_path``."""
+
+    def _backup_path(self: Any, index: int) -> Path:
+        return self._path.with_name(f'{self._path.name}.{index}')
+
+    def _backup_slots(self: Any) -> list[Path]:
+        """The slots no directory holds, oldest first."""
+        return [slot for index in range(self._backup_count, 0, -1)
+                if not self._held_by_directory(slot := self._backup_path(index))]
+
+    @staticmethod
+    def _held_by_directory(slot: Path) -> bool:
+        """os.replace fails onto a directory, on Windows also onto a link to one."""
+        return slot.is_dir(follow_symlinks=os.name == 'nt')
+
+
+class _RotationJournal(_BackupSlots):
     """Rotation methods of the connector log writer."""
 
     # A journal carrying this ``staging`` value stages bare payloads, owned by their claimed inode.
@@ -293,16 +310,6 @@ class _RotationJournal:
         self._cleanup_journal_temp(journal, 'rotate')
         self._fsync_directory(self._path.parent)
         self._fsync_directory(journal.parent)
-
-    def _backup_slots(self: Any) -> list[Path]:
-        """The slots no directory holds, oldest first."""
-        return [slot for index in range(self._backup_count, 0, -1)
-                if not self._held_by_directory(slot := self._backup_path(index))]
-
-    @staticmethod
-    def _held_by_directory(slot: Path) -> bool:
-        """os.replace fails onto a directory, on Windows also onto a link to one."""
-        return slot.is_dir(follow_symlinks=os.name == 'nt')
 
     def _rotation_plan(self: Any, data_len: int, digest: str | None,
                        version: int) -> tuple[dict, Path | None]:

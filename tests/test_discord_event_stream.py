@@ -343,28 +343,27 @@ def test_class_override_sync_is_independent_across_threads(tmp):
 # --- leech.log: bounded across processes ---------------------------------
 
 def test_leech_log_rotates_within_a_bounded_window(tmp):
-    """The shared human log keeps one active file plus `backup_count`."""
-    m = _mod()
-    path = Path(tmp) / "leech.log"
-    writer = m._LeechLogWriter(path, max_bytes=256, backup_count=1)
-    for index in range(200):
-        writer.write(f"[leech 1234] tail error {index:03d}")
-    writer.close()
-    files = sorted(p for p in Path(tmp).glob("leech.log*")
-                   if not p.name.endswith(".lock"))
-    assert [p.name for p in files] == ["leech.log", "leech.log.1"], files
-    assert sum(p.stat().st_size for p in files) <= 2 * (256 + 64)
+    """The shared human log keeps one active file plus the backups no directory holds, the newest lines in order."""
+    m, lines = _mod(), [f"[leech 1234] tail error {index:03d}" for index in range(200)]
+    for count, held in ((1, None), (1, 1), (3, None), (3, 1), (3, 2), (3, 3)):
+        path = Path(tmp) / f"{count}-{held}" / "leech.log"
+        path.parent.mkdir()
+        _ = held and (path.with_name(f"leech.log.{held}").mkdir(), path.with_name(f"leech.log.{held}").joinpath("kept").write_text("KEPT", encoding="utf-8"))
+        with m._LeechLogWriter(path, max_bytes=256, backup_count=count) as writer:
+            _ = [writer.write(line) for line in lines]
+        files = sorted(p for p in path.parent.glob("leech.log*") if p.suffix != ".lock" and p.is_file())
+        assert [p.name for p in files] == ["leech.log", *(f"leech.log.{index}" for index in range(1, count + 1) if index != held)], (count, held, files)
+        assert all(p.stat().st_size <= 256 for p in files), (count, held)
+        window = "".join(p.read_text(encoding="utf-8") for p in reversed(files)).splitlines()
+        assert window == lines[-len(window):], (count, held, window)
+        assert held is None or [(p.name, p.read_text(encoding="utf-8")) for p in path.with_name(f"leech.log.{held}").iterdir()] == [("kept", "KEPT")], (count, held)
 
 
 def test_leech_log_writes_an_oversized_line_whole(tmp):
     """One line larger than the bound is kept intact rather than split."""
-    m = _mod()
-    path = Path(tmp) / "leech.log"
-    writer = m._LeechLogWriter(path, max_bytes=64, backup_count=1)
-    long_line = "[leech 1234] " + "y" * 300
-    writer.write("first")
-    writer.write(long_line)
-    writer.close()
+    path, long_line = Path(tmp) / "leech.log", "[leech 1234] " + "y" * 300
+    with _mod()._LeechLogWriter(path, max_bytes=64, backup_count=1) as writer:
+        _ = [writer.write(line) for line in ("first", long_line)]
     assert path.read_text(encoding="utf-8").splitlines() == [long_line]
 
 
