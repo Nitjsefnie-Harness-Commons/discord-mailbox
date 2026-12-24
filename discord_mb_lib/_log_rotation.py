@@ -38,7 +38,7 @@ class _RotationJournal(_BackupSlots):
 
     def _write_rotation_temp(self: Any, data: bytes, mode: Any, name: Path,
                              directory: Path, anonymous: bool) -> Path:
-        """Write one rotation payload once, claiming its inode before its name holds a byte."""
+        """Write one payload once, claiming its inode before its name holds a byte."""
         if anonymous:
             staged = self._link_rotation_temp(data, mode, name, directory)
             if staged is not None:
@@ -174,8 +174,6 @@ class _RotationJournal(_BackupSlots):
                        planned: Path, kind: str, record: dict) -> Path:
         """Stage bare bytes, journaling the inode in ``record`` before it is named."""
         item = manifest['destinations'][index]
-        self._staging_kind, self._staging_slot = 'rotate', index  # whatever ``kind``: this value stages bare
-        self._staging_destination = Path(item['destination'])
 
         def claim(staged, identity):
             recorded = list(identity) if identity is not None else None

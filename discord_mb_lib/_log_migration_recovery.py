@@ -98,6 +98,12 @@ class _MigrationRecovery:
                                  temporary_identity, temporary_entry_identity,
                                  before_size, before_digest, before_present))
 
+        if 'leftovers' not in manifest and self._published_nothing(destinations):
+            # Every line is still in its old file, whatever a temp holds: the start migrates afresh.
+            for _destination, temporary, *_, identity, entry_identity, _size, _digest, _before_present in destinations:
+                self._unlink_if_identity(temporary, identity, entry_identity)
+            self._finish_migration_journal(journal, root)
+            return
         try:
             self._validate_recovery_states(manifest, root, destinations, sources)
         except RuntimeError:
@@ -105,69 +111,28 @@ class _MigrationRecovery:
                 raise
             self._drop_journal(journal)  # another file's writer took the slots over; its temps stay
             return
-        if any(self._held_by_directory(destination) for destination, *_ in destinations):
-            # Up to 0.45.0 a directory's slot was a destination, which no replace can take.
-            if self._published_nothing(destinations):  # the start migrates afresh without it
-                for _destination, temporary, *_, identity, entry_identity, _size, _digest, _present in destinations:
-                    self._unlink_if_identity(temporary, identity, entry_identity)
-                self._finish_migration_journal(journal, root)
-                return
-            if not self._held_by_directory(destinations[0][0]):
-                self._leave_directories_out(manifest, destinations, root, log_name)
-                self._recover_migration()
-                return
+        # Up to 0.45.0 a temp began with a header, unsafe to strip from the only copy of its lines, and
+        # a directory's slot was a destination, which no replace can take.
+        if ((manifest.get('staging') != self._PAYLOAD_STAGING or
+             any(self._held_by_directory(destination) for destination, *_ in destinations)) and
+                not self._held_by_directory(destinations[0][0])):
+            self._restage_generation(manifest, destinations, root, log_name)
+            self._recover_migration()
+            return
         destination_paths = {destination for destination, *_ in destinations}
         for index, (destination, temporary, _present, expected_size, expected_digest,
-                    in_place, _before_identity, _before_entry_identity,
-                    temporary_identity, temporary_entry_identity, _before_size,
-                    _before_digest, _before_present) in enumerate(destinations):
-            complete = False
-            if destination.is_file(follow_symlinks=False):
-                complete = self._file_matches_state(
-                    destination, expected_size, expected_digest)
-            if complete:
-                if temporary.exists():
-                    self._read_staged_payload(
-                        temporary, expected_size=expected_size,
-                        expected_digest=expected_digest, expected_kind='migrate',
-                        expected_slot=index, expected_destination=destination,
-                        expected_nonce=manifest.get('transaction_nonce'))
-                    self._unlink_if_identity(
-                        temporary, temporary_identity, temporary_entry_identity)
+                    in_place, *_) in enumerate(destinations):
+            if (destination.is_file(follow_symlinks=False) and
+                    self._file_matches_state(destination, expected_size, expected_digest)):
                 continue
             if not temporary.is_file():
                 raise RuntimeError(
                     f'connector log migration generation is incomplete: '
                     f'{destination.name} has no staged replacement')
-            if in_place:
-                # The migration's contract, so a crash inside this copy recovers; marked before the remember, whose payload only the publish's finally forgets.
-                if 'publish_state' not in entries[index]:
-                    self._mark_destination_publishing(manifest, index, 'migrate')
-                self._validate_and_remember_staged(
-                    temporary, expected_size=expected_size,
-                    expected_digest=expected_digest, expected_kind='migrate',
-                    expected_slot=index, expected_destination=destination,
-                    expected_nonce=manifest.get('transaction_nonce'))
-                try:
-                    self._publish_in_place(
-                        destination, temporary, _before_identity,
-                        _before_entry_identity, spare=max(_before_size, expected_size))
-                finally:
-                    self._forget_verified_staged(temporary)
-            else:
-                self._prepare_staged_for_replace(
-                    temporary, expected_size, expected_digest,
-                    expected_kind='migrate', expected_slot=index,
-                    expected_destination=destination,
-                    expected_nonce=manifest.get('transaction_nonce'))
-                freed = not _before_present and self._slot_identity(destination) == (None, None)
-                self._revalidate_destination(
-                    destination, *((None, None) if freed else (_before_identity, _before_entry_identity)))
-                self._revalidate_staged_for_replace(temporary)
-                try:
-                    os.replace(temporary, destination)
-                finally:
-                    self._forget_staged_for_replace(temporary)
+            if in_place and 'publish_state' not in entries[index]:
+                # The migration's contract, so a crash inside this copy recovers.
+                self._mark_destination_publishing(manifest, index, 'migrate')
+            self._publish_migration_slot(manifest, index)
             self._fsync_directory(root)
 
         # New slots are complete. It is now safe to discard every source that
@@ -181,37 +146,50 @@ class _MigrationRecovery:
                 self._manifest_path_identity(manifest, source))
             self._unlink_if_identity(
                 source, source_identity, source_entry_identity)
-        for index, (destination, temporary, _present, expected_size,
-                    expected_digest, _in_place, _before_identity,
-                    _before_entry_identity, _temporary_identity,
-                    _temporary_entry_identity, _before_size, _before_digest,
-                    _before_present) in enumerate(destinations):
-            if temporary.exists():
-                self._read_staged_payload(
-                    temporary, expected_size=expected_size,
-                    expected_digest=expected_digest, expected_kind='migrate',
-                    expected_slot=index, expected_destination=destination,
-                    expected_nonce=manifest.get('transaction_nonce'))
-            self._unlink_if_identity(
-                temporary, _temporary_identity,
-                _temporary_entry_identity)
-        for temporary, pair in leftovers:
+        for temporary, pair in [(Path(entry['temporary']), self._journal_pair(entry, 'temporary')) for entry in entries] + leftovers:
             self._unlink_if_identity(temporary, *pair)
         self._owner.refresh_stable_identities()  # the start may go on to migrate these slots
         self._finish_migration_journal(journal, root)
 
-    def _leave_directories_out(self: Any, manifest, destinations, root, log_name) -> None:
-        """Replace the generation by one without the slots a directory holds, in one journal append.
+    def _publish_migration_slot(self: Any, manifest, index: int) -> None:
+        """Copy a staged chunk into the active, or rename its temp, bare already, over another slot."""
+        entry = manifest['destinations'][index]
+        destination, temporary = Path(entry['destination']), Path(entry['temporary'])
+        size, digest, before = entry['size'], entry['sha256'], self._journal_pair(entry, 'before')
+        if entry['in_place']:
+            self._validate_and_remember_staged(temporary, expected_size=size, expected_digest=digest)
+            try:
+                self._publish_in_place(destination, temporary, *before, spare=max(entry['before_size'], size))
+            finally:
+                self._forget_verified_staged(temporary)
+            return
+        self._claim_staged_for_replace(
+            temporary, expected_destination=destination, identity=entry['temporary_identity'],
+            entry_identity=entry['temporary_entry_identity'])
+        try:
+            if not self._file_matches_state(temporary, size, digest):
+                raise RuntimeError(f'connector log staging temp digest mismatch: {temporary}')
+            self._revalidate_destination(destination, *self._unpublished_pair(destination, before, entry['before_present']))
+            self._revalidate_staged_for_replace(temporary)
+            os.replace(temporary, destination)
+        finally:
+            self._forget_staged_for_replace(temporary)
+
+    def _restage_generation(self: Any, manifest, destinations, root, log_name) -> None:
+        """Replace the generation by one of bare temps, without the slots a directory holds, in one journal append.
 
         The chunk staged for such a slot joins the end of the nearest older one.  Until the append the
         old generation stands and ``next`` names the new one's temps; after it ``leftovers`` names the old one's.
         """
         slots: list[tuple] = []
-        for index, (destination, temporary, _present, size, digest, in_place, *_) in enumerate(destinations):
+        for index, (destination, temporary, _present, size, digest, in_place, *before, _temporary, _temporary_entry,
+                    _size, _digest, before_present) in enumerate(destinations):
             if temporary.exists():
                 chunk = self._read_staged_payload(
                     temporary, expected_size=size, expected_digest=digest, expected_kind='migrate', expected_slot=index,
                     expected_destination=destination, expected_nonce=manifest.get('transaction_nonce'))
+                if not in_place:
+                    self._revalidate_destination(destination, *self._unpublished_pair(destination, tuple(before), before_present))
             elif self._file_matches_state(destination, size, digest):
                 chunk = destination.read_bytes()
             else:
@@ -257,10 +235,15 @@ class _MigrationRecovery:
         self._fsync_directory(journal.parent)
         journal.with_suffix('.superseded').unlink(missing_ok=True)
 
+    def _unpublished_pair(self: Any, destination, before: tuple, present: bool) -> tuple:
+        """The identities a slot has until its publish: the recorded ones, or none where it held no file and was freed since."""
+        return (None, None) if not present and self._slot_identity(destination) == (None, None) else before
+
     def _published_nothing(self: Any, destinations) -> bool:
         """Whether every slot still is what the journal recorded before its migration, or was freed since."""
-        return all((current := self._slot_identity(destination)) == (identity, entry_identity) or (not present and current == (None, None))
-                   for destination, *_, identity, entry_identity, _temporary, _temporary_entry, _size, _digest, present in destinations)
+        return all(self._slot_identity(destination) == self._unpublished_pair(destination, (identity, entry_identity), present) and
+                   (not present or self._file_matches_state(destination, size, digest))  # the active keeps its inode
+                   for destination, *_, identity, entry_identity, _temporary, _temporary_entry, size, digest, present in destinations)
 
     def _validate_recovery_states(self: Any, manifest, root, destinations,
                                   sources=(), kind=None):

@@ -774,9 +774,6 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         # Declared here so the object's shape is visible in one place rather
         # than inferred from the getattr(..., default) reads scattered below.
         self._transaction_nonce = None
-        self._staging_kind = None
-        self._staging_slot = None
-        self._staging_destination = None
         self._staging_claim_callback = None
         self._staging_cleanup_failed = False
         self._rotation_worker = self._rotation_context = self._rotation_staged = None
@@ -2359,7 +2356,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
 
     def _prepare_staged_for_replace(self, temporary, expected_size,
                                     expected_digest, **context):
-        """Strip the envelope without trusting a mutable staged pathname.
+        """Strip a version 3 rotation's envelope without trusting a mutable staged pathname.
 
         The validation result is about one directory entry, not about a name
         that may be rebound immediately afterwards.  Open the validated inode
@@ -2619,9 +2616,9 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         """Remove only temps with durable/enveloped creation proof.
 
         ``planned_temporaries`` is an intent list, not an ownership list.  A
-        pre-existing exact collision is therefore left untouched.  A v3 temp
-        that completed exclusive creation carries its own fsynced envelope,
-        which also closes the crash window before the journal append.  A
+        pre-existing exact collision is therefore left untouched.  An older
+        connector's v3 temp carries its own fsynced envelope, which also
+        closes the crash window before its journal append.  A
         payload-staged temp's proof is the inode its journal claimed first.
         """
         planned = self._journal_temporary_paths(
@@ -2801,33 +2798,6 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         finally:
             os.close(fd)
 
-    def _staging_envelope(self, data):
-        """Build the authenticated bytes before making a name visible."""
-        data = bytes(data)
-        digest = self._sha256_bytes(data)
-        kind = getattr(self, '_staging_kind', None) or 'migrate'
-        slot = getattr(self, '_staging_slot', None)
-        if slot is None:
-            slot = 0
-        destination = getattr(self, '_staging_destination', None) or self._path
-        nonce = getattr(self, '_transaction_nonce', '')
-        encoded_destination = base64.urlsafe_b64encode(
-            self._canonical_staging_destination(destination)).decode('ascii')
-        mac = hmac.new(
-            self._current_staging_key(),
-            self._staging_auth_message(
-                self._identity_digest, nonce, kind, slot, destination,
-                len(data), digest, data),
-            hashlib.sha256,
-        ).hexdigest()
-        header = (
-            self._TEMP_MAGIC.decode('ascii') + ':' +
-            self._identity_digest + ':' + str(nonce) + ':' +
-            str(kind) + ':' + str(slot) + ':' + encoded_destination + ':' +
-            str(len(data)) + ':' + digest + ':' + mac + '\n'
-        ).encode('ascii')
-        return header + data
-
     @staticmethod
     def _link_anonymous_fd(fd, name):
         """Link a durable anonymous inode without replacing a collision."""
@@ -2852,87 +2822,12 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             raise FileExistsError(code, os.strerror(code), os.fspath(name))
         raise OSError(code, os.strerror(code), os.fspath(name))
 
-    def _write_anonymous_migration_temp(self, data, mode, name, directory):
-        """Publish a complete staged envelope from an anonymous inode.
-
-        POSIX/Linux can keep every crash before the non-overwriting link
-        invisible.  Once the name exists it already contains authenticated
-        bytes, so a crash before the journal identity callback is recoverable
-        by envelope authentication rather than pathname adoption.
-        """
-        if not _anonymous_publication_available():
-            return None
-        flags = os.O_RDWR | os.O_TMPFILE | getattr(os, 'O_BINARY', 0)
-        try:
-            fd = os.open(str(directory), flags, 0o600)
-        except OSError as exc:
-            if exc.errno in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP,
-                             getattr(errno, 'EOPNOTSUPP', errno.ENOTSUP),
-                             errno.EACCES):
-                return None
-            raise
-
-        linked = False
-        expected_identity = None
-        expected_entry_identity = None
-        try:
-            if mode is not None:
-                try:
-                    os.fchmod(fd, mode)
-                except OSError:
-                    # The inode has no pathname yet; fchmod is the only safe
-                    # operation.  Filesystems lacking it retain 0600.
-                    pass
-            envelope = self._staging_envelope(data)
-            view = memoryview(envelope)
-            while view:
-                written = os.write(fd, view)
-                if written <= 0:
-                    raise OSError('short write while publishing connector log')
-                view = view[written:]
-            os.fsync(fd)
-            try:
-                self._link_anonymous_fd(fd, name)
-            except OSError as exc:
-                if exc.errno in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP,
-                                 getattr(errno, 'EOPNOTSUPP', errno.ENOTSUP),
-                                 errno.EPERM):
-                    return None
-                raise
-            linked = True
-            opened = os.fstat(fd)
-            expected_identity = (
-                str(getattr(opened, 'st_dev', None)),
-                str(getattr(opened, 'st_ino', None)),
-            )
-            expected_entry_identity = _ConnectorOwnership._entry_identity(name)
-            if expected_entry_identity is None:
-                raise RuntimeError(
-                    f'connector log staging temp disappeared after publish: {name}')
-            claim_callback = getattr(self, '_staging_claim_callback', None)
-            if claim_callback is not None:
-                claim_callback(Path(name))
-            self._fsync_directory(directory)
-        except BaseException:
-            try:
-                os.close(fd)
-            finally:
-                if linked:
-                    removed = self._unlink_if_identity(
-                        name, expected_identity, expected_entry_identity)
-                    if (not removed and os.path.lexists(str(name))):
-                        self._staging_cleanup_failed = True
-            raise
-        else:
-            os.close(fd)
-        return Path(name)
-
     def _write_migration_temp(self, data, mode, name=None, directory=None):
         """Write and fsync one replacement in a target directory.
 
         Transaction temps have deterministic identity-bearing names.  The
         durable journal records planned names before staging and appends each
-        exclusive creation separately; recovery deletes only paths with an
+        inode's claim separately; recovery deletes only paths with an
         ownership proof, while the fixed names keep the hidden set bounded
         independently of crash count.
         """
@@ -2945,63 +2840,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             name = Path(name)
             if not name.is_absolute():
                 name = directory / name
-        if getattr(self, '_staging_kind', None) == 'rotate':
-            return self._write_rotation_temp(data, mode, name, directory, getattr(
-                self, '_use_anonymous_staging', False) and _anonymous_publication_available())
-        if getattr(self, '_use_anonymous_staging', False):
-            anonymous = self._write_anonymous_migration_temp(
-                data, mode, name, directory)
-            if anonymous is not None:
-                return anonymous
-        flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL |
-                 getattr(os, 'O_BINARY', 0))
-        fd = os.open(str(name), flags, 0o600)
-        opened = os.fstat(fd)
-        expected_identity = (
-            str(getattr(opened, 'st_dev', None)),
-            str(getattr(opened, 'st_ino', None)),
-        )
-        expected_entry_identity = _ConnectorOwnership._entry_identity(name)
-        try:
-            if mode is not None:
-                try:
-                    os.fchmod(fd, mode)
-                except OSError:
-                    os.chmod(str(name), mode)
-            # Append the creation result before crossing the directory-fsync
-            # boundary.  The durable transaction intent already names this
-            # exact O_EXCL slot, while this record authenticates the inode that
-            # this call actually created.  Recovery can therefore reclaim an
-            # incomplete owned file without adopting an exact-name collision
-            # for which O_EXCL never succeeded.
-            claim_callback = getattr(self, '_staging_claim_callback', None)
-            if claim_callback is not None:
-                claim_callback(Path(name))
-            # The directory entry and its inode identity must be durable
-            # before any payload bytes are written.  A hard exit during the
-            # first write therefore leaves a journaled ownership claim that
-            # recovery can distinguish from a foreign exact-name collision.
-            self._fsync_directory(directory)
-            envelope = self._staging_envelope(data)
-            view = memoryview(envelope)
-            while view:
-                written = os.write(fd, view)
-                if written <= 0:
-                    raise OSError('short write while publishing connector log')
-                view = view[written:]
-            os.fsync(fd)
-        except BaseException:
-            try:
-                os.close(fd)
-            finally:
-                removed = self._unlink_if_identity(
-                    name, expected_identity, expected_entry_identity)
-                if not removed and os.path.lexists(str(name)):
-                    self._staging_cleanup_failed = True
-            raise
-        else:
-            os.close(fd)
-        return Path(name)
+        return self._write_rotation_temp(data, mode, name, directory, getattr(
+            self, '_use_anonymous_staging', False) and _anonymous_publication_available())
 
     @staticmethod
     def _staged_path_key(temporary):
@@ -3467,6 +3307,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             'backup_count': self._backup_count,
             'generation': uuid.uuid4().hex,
             'transaction_nonce': self._transaction_nonce,
+            'staging': self._PAYLOAD_STAGING,
             'sources': [str(source) for source in sources],
             'temporaries': [str(path) for path in staged_paths],
             'planned_temporaries': [str(path) for path in staged_paths],
@@ -3485,71 +3326,18 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             # The intent is already durable.  A hard exit at any point in this
             # loop leaves a bounded, journal-owned set for recovery.
             for index, chunk in enumerate(kept):
-                self._staging_kind = 'migrate'
-                self._staging_slot = index
-                self._staging_destination = destinations[index]
-
-                def claim(staged, index=index):
-                    entry = manifest['destinations'][index]
-                    staged_identity = self._owner._identity_for(staged)
-                    entry['temporary_identity'] = (
-                        list(staged_identity) if staged_identity is not None
-                        else None)
-                    staged_entry_identity = self._owner._entry_identity(staged)
-                    entry['temporary_entry_identity'] = (
-                        list(staged_entry_identity) if staged_entry_identity
-                        is not None else None)
-                    manifest['created_temporaries'].append(str(staged))
-                    self._write_migration_manifest(manifest, kind='migrate')
-                self._staging_claim_callback = claim
-                try:
-                    staged = self._write_migration_temp(
-                        chunk, mode, name=staged_paths[index])
-                finally:
-                    self._staging_claim_callback = None
-                temporary.append(staged)
+                temporary.append(self._stage_payload(
+                    manifest, index, chunk, mode, staged_paths[index], 'migrate', manifest))
             self._fsync_directory(self._path.parent)
             manifest['state'] = 'prepared'
             self._write_migration_manifest(manifest)
-            for index, (destination, source) in enumerate(
-                    zip(destinations, temporary)):
+            for index in range(len(kept)):
                 # Mark the generation before the filesystem operation: a
                 # wrapper may report failure after the replace/truncate has
                 # already committed, and recovery must retain the journal.
                 self._mark_destination_publishing(manifest, index, 'migrate')
                 published_count += 1
-                entry = manifest['destinations'][index]
-                if in_place_destinations.get(destination.name, False):
-                    self._validate_and_remember_staged(
-                        source, expected_size=len(kept[index]),
-                        expected_digest=self._sha256_bytes(kept[index]),
-                        expected_kind='migrate', expected_slot=index,
-                        expected_destination=destination,
-                        expected_nonce=self._transaction_nonce)
-                    try:
-                        self._publish_in_place(
-                            destination, source, self._manifest_identity(entry.get('before_identity')),
-                            self._manifest_identity(entry.get('before_entry_identity')),
-                            spare=max(entry['before_size'], entry['size']))
-                    finally:
-                        self._forget_verified_staged(source)
-                else:
-                    self._prepare_staged_for_replace(
-                        source, len(kept[index]),
-                        self._sha256_bytes(kept[index]),
-                        expected_kind='migrate', expected_slot=index,
-                        expected_destination=destination,
-                        expected_nonce=self._transaction_nonce)
-                    self._revalidate_destination(
-                        destination,
-                        self._manifest_identity(entry.get('before_identity')),
-                        self._manifest_identity(
-                            entry.get('before_entry_identity')))
-                    self._revalidate_staged_for_replace(source)
-                    try:
-                        os.replace(source, destination)
-                    finally:
-                        self._forget_staged_for_replace(source)
+                self._publish_migration_slot(manifest, index)
                 self._fsync_directory(self._path.parent)
             temporary.clear()
         except BaseException:

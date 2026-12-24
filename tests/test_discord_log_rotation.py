@@ -14,6 +14,8 @@ import sys
 import contextlib
 import errno
 import hashlib
+import hmac
+import inspect
 import io
 import json
 import signal
@@ -114,7 +116,7 @@ def _rebind(path, data=None, link=None):
 
 @contextlib.contextmanager
 def _after_staging(m, name, destination, act):
-    """Once, after the real `_ConnectorLogWriter.<name>` staged for `destination`, run `act(temporary)`.
+    """Once, after the real `_ConnectorLogWriter.<name>` read a temp staged for `destination`, or for no named one, run `act(temporary)`.
 
     Yields a list that holds one item after the swap ran.
     """
@@ -123,8 +125,7 @@ def _after_staging(m, name, destination, act):
 
     def wrapper(self, temporary, *args, **kwargs):
         result = real(self, temporary, *args, **kwargs)
-        target = kwargs.get("expected_destination")
-        if not swapped and target is not None and Path(target) == destination:
+        if not swapped and Path(kwargs.get("expected_destination", destination)) == destination:
             swapped.append(True)
             act(Path(temporary))
         return result
@@ -458,12 +459,12 @@ def test_connector_log_backup_slot_without_a_regular_file_is_absent_at_startup(t
     child = r'''
 import json
 W = mod._ConnectorLogWriter
-def crash(*args, real=W._prepare_staged_for_replace, **kwargs):  # once, at the first publish: the journal stays
-    W._prepare_staged_for_replace = real
+def crash(*args, real=W._publish_migration_slot):  # once, at the first publish: the journal stays
+    W._publish_migration_slot = real
     raise OSError("injected")
 for path in sys.argv[2:]:
     if "crashed" in path:
-        W._prepare_staged_for_replace = crash
+        W._publish_migration_slot = crash
         try:
             W(path, max_bytes=32, backup_count=2)
             sys.exit("no migration ran")
@@ -507,13 +508,26 @@ for path in sys.argv[2:]:
     assert not list(_mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.json"))
 
 
-# Opens a child that puts back the two rules of 0.45.0 and older; removing a FIFO, that release blocked until it was killed.
-OLDER = r'''
+def _envelope(writer, kind, slot, destination, data):
+    """`data` staged as 0.45.0 and older did: a header that authenticates it, then the bytes."""
+    token, nonce, size, digest = writer._identity_digest, writer._transaction_nonce, len(data), hashlib.sha256(data).hexdigest()
+    mac = hmac.new(writer._current_staging_key(), writer._staging_auth_message(token, nonce, kind, slot, destination, size, digest, data), "sha256").hexdigest()
+    encoded = base64.urlsafe_b64encode(os.fsencode(destination)).decode()
+    return f"{writer._TEMP_MAGIC.decode()}:{token}:{nonce}:{kind}:{slot}:{encoded}:{size}:{digest}:{mac}\n".encode() + data
+
+
+# Opens a child that puts back the rules of 0.45.0 and older, which emptied a temp to strip its header; removing a FIFO, that release blocked until it was killed.
+OLDER = f"import base64, hashlib, hmac, pathlib\n{inspect.getsource(_envelope)}" + r'''
 W = mod._ConnectorLogWriter
-def older(real_unlink=W._unlink_if_identity):
+def older(real_unlink=W._unlink_if_identity, real_journal=W._write_migration_manifest, real_stage=W._stage_payload, real_publish=W._publish_migration_slot):
     W._numeric_backups = lambda self: {int(slot.suffix[1:]): slot for slot in self._path.parent.glob("connector.log.[1-9]")}
     W._held_by_directory = staticmethod(lambda slot: False)
     W._unlink_if_identity = staticmethod(lambda path, *args: os._exit(7) if str(path).endswith(".2") else real_unlink(path, *args))
+    W._write_migration_manifest = lambda self, manifest, *args, **kwargs: (manifest.pop("staging", None), real_journal(self, manifest, *args, **kwargs))[1]
+    W._stage_payload = lambda self, manifest, index, data, *args: real_stage(
+        self, manifest, index, _envelope(self, "migrate", index, manifest["destinations"][index]["destination"], data), *args)
+    W._publish_migration_slot = lambda self, manifest, index: real_publish(self, manifest, index) if (item := manifest["destinations"][index])["in_place"] else os.replace(
+        self._prepare_staged_for_replace(pathlib.Path(item["temporary"]), item["size"], item["sha256"]), item["destination"])
 '''
 
 
@@ -552,12 +566,14 @@ except (OSError, RuntimeError):
         assert _hidden(path.parent) == [] and not list(lock_root.glob("*.json")), (shape, count, _hidden(path.parent))
 
 
-def test_connector_log_finishing_an_older_connectors_migration_survives_a_crash_at_every_step(tmp):
-    """With directories at .1, or at .1 and .2, killed before any disk operation or inside any write, the next start keeps each line once, in order."""
+def test_connector_log_migration_survives_a_crash_at_every_step(tmp):
+    """Killed before any disk operation or inside any write, a migration, or a start finishing an older connector's, loses no line and the next start keeps each once, in order.
+
+    The older one stopped at a directory, or was killed after a publish or with a temp emptied: with both, a start refuses and changes nothing."""
     if not hasattr(os, "fork"):
         _util.skip("this platform cannot fork")
     child = OLDER + r'''
-import itertools, pathlib
+import itertools
 def forked(act, *args):
     if pid := os.fork():
         return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
@@ -567,33 +583,47 @@ def forked(act, *args):
         os._exit(7)
 def start(case):
     W(case / "connector.log", max_bytes=32, backup_count=3, lock_root=case / "locks").close()
-def dying(case, at):  # at its `at`th step, or with 0 once the old journal is gone: the migration after it is any other's
-    steps, finish = itertools.count(1), W._finish_migration_journal
+def killed(case, name, at):  # the older connector, just after its `at`th "ftruncate", which empties a temp, or "replace"; with 0 it stops at a directory
+    older()
+    setattr(os, name, lambda *args, real=getattr(os, name), calls=itertools.count(1): (real(*args), next(calls) == at and os._exit(7)))
+    start(case)
+def dying(case, at, fresh):  # at its `at`th step: of a fresh migration, once its journal is named; else ending with 0 once the old journal is gone, as the migration after it is any other's
+    steps, begun, finish, write = itertools.count(1), [] if fresh else [1], W._finish_migration_journal, W._write_migration_manifest
     def step(real, torn=False):
-        return lambda *args, **kwargs: (next(steps) == at and (torn and real(args[0], args[1][:len(args[1]) // 2]), os._exit(9)), real(*args, **kwargs))[1]
+        return lambda *args, **kwargs: (begun and next(steps) == at and (torn and real(args[0], args[1][:len(args[1]) // 2]), os._exit(9)), real(*args, **kwargs))[1]
     for name in ("replace", "rename", "unlink", "write", "ftruncate"):
         setattr(os, name, step(getattr(os, name), name == "write"))
     W._link_anonymous_fd = staticmethod(step(W._link_anonymous_fd))
+    W._write_migration_manifest = lambda *args, **kwargs: (write(*args, **kwargs), begun.append(1))
     W._finish_migration_journal = lambda *args: (finish(*args), os._exit(0))
     start(case)
-for directories, seed, kept in (((1,), {".3": (0, 2), ".2": (2, 4), "": (4, 6)}, 0), ((1, 2), {".3": (0, 2), "": (2, 8)}, 5)):
+def files(case):
+    return {path.name: path.read_bytes() for path in case.iterdir() if path.is_file()}
+oversized = {".2": (0, 4), ".1": (4, 5), "": (5, 6)}  # its .2 is replaced before the lines it holds for .1 are published
+for name, directories, seed, kept, before, least in (("fresh", (), oversized, 0, None, 15), ("active only", (1, 2, 3), {"": (0, 4)}, 2, None, 10), ("emptied", (), oversized, 0, ("ftruncate", 1), 5), ("published", (), oversized, 0, ("replace", 1), 15),
+                                                     ("1", (1,), {".3": (0, 2), ".2": (2, 4), "": (4, 6)}, 0, ("replace", 0), 15), ("1, 2", (1, 2), {".3": (0, 2), "": (2, 8)}, 5, ("replace", 0), 15), ("refused", (), oversized, 0, ("ftruncate", 2), 0)):
     for at in itertools.count(1):
-        case, lines = pathlib.Path(sys.argv[2], f"{len(directories)}-{at}"), [b"record %04d\n" % index if index not in (0, 2) else W._TEMP_MAGIC + b":\n" for index in range(max(seed[""]))]  # these start a staged temp, old or new, and spell an envelope
+        case, lines = pathlib.Path(sys.argv[2], f"{name}-{at}"), [b"record %04d\n" % index if index not in (0, 2) else W._TEMP_MAGIC + b":\n" for index in range(max(seed[""]))]  # these start a staged temp, old or new, and spell an envelope
+        case.mkdir()
         for index in directories:
             (case / f"connector.log.{index}" / "kept").mkdir(parents=True)
         for suffix, span in seed.items():
             (case / f"connector.log{suffix}").write_bytes(b"".join(lines[slice(*span)]))
-        assert forked(lambda: older() or start(case)) == 7
-        died = forked(dying, case, at)
-        assert died in (0, 9) and [forked(start, case), forked(start, case)] == [0, 0], (directories, at, died)
+        assert before is None or forked(killed, case, *before) == 7, (name, at)
+        if name == "refused":
+            assert (then := files(case)) and [forked(start, case), forked(start, case)] == [7, 7] and files(case) == then, then
+            break
+        died = forked(dying, case, at, before is None)
+        assert not [line for line in lines[kept:] if line not in b"".join(files(case).values())], (name, at, files(case))
+        assert died in (0, 9) and [forked(start, case), forked(start, case)] == [0, 0], (name, at, died)
         window = [slot.read_bytes() for slot in sorted(case.glob("connector.log*"), reverse=True) if slot.is_file()]
-        assert b"".join(window) == b"".join(lines[kept:]) and max(map(len, window)) <= 32, (directories, at, window)
-        assert all((case / f"connector.log.{index}" / "kept").is_dir() for index in directories), (directories, at)
-        left = [name for name in os.listdir(case) if name[0] == "." and not name.endswith(".lock")]
-        assert not left and not list((case / "locks").glob("*.json")), (directories, at, left)
+        assert b"".join(window) == b"".join(lines[kept:]) and max(map(len, window)) <= 32, (name, at, window)
+        assert all((case / f"connector.log.{index}" / "kept").is_dir() for index in directories), (name, at)
+        left = [file for file in files(case) if file[0] == "." and not file.endswith(".lock")]
+        assert not left and not list((case / "locks").glob("*.json")), (name, at, left)
         if not died:
             break
-    assert at > 15, at
+    assert at > least, (name, at)
 '''
     _run_child(child, tmp, code=0, timeout=120)
 
@@ -1248,25 +1278,28 @@ def test_connector_log_migration_uses_validated_payload_after_temp_rebound(tmp):
 def test_connector_log_refuses_a_slot_swapped_between_its_check_and_its_publish(tmp):
     """A backup or staged temp rebound after validation, or an active rebound at its in-place open, refuses unwritten and keeps the journal."""
     m = _mod()
-    for kind, seam, victim, backups in (("migrate", "_prepare_staged_for_replace", "backup", 1), ("migrate", "_read_staged_payload", "stage", 1),
-                                        ("migrate", "_prepare_staged_for_replace", "stage", 1), ("migrate", "open", "active", 1),
+    for kind, seam, victim, backups in (("migrate", "_claim_staged_for_replace", "backup", 1), ("migrate", "_claim_staged_for_replace", "stage", 1),
+                                        ("migrate", "_claim_staged_for_replace", "twin", 1), ("migrate", "_claim_staged_for_replace", "edited", 1),  # twin: another file of the staged bytes; edited: the staged file itself
+                                        ("migrate", "open", "active", 1), ("migrate", "_read_staged_payload", "backup", 2),  # the last: at a start that finishes an older connector's
                                         ("rotate", "_claim_staged_for_replace", "backup", 2), ("rotate", "_claim_staged_for_replace", "stage", 1),
                                         ("rotate", "open", "active", 1)):
         path = Path(tmp) / f"{kind}-{seam}-{victim}" / "live.log"
         path.parent.mkdir()
         path.write_bytes(b"AAAAAAA\nBBBBBBB\nCCCCCCC\n" if kind == "migrate" else b"A" * 31)
         backup, external, lock_root = path.with_name("live.log.1"), path.with_name("external"), path.with_name("locks")
-        external.write_bytes(b"EXTERNAL-KEEP\n")
+        external.write_bytes(foreign := b"BBBBBBB\n" if victim == "twin" else b"EXTERNAL-KEEP\n")
 
         def rebind(temporary, backup=backup, external=external, victim=victim):
-            _rebind(*((backup, b"LIVE-CONCURRENT\n") if victim == "backup" else (temporary, None, external)))
+            _ = temporary.write_bytes(b"EDITED!\n") if victim == "edited" else _rebind(*((backup, b"LIVE-CONCURRENT\n") if victim == "backup" else (temporary, None, external)))
+        if seam == "_read_staged_payload":
+            _run_child(OLDER + "older()\nos.replace = lambda *args, real=os.replace: (real(*args), os._exit(174))\nW(sys.argv[2], max_bytes=8, backup_count=2, lock_root=sys.argv[3])\n", path, lock_root, code=174)
         with _swap_on_open(m, path) if victim == "active" else _after_staging(m, seam, backup, rebind) as swapped:
             with _refuses(f"{kind} published over or from a rebound {victim} after {seam}"):
                 with contextlib.closing(m._ConnectorLogWriter(path, max_bytes=8 if kind == "migrate" else 32, backup_count=backups, lock_root=lock_root)) as writer:
                     writer.write("x")
         assert swapped, (kind, seam, victim)
-        assert external.read_bytes() == b"EXTERNAL-KEEP\n", (kind, seam)
-        if victim == "stage":
+        assert external.read_bytes() == foreign, (kind, seam)
+        if victim in ("stage", "twin", "edited"):
             assert not backup.exists(), (kind, seam)
         else:
             assert (path if victim == "active" else backup).read_bytes() == b"LIVE-CONCURRENT\n", (kind, victim)
@@ -1744,19 +1777,13 @@ def test_connector_log_failed_staging_temp_cleanup_preserves_rebound_path(tmp):
             raise OSError("injected staging temp write failure")
         return real_write(fd, data)
 
-    for kind in ("migrate", "rotate"):
-        path = Path(tmp) / f"failed-staging-temp-{kind}.log"
-        writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
-        writer._transaction_nonce = "test-staging-nonce"
-        temporary = writer._owned_temp_path(kind, 0)
-        writer._staging_kind, writer._staging_slot, writer._staging_destination = kind, 0, path
-        staged.clear()
-        failed.clear()
-        with contextlib.closing(writer), _patched(writer, _staging_claim_callback=claim_then_replace):
-            with _patched(m.os, write=fail_staged_write), _refuses(f"{kind} temp failure was swallowed", OSError) as failure:
-                writer._write_migration_temp(b"payload", None, name=temporary)
-        assert "injected staging temp write failure" in str(failure[0]) and failed, kind
-        assert temporary.read_bytes() == b"FOREIGN-STAGING-TEMP", f"{kind} temp cleanup removed the rebound path"
+    writer = m._ConnectorLogWriter(Path(tmp) / "failed-staging-temp.log", max_bytes=32, backup_count=1)
+    temporary = writer._owned_temp_path("migrate", 0)
+    with contextlib.closing(writer), _patched(writer, _staging_claim_callback=claim_then_replace):
+        with _patched(m.os, write=fail_staged_write), _refuses("temp failure was swallowed", OSError) as failure:
+            writer._write_migration_temp(b"payload", None, name=temporary)
+    assert "injected staging temp write failure" in str(failure[0]) and failed
+    assert temporary.read_bytes() == b"FOREIGN-STAGING-TEMP", "temp cleanup removed the rebound path"
 
 
 def test_connector_log_record_boundaries_add_no_rollover_and_no_blank_line(tmp):
@@ -2406,51 +2433,18 @@ def test_connector_log_preserves_forged_journal_staging_file(tmp):
 
 
 def test_connector_log_cleanup_preserves_rebound_temp_after_validation(tmp):
-    """Cleanup must not unlink a foreign inode replacing a validated temp."""
-    m, case = _mod(), Path(tmp) / "cleanup-rebound-temp"
-    case.mkdir()
-    path = case / "rebound.log"
+    """Cleanup must not unlink a foreign inode replacing a validated temp of an older connector."""
+    m, path = _mod(), Path(tmp) / "rebound.log"
     path.write_bytes(b"history\n" * 8)
-    child = r'''
-real_stage = mod._ConnectorLogWriter._write_migration_temp
-def stage_then_crash(self, data, mode, name=None, directory=None):
-    result = real_stage(self, data, mode, name=name, directory=directory)
-    if name is not None and ".migrate-" in str(name):
-        os._exit(173)
-    return result
-mod._ConnectorLogWriter._write_migration_temp = stage_then_crash
-mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1)
-'''
-    _run_child(child, path, code=173)
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    owner = m._ConnectorOwnership(path, lock_inode=True, lock_root=lock_root)
-    token = hashlib.sha256(owner.identity_token.encode("utf-8")).hexdigest()[:32]
-    owner.close()
-    journal = lock_root / f"{token}.migrate.json"
-    manifest = json.loads(journal.read_text(encoding="utf-8").splitlines()[-1])
-    staged = Path(manifest["created_temporaries"][0])
+    _run_child(OLDER + "older()\n" + _crash_after_first_stage_script("migrate"), path, lock_root, code=177)
+    [journal] = lock_root.glob("*.migrate.json")
+    staged = Path(_journal_records(journal)[-1]["created_temporaries"][0])
     assert staged.is_file()
-    original_staged = staged.read_bytes()
-    assert original_staged != b"FOREIGN-CLEANUP"
 
-    real_read = m._ConnectorLogWriter._read_staged_payload
-    swapped = {"done": False}
-
-    def validate_then_replace(self, temporary, *args, **kwargs):
-        payload = real_read(self, temporary, *args, **kwargs)
-        if not swapped["done"]:
-            swapped["done"] = True
-            replacement = Path(temporary).with_name(Path(temporary).name + ".foreign")
-            replacement.write_bytes(b"FOREIGN-CLEANUP")
-            os.replace(replacement, temporary)
-            assert temporary.read_bytes() == b"FOREIGN-CLEANUP"
-        return payload
-    m._ConnectorLogWriter._read_staged_payload = validate_then_replace
-    try:
+    with _after_staging(m, "_read_staged_payload", path.with_name("rebound.log.1"), lambda temporary: _rebind(temporary, b"FOREIGN-CLEANUP")) as swapped:
         m._ConnectorLogWriter(path, max_bytes=32, backup_count=1).close()
-    finally:
-        m._ConnectorLogWriter._read_staged_payload = real_read
-    assert swapped["done"]
+    assert swapped
     assert staged.read_bytes() == b"FOREIGN-CLEANUP"
 
 
@@ -2483,17 +2477,16 @@ if "{kind}" == "rotate":
 
 
 def test_connector_log_partial_first_stage_crash_loop_has_bounded_temps(tmp):
-    """A hard exit during the first temp write cannot grow nonce artifacts."""
-    m = _mod()
-    del m
+    """A hard exit during an older connector's first temp write, header included, cannot grow nonce artifacts."""
     case = Path(tmp) / "partial-first-stage-crash-loop"
     case.mkdir()
     path = case / "loop.log"
     path.write_bytes(b"historic line\n" * 12)
-    child = r'''
+    child = OLDER + r'''
+older()
 # Exercise the named-file fallback's partial-write recovery explicitly; the
 # normal Linux path now keeps its anonymous inode invisible until complete.
-mod._ConnectorLogWriter._write_anonymous_migration_temp = lambda *args, **kwargs: None
+mod._ConnectorLogWriter._link_rotation_temp = lambda *args, **kwargs: None
 real_write = os.write
 real_manifest = mod._ConnectorLogWriter._write_migration_manifest
 active = {"armed": False}
@@ -2505,8 +2498,7 @@ def record_claim(self, manifest, kind="migrate", create=False):
 mod._ConnectorLogWriter._write_migration_manifest = record_claim
 def partial_write(fd, data):
     if active["armed"]:
-        # A short write leaves an invalid envelope, then the process dies
-        # before the caller can append the creation record to the journal.
+        # A short write leaves an invalid envelope at a claimed name.
         active["armed"] = False
         real_write(fd, data[:max(1, len(data) // 2)])
         os._exit(170)
@@ -3924,10 +3916,10 @@ if "{kind}" == "rotate":
 
 
 def test_connector_log_preparing_cleanup_rejects_forged_envelope(tmp):
-    """A staged name the writer cannot prove it wrote survives cleanup: a bad MAC, or a new inode."""
+    """A staged name the writer cannot prove it wrote survives cleanup: a bad MAC in an older connector's temp, or a new inode; an older temp intact but not claimed yet goes."""
     m = _mod()
-    for kind, forged in (("migrate", None), ("rotate", b"FOREIGN-AT-CLAIMED-NAME\n"), ("rotate", b"")):
-        case = Path(tmp) / f"forged-envelope-{kind}-{len(forged or b'')}"
+    for row, (kind, claimed, forged) in enumerate((("migrate", True, None), ("migrate", False, None), ("migrate", False, b""), ("rotate", True, b"FOREIGN-AT-CLAIMED-NAME\n"), ("rotate", True, b""))):
+        case = Path(tmp) / f"forged-envelope-{row}"
         case.mkdir()
         path = case / "forged.log"
         if kind == "migrate":
@@ -3940,7 +3932,7 @@ def test_connector_log_preparing_cleanup_rejects_forged_envelope(tmp):
         if kind == "migrate":
             path.write_bytes(b"history\n" * 8)
 
-        _run_child(_crash_after_first_stage_script(kind), path, lock_root, code=177)
+        _run_child((OLDER + "older()\n") * (kind == "migrate") + _crash_after_first_stage_script(kind), path, lock_root, code=177)
         token = writer._identity_digest
         journal = lock_root / f"{token}.{kind}.json"
         manifest = json.loads(journal.read_text(encoding="utf-8").splitlines()[-1])
@@ -3949,7 +3941,7 @@ def test_connector_log_preparing_cleanup_rejects_forged_envelope(tmp):
             # The journal claimed the staged inode; a new inode at its name stays, even an empty one.
             assert str(staged) in manifest["created_temporaries"], manifest
             _rebind(staged, forged)
-        else:
+        elif forged is None:
             header, payload = staged.read_bytes().split(b"\n", 1)
             fields = header.split(b":")
             # The data, size and digest remain valid; only the unforgeable field is
@@ -3958,10 +3950,11 @@ def test_connector_log_preparing_cleanup_rejects_forged_envelope(tmp):
             fields[-1] = (b"0" if fields[-1] != b"0" else b"1") * len(fields[-1])
             forged = b":".join(fields) + b"\n" + payload
             staged.write_bytes(forged)
+        _ = claimed or journal.write_bytes(journal.read_bytes().split(b"\n", 1)[0])  # that release named a temp before it claimed it
 
         restarted = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
         restarted.close()
-        assert staged.read_bytes() == forged
+        assert (staged.read_bytes() if staged.exists() else None) == (forged if claimed or forged else None), row
 
 
 def _crash_after_first_replace_script(kind):

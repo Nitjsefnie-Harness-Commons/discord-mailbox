@@ -10,7 +10,7 @@ from unittest import mock
 
 import _gateway
 import _util
-from test_discord_log_rotation import LIMIT, _filled, _hidden, _mod, _patched, _rebind, _refuses, _restart, _window, pytestmark  # pylint: disable=unused-import
+from test_discord_log_rotation import LIMIT, _envelope, _filled, _hidden, _mod, _patched, _rebind, _refuses, _restart, _window, pytestmark  # pylint: disable=unused-import
 from test_discord_log_stale_journal import _crashed, _edit_swap
 
 
@@ -371,9 +371,9 @@ def test_a_version_3_journal_left_by_the_previous_release_recovers_or_refuses(tm
         writer, slots = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1), (path.with_name("c.log.1"), path)
         temps = [path.with_name(f".c.log.rotate-{writer._identity_digest}-{nonce}-{i}.tmp") for i in (0, 1)]
         # As that release left them: .1's payload already stripped of its envelope, the active's empty one not.
-        writer._transaction_nonce, writer._staging_kind, writer._staging_slot, writer._staging_destination = nonce, "rotate", 1, path
+        writer._transaction_nonce = nonce
         temps[0].write_bytes(active)
-        temps[1].write_bytes(writer._staging_envelope(b""))
+        temps[1].write_bytes(_envelope(writer, "rotate", 1, path, b""))
         journal, manifest = writer._rotation_manifest_path(), {
             "version": 3, "kind": "rotate", "token": writer._identity_digest, "state": "prepared", "root": str(path.parent),
             "log_name": "c.log", "backup_count": 1, "transaction_nonce": nonce,
