@@ -412,7 +412,7 @@ def test_a_record_appended_after_a_torn_journal_record_is_the_state_read_back(tm
                 torn.write(json.dumps({**manifest, "state": "prepared", "torn": True}).encode()[:-9])
             writer._write_migration_manifest(appended := {**manifest, "state": "prepared", "sources": []}, kind=kind)
             assert writer._journal_manifest(journal, kind)[0] == appended, (kind, journal.read_bytes())
-            assert writer._recorded(journal) == (path, writer._owner.birth), (kind, journal.read_bytes())
+            assert ((recorded := writer._recorded(journal))[0], recorded[1]["birth"], recorded[1]["handle"]) == (path, writer._owner.birth, writer._owner.handle), (kind, journal.read_bytes())
             journal.unlink()
 
 

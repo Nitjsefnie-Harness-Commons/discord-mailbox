@@ -51,16 +51,35 @@ class _StaleJournals:
             born = round(stat_result.st_birthtime * 10 ** 9)
         return [born, generation]
 
-    def _reissued(self: Any, recorded: Any, journal: Path) -> bool:
-        """Of another generation, or born later without its journaled bytes: not the recorded file."""
+    @staticmethod
+    def _file_handle(fd: int) -> list | None:
+        """Linux's [handle type, hex], new with each file; None if unknown."""
+        if sys.platform.startswith('linux'):
+            with contextlib.suppress(OSError, AttributeError, ImportError):
+                import ctypes
+                read, mount = ctypes.CDLL(None).name_to_handle_at, ctypes.c_int()
+                for flags in (0x1000, 0x1200):  # AT_EMPTY_PATH, then AT_HANDLE_FID too, for overlayfs
+                    found = ctypes.create_string_buffer(struct.pack('I', 128), 136)
+                    if read(fd, b'', found, ctypes.byref(mount), flags) == 0:
+                        size, kind = struct.unpack_from('Ii', found)
+                        if (kind, size) in ((1, 8), (0x81, 12)) and not any(found.raw[4 + size:8 + size]):
+                            return None  # the inode number and generation 0
+                        return [kind, found.raw[8:8 + size].hex()]
+        return None
+
+    def _reissued(self: Any, first: Any, journal: Path) -> bool:
+        """Of another generation, or of another handle or a later birth without its journaled bytes."""
         try:
-            (born, generation), (now_born, now_generation) = recorded, self._owner.birth
+            (born, generation), (now_born, now_generation) = first.get('birth'), self._owner.birth
             if None not in (generation, now_generation) and now_generation != generation:
                 return True
-            later = None not in (born, now_born) and now_born > born
+            kind, handle = first.get('handle') or (None, '')
+            now_kind, now_handle = self._owner.handle or (None, '')
+            differs = (None not in (born, now_born) and now_born > born or
+                       kind == now_kind and len(handle) == len(now_handle) and handle != now_handle)
         except (TypeError, ValueError):
             return False
-        return later and not self._holds_journaled(journal)  # setattrlist can move a birth time
+        return differs and not self._holds_journaled(journal)  # setattrlist can move a birth time
 
     def _holds_journaled(self: Any, journal: Path) -> bool:
         """Whether the active is non-empty and holds a state its journal recorded, its pre-rewrite size ending in the tail, or an in-place publish's."""
@@ -93,7 +112,7 @@ class _StaleJournals:
                 published == current == before and (not contract or published_entry == before_entry)):
             return False
         fd = os.open(temporary, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
-        try:  # reads only the temp the journal recorded; where the platform has them, O_NONBLOCK keeps a FIFO from blocking and O_NOFOLLOW a link from opening
+        try:  # reads only the temp the journal recorded: O_NONBLOCK keeps a FIFO from blocking, O_NOFOLLOW a link from opening
             opened = os.fstat(fd)
             if (not stat.S_ISREG(opened.st_mode) or (str(opened.st_dev), str(opened.st_ino)) != staged[0] or
                     contract and self._owner._entry_identity(temporary) != staged[1]):
@@ -119,7 +138,7 @@ class _StaleJournals:
         return rest[:spare - old] == bytes(spare - old) and digest.hexdigest() == item['before_sha256']
 
     @staticmethod
-    def _recorded(journal: Path) -> tuple:
+    def _recorded(journal: Path) -> tuple[Path | None, dict]:
         try:
             fd = os.open(journal, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0) |
                          getattr(os, 'O_BINARY', 0))
@@ -128,9 +147,9 @@ class _StaleJournals:
             finally:
                 os.close(fd)
             first = json.loads(head.split(b'\n', 1)[0])
-            return Path(first['root'], first['log_name']), first.get('birth')
+            return Path(first['root'], first['log_name']), first
         except (OSError, ValueError, KeyError, TypeError):
-            return None, None
+            return None, {}
 
     def _drop_journal(self: Any, journal: Path) -> None:
         """Remove a journal and its marker from the lock root."""
