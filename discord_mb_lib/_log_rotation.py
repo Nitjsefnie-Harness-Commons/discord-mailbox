@@ -113,8 +113,8 @@ class _RotationJournal:
         """Hold each slot to the identity this rotation published into it.
 
         ``expected`` maps a rotated slot to that identity.  A name that
-        resolves to no rotated slot keeps the identity held before.  A slot
-        holding another file then refuses here and on every later write, as
+        resolves to no rotated slot keeps the identity held before.  While a
+        slot holds another file, this call and every later write refuse, as
         revalidation compares against these identities.
         """
         self._check_rotation_owner()
