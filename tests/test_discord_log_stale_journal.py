@@ -157,6 +157,21 @@ def test_the_inode_generation_is_requested_only_where_the_ioctl_encoding_is_the_
             assert generation == (7 if machine in LONGS else None), (machine, generation)
 
 
+def test_a_creation_time_is_read_on_windows_from_a_fat_volume_only(tmp):
+    """NTFS hands a name's creation time to the next file there, and gives a reused record another number."""
+    birth, volume = (cls := _mod()._ConnectorLogWriter)._file_birth, cls._volume_format
+    with open(__file__, "rb") as file:
+        assert bool(volume(file.fileno())) == (os.name == "nt"), volume(file.fileno())  # the real call
+    for name, known in (("FAT", True), ("FAT32", True), ("exFAT", True), ("NTFS", False), ("", False)):
+
+        def lookup(handle, label, size, serial, longest, flags, found, count, name=name):
+            assert (handle.value, label, size, serial, longest, flags, count) == (70, None, 0, None, None, None, 261), handle
+            found.value = name or "FAT"
+            return bool(name)  # "": the call fails
+        with _patched(sys, platform="win32"), _patched(sys.modules, msvcrt=types.SimpleNamespace(get_osfhandle=lambda fd: fd * 10)), _patched(ctypes, WinDLL=lambda _dll, call=lookup: types.SimpleNamespace(GetVolumeInformationByHandleW=call)):
+            assert birth(7, types.SimpleNamespace(st_birthtime=1.0, st_birthtime_ns=1234567890123456700)) == [1234567890123456700 if known else None, None], name
+
+
 def test_a_file_handle_is_read_as_overlayfs_gives_it_and_only_where_it_tells_files_apart(tmp):
     """The second flag is asked where the first is refused; a handle that repeats the inode number beside a zero generation is none."""
     _ = sys.platform.startswith("linux") or _util.skip("file handles are read on Linux only")
@@ -222,7 +237,8 @@ def test_a_hidden_link_keeps_a_crashed_logs_inode_number_until_its_journal_goes(
     m, lock_root, window = _mod(), _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, [b"".join(f"line {i:02d}\n".encode() for i in range(*span)) for span in ((8, 10), (4, 8), (0, 4))]
     crashes = ((("sync", ".2"), [b"", window[0] + b"crash 0\ncrash 1\n", window[1]]), (("bg", "record"), [b"crash 0\ncrash 1\n", *window[:2]]), (("migrate", ".2"), window))
     rows = (("replaced", True, b"OTHER\n", 2, "superseded"), ("deleted", True, b"OTHER\n", 2, "superseded"), ("same", True, None, 2, "recovered"), ("alias", True, None, 2, "recovered"), ("same", False, None, None, "recovered"),
-            ("same", True, b"OTHER\n", 2, "kept"), ("same", False, b"OTHER\n", None, "kept"), ("same", False, b"OTHER\n", 1, "kept"), ("same", False, b"OTHER\n", 2, "dropped"), ("same", True, b"", 2, "emptied"), ("same", False, b"", None, "emptied"))
+            ("same", True, b"OTHER\n", 2, "kept"), ("same", False, b"OTHER\n", None, "kept"), ("same", False, b"OTHER\n", 1, "kept"), ("same", False, b"OTHER\n", 2, "dropped"), ("same", True, b"", 2, "emptied"), ("same", False, b"", None, "emptied"),
+            *(("same", False, b"OTHER\n", 1 + shift, expected) for shift, expected in ((3600 * 10 ** 9, "kept"), (900 * 10 ** 9 - 200, "kept"), (3600 * 10 ** 9 + 10 ** 7, "dropped"))), ("same", False, b"", 1 + 3600 * 10 ** 9, "emptied"))  # FAT's local time after a zone change; a float reads it 200 ns off
     for ((mode, at), recovered), (since, held, content, born, expected) in ((crash, row) for crash in crashes for row in rows):
         path = _crashed(Path(tmp) / f"{mode}-{since}-{held}-{content}-{born}", at, mode, "bare")
         [hold], [journal], aside, inode = path.parent.glob(".connector.log.*.held.tmp"), lock_root.glob("*.json"), path.with_name("aside"), path.stat().st_ino

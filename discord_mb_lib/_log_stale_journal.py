@@ -47,9 +47,30 @@ class _StaleJournals:
                 with contextlib.suppress(OSError):
                     request = 0x80007601 | struct.calcsize('l') << 16
                     generation = struct.unpack('i', fcntl.ioctl(fd, request, bytes(8))[:4])[0]
-        elif sys.platform != 'win32' and hasattr(stat_result, 'st_birthtime'):  # Windows tunnels it
-            born = round(stat_result.st_birthtime * 10 ** 9)
+        elif sys.platform != 'win32':
+            if hasattr(stat_result, 'st_birthtime'):
+                born = round(stat_result.st_birthtime * 10 ** 9)
+        elif _StaleJournals._volume_format(fd) in ('FAT', 'FAT32', 'exFAT'):  # NTFS needs none: Windows tunnels it
+            born = stat_result.st_birthtime_ns
         return [born, generation]
+
+    @staticmethod
+    def _volume_format(fd: int) -> str:
+        """The file system an open file is on, '' if unknown."""
+        if sys.platform == 'win32':
+            with contextlib.suppress(OSError, AttributeError, ImportError):
+                import ctypes
+                import msvcrt
+                name, handle = ctypes.create_unicode_buffer(261), ctypes.c_void_p(msvcrt.get_osfhandle(fd))
+                if ctypes.WinDLL('kernel32').GetVolumeInformationByHandleW(handle, None, 0, None, None, None, name, 261):
+                    return name.value
+        return ''
+
+    @staticmethod
+    def _born_later(born: int, now_born: int) -> bool:
+        """Not by whole quarter hours: FAT keeps local time, and a zone change shifts it."""
+        shift, quarter, rounding = now_born - born, 900 * 10 ** 9, 1000
+        return shift > 0 and (shift < rounding or min(shift % quarter, -shift % quarter) >= rounding)
 
     @staticmethod
     def _file_handle(fd: int) -> list | None:
@@ -102,7 +123,7 @@ class _StaleJournals:
                 return True
             kind, handle = first.get('handle') or (None, '')
             now_kind, now_handle = self._owner.handle or (None, '')
-            differs = (None not in (born, now_born) and now_born > born or
+            differs = (None not in (born, now_born) and self._born_later(born, now_born) or
                        kind == now_kind and len(handle) == len(now_handle) and handle != now_handle)
         except (TypeError, ValueError):
             return False
