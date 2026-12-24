@@ -252,8 +252,9 @@ class _MigrationRecovery:
         A journal stable-path lock prevents concurrent writers, but it cannot
         prove that an unlocked pathname still names the inode observed before
         the crash.  Each v3 destination therefore accepts only its durable
-        pre-publish identity or the staged inode identity after publish; each
-        source accepts its pre-publish identity or an already-absent path.
+        pre-publish identity or the staged inode identity after publish, or no
+        file where the journal recorded none; each source accepts its
+        pre-publish identity or an absent path.
         Anything else is a rebound and recovery fails closed.
         """
         if int(manifest.get('version', 2)) < 3:
