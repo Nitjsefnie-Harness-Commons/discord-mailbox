@@ -2744,7 +2744,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             suffix = name[len(prefix):]
             if suffix.isdigit():
                 index = int(suffix)
-                if index >= 1 and suffix == str(index):
+                if index >= 1 and suffix == str(index) and candidate.is_file(follow_symlinks=False):
                     found[index] = candidate
         return found
 
@@ -3118,7 +3118,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         size = 0
         digest = self._sha256_bytes(b'')
         try:
-            present = path.is_file()
+            present = path.is_file(follow_symlinks=False)
             if present and hash_content:
                 size, digest = self._sha256_file(path)
             elif present:
@@ -3397,8 +3397,9 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         elif not sources:
             return
 
-        slots = [self._backup_path(i)
-                 for i in range(self._backup_count, 0, -1)] + [self._path]
+        # os.replace cannot take over a directory's name nor, on Windows, that of a link to one.
+        slots = [slot for i in range(self._backup_count, 0, -1)
+                 if not (slot := self._backup_path(i)).is_dir(follow_symlinks=os.name == 'nt')] + [self._path]
         # Select the newest complete lines/chunks that fit the *whole* window
         # before packing them into files.  Dropping already-packed oldest files
         # can discard a newer record that would have fit beside later records.
@@ -3621,7 +3622,6 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 leftover,
                 self._manifest_identity(entry.get('temporary_identity')),
                 self._manifest_identity(entry.get('temporary_entry_identity')))
-        journal = self._migration_manifest_path()
         try:
             journal.unlink()
         except FileNotFoundError:

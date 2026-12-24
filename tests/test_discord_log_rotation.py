@@ -474,6 +474,58 @@ def test_connector_log_numeric_backups_require_canonical_positive_suffixes(tmp):
     assert not oversized.exists()
 
 
+def test_connector_log_backup_slot_without_a_regular_file_is_absent_at_startup(tmp):
+    """A FIFO, link or directory at .1 is never read or written through: the writer starts twice, and a migration it needs, crashed or not, finishes."""
+    lines = [b"record %04d\n" % index for index in range(10)]
+    child = r'''
+W = mod._ConnectorLogWriter
+def crash(*args, real=W._prepare_staged_for_replace, **kwargs):  # once, at the first publish: the journal stays
+    W._prepare_staged_for_replace = real
+    raise OSError("injected")
+for path in sys.argv[2:]:
+    if "crashed" in path:
+        W._prepare_staged_for_replace = crash
+        try:
+            W(path, max_bytes=32, backup_count=2)
+            sys.exit("no migration ran")
+        except OSError:
+            assert list(mod._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.migrate.json"))
+    writer = W(path, max_bytes=32, backup_count=2)
+    writer.write("one")
+    writer.close()
+    W(path, max_bytes=32, backup_count=2).close()
+'''
+    planted = {}
+    for active in ("bounded", "oversized", "crashed"):
+        for shape in ("fifo", "dangling link", "link to a directory", "link to a file", "directory"):
+            path = Path(tmp) / f"{active} {shape}" / "connector.log"
+            slot, target = path.with_name("connector.log.1"), path.with_name("target")
+            path.parent.mkdir()
+            path.write_bytes(b"active\n" if active == "bounded" else b"".join(lines))
+            if shape == "link to a file":  # malformed, so reading it would migrate; else the very bytes .1 is to get
+                target.write_bytes(b"\xff\n" if active == "bounded" else b"".join(lines[6:8]))
+            elif shape == "link to a directory":
+                target.mkdir()
+            try:
+                if "link" in shape:
+                    slot.symlink_to(target, target_is_directory="directory" in shape)
+                else:
+                    (os.mkdir if shape == "directory" else os.mkfifo)(slot)
+            except (AttributeError, OSError, NotImplementedError):
+                continue  # this platform has no such shape; the directory rows always run
+            planted[path] = active, shape, os.lstat(slot), target.read_bytes() if target.is_file() else None
+    _run_child(child, *planted, code=0, timeout=60)  # a FIFO must not hang the start
+    for path, (active, shape, before, written) in planted.items():
+        slot, target = path.with_name("connector.log.1"), path.with_name("target")
+        kept = active == "bounded" or shape == "directory" or os.name == "nt" and shape == "link to a directory"  # the migration replaces any other name
+        assert os.path.samestat(before, os.lstat(slot)) == kept, (active, shape)
+        window = b"".join(p.read_bytes() for p in (path.with_name("connector.log.2"), slot, path) if p.is_file(follow_symlinks=False))
+        assert window == (b"active\n" if active == "bounded" else b"".join(lines[7 if kept else 4:])) + b"one\n", (active, shape, window)
+        assert target.read_bytes() == written if written is not None else not target.exists() or not any(target.iterdir()), (active, shape)
+        assert _hidden(path.parent) == [], (active, shape, _hidden(path.parent))
+    assert not list(_mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.json"))
+
+
 def test_connector_log_migration_keeps_backup_chronology(tmp):
     """Historical .N -> .1 ordering is retained, newest content stays active."""
     m, path = _mod(), Path(tmp) / "chronological.log"
@@ -1099,114 +1151,32 @@ def test_connector_log_migration_uses_validated_payload_after_temp_rebound(tmp):
     assert rebound[0].read_bytes() == b"FOREIGN-PUBLISH"
 
 
-def test_connector_log_migration_refuses_live_atomic_destination_swap(tmp):
-    """Migration never replaces a backup rebound after staging validation."""
-    m, path = _mod(), Path(tmp) / "migration-live-atomic.log"
-    path.write_bytes(b"AAAAAAA\nBBBBBBB\nCCCCCCC\n")
-    destination = path.with_name("migration-live-atomic.log.1")
-    lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _after_staging(m, "_prepare_staged_for_replace", destination, lambda _: _rebind(destination, b"LIVE-CONCURRENT\n")) as swapped:
-        with _refuses("migration replaced a rebound atomic destination"):
-            m._ConnectorLogWriter(path, max_bytes=8, backup_count=1)
-    assert swapped
-    assert destination.read_bytes() == b"LIVE-CONCURRENT\n"
-    assert list(lock_root.glob("*.migrate.json")), "migration journal was discarded"
+def test_connector_log_refuses_a_slot_swapped_between_its_check_and_its_publish(tmp):
+    """A backup or staged temp rebound after validation, or an active rebound at its in-place open, refuses unwritten and keeps the journal."""
+    m = _mod()
+    for kind, seam, victim, backups in (("migrate", "_prepare_staged_for_replace", "backup", 1), ("migrate", "_read_staged_payload", "stage", 1),
+                                        ("migrate", "_prepare_staged_for_replace", "stage", 1), ("migrate", "open", "active", 1),
+                                        ("rotate", "_claim_staged_for_replace", "backup", 2), ("rotate", "_claim_staged_for_replace", "stage", 1),
+                                        ("rotate", "open", "active", 1)):
+        path = Path(tmp) / f"{kind}-{seam}-{victim}" / "live.log"
+        path.parent.mkdir()
+        path.write_bytes(b"AAAAAAA\nBBBBBBB\nCCCCCCC\n" if kind == "migrate" else b"A" * 31)
+        backup, external, lock_root = path.with_name("live.log.1"), path.with_name("external"), path.with_name("locks")
+        external.write_bytes(b"EXTERNAL-KEEP\n")
 
-
-def test_connector_log_atomic_stage_swap_never_truncates_external_hardlink(tmp):
-    """A staged atomic slot swap cannot mutate an unrelated hard-linked inode."""
-    m, path = _mod(), Path(tmp) / "migration-stage-hardlink.log"
-    path.write_bytes(b"AAAAAAA\nBBBBBBB\nCCCCCCC\n")
-    destination = path.with_name("migration-stage-hardlink.log.1")
-    external = Path(tmp) / "external-stage-owner.log"
-    external.write_bytes(b"EXTERNAL-STAGE-KEEP\n")
-    lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _after_staging(m, "_read_staged_payload", destination, lambda temporary: _rebind(temporary, link=external)) as swapped:
-        with _refuses("staged hard-link swap was silently accepted"):
-            m._ConnectorLogWriter(path, max_bytes=8, backup_count=1)
-
-    assert swapped
-    assert external.read_bytes() == b"EXTERNAL-STAGE-KEEP\n"
-    assert list(lock_root.glob("*.migrate.json")), "migration journal was discarded"
-
-
-def test_connector_log_atomic_stage_swap_after_prepare_keeps_journal(tmp):
-    """A staged swap after preparation is refused before atomic publication."""
-    m, path = _mod(), Path(tmp) / "migration-stage-after-prepare.log"
-    path.write_bytes(b"AAAAAAA\nBBBBBBB\nCCCCCCC\n")
-    destination = path.with_name("migration-stage-after-prepare.log.1")
-    external = Path(tmp) / "external-after-prepare.log"
-    external.write_bytes(b"EXTERNAL-AFTER-PREPARE\n")
-    lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _after_staging(m, "_prepare_staged_for_replace", destination, lambda temporary: _rebind(temporary, link=external)) as swapped:
-        with _refuses("post-prepare staged swap was published"):
-            m._ConnectorLogWriter(path, max_bytes=8, backup_count=1)
-
-    assert swapped
-    assert external.read_bytes() == b"EXTERNAL-AFTER-PREPARE\n"
-    assert not destination.exists()
-    assert list(lock_root.glob("*.migrate.json")), "migration journal was discarded"
-
-
-def test_connector_log_migration_refuses_live_in_place_destination_swap(tmp):
-    """Migration checks the opened active inode before truncating it."""
-    m, path = _mod(), Path(tmp) / "migration-live-in-place.log"
-    path.write_bytes(b"AAAAAAA\nBBBBBBB\nCCCCCCC\n")
-    lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _swap_on_open(m, path) as swapped:
-        with _refuses("migration truncated a rebound in-place destination"):
-            m._ConnectorLogWriter(path, max_bytes=8, backup_count=1)
-    assert swapped
-    assert path.read_bytes() == b"LIVE-CONCURRENT\n"
-    assert list(lock_root.glob("*.migrate.json")), "migration journal was discarded"
-
-
-def test_connector_log_rotation_refuses_live_atomic_destination_swap(tmp):
-    """Rotation never replaces a backup rebound after staging validation."""
-    m, path = _mod(), Path(tmp) / "rotation-live-atomic.log"
-    path.write_bytes(b"A" * 31)
-    destination = path.with_name("rotation-live-atomic.log.1")
-    lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _after_staging(m, "_claim_staged_for_replace", destination, lambda _: _rebind(destination, b"LIVE-CONCURRENT\n")) as swapped:
-        writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=2)
-        with contextlib.closing(writer), _refuses("rotation replaced a rebound atomic destination"):
-            writer.write("x")
-    assert swapped
-    assert destination.read_bytes() == b"LIVE-CONCURRENT\n"
-    assert list(lock_root.glob("*.rotate.json")), "rotation journal was discarded"
-
-
-def test_connector_log_rotation_stage_swap_after_prepare_keeps_journal(tmp):
-    """Rotation refuses a staged hard-link swap after preparation too."""
-    m, path = _mod(), Path(tmp) / "rotation-stage-after-prepare.log"
-    path.write_bytes(b"A" * 31)
-    destination = path.with_name("rotation-stage-after-prepare.log.1")
-    external = Path(tmp) / "rotation-external-after-prepare.log"
-    external.write_bytes(b"ROTATION-EXTERNAL-KEEP\n")
-    lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _after_staging(m, "_claim_staged_for_replace", destination, lambda temporary: _rebind(temporary, link=external)) as swapped:
-        writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
-        with contextlib.closing(writer), _refuses("post-prepare rotation swap was published"):
-            writer.write("x")
-
-    assert swapped
-    assert external.read_bytes() == b"ROTATION-EXTERNAL-KEEP\n"
-    assert not destination.exists()
-    assert list(lock_root.glob("*.rotate.json")), "rotation journal was discarded"
-
-
-def test_connector_log_rotation_refuses_live_in_place_destination_swap(tmp):
-    """Rotation checks the opened active inode before truncating it."""
-    m, path = _mod(), Path(tmp) / "rotation-live-in-place.log"
-    path.write_bytes(b"A" * 31)
-    lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    with _swap_on_open(m, path) as swapped:
-        writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
-        with contextlib.closing(writer), _refuses("rotation truncated a rebound in-place destination"):
-            writer.write("x")
-    assert swapped
-    assert path.read_bytes() == b"LIVE-CONCURRENT\n"
-    assert list(lock_root.glob("*.rotate.json")), "rotation journal was discarded"
+        def rebind(temporary, backup=backup, external=external, victim=victim):
+            _rebind(*((backup, b"LIVE-CONCURRENT\n") if victim == "backup" else (temporary, None, external)))
+        with _swap_on_open(m, path) if victim == "active" else _after_staging(m, seam, backup, rebind) as swapped:
+            with _refuses(f"{kind} published over or from a rebound {victim} after {seam}"):
+                with contextlib.closing(m._ConnectorLogWriter(path, max_bytes=8 if kind == "migrate" else 32, backup_count=backups, lock_root=lock_root)) as writer:
+                    writer.write("x")
+        assert swapped, (kind, seam, victim)
+        assert external.read_bytes() == b"EXTERNAL-KEEP\n", (kind, seam)
+        if victim == "stage":
+            assert not backup.exists(), (kind, seam)
+        else:
+            assert (path if victim == "active" else backup).read_bytes() == b"LIVE-CONCURRENT\n", (kind, victim)
+        assert list(lock_root.glob(f"*.{kind}.json")), f"{kind} journal was discarded: {victim}"
 
 
 def test_connector_log_migration_propagates_unremovable_old_backup(tmp):

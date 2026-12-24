@@ -107,7 +107,7 @@ class _MigrationRecovery:
                     temporary_identity, temporary_entry_identity, _before_size,
                     _before_digest, _before_present) in enumerate(destinations):
             complete = False
-            if destination.is_file():
+            if destination.is_file(follow_symlinks=False):
                 complete = self._file_matches_state(
                     destination, expected_size, expected_digest)
             if complete:
@@ -279,7 +279,7 @@ class _MigrationRecovery:
                     if destination.exists():
                         raise RuntimeError(
                             f'connector log journal absent destination was rebound: {destination}')
-                elif destination.is_file():
+                elif before_present and destination.is_file():
                     pre_matches = self._file_matches_state(
                         destination, before_size, before_digest)
                     post_matches = self._file_matches_state(
