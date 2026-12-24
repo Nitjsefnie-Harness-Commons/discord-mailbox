@@ -337,53 +337,21 @@ def test_connector_log_migrates_preexisting_oversized_active_file(tmp):
     assert any("pré-existing" in p.read_text(encoding="utf-8") for p in files)
 
 
-def test_connector_log_migration_streams_history_without_whole_file_reads(tmp):
-    """Migration keeps chronology while reading history in bounded chunks."""
-    m, path = _mod(), Path(tmp) / "streaming-history.log"
-    backup = path.with_name("streaming-history.log.1")
-    backup.write_bytes(b"OLD0000\nOLD0001\n")
-    path.write_bytes(b"NEW0000\nNEW0001\nNEW0002\n")
-    original_read_bytes = Path.read_bytes
-    guarded = {path.resolve(), backup.resolve()}
+def test_connector_log_start_reads_neither_a_history_nor_a_bounded_window_whole(tmp):
+    """A migration keeps chronology reading bounded chunks; so does the check every start makes of a window within bounds (10 MiB a file in production), which it leaves as it is."""
+    m, original_read_bytes = _mod(), Path.read_bytes
+    for name, limit, old, new, window in (("streaming-history", 16, b"OLD0000\nOLD0001\n", b"NEW0000\nNEW0001\nNEW0002\n", [b"NEW0001\nNEW0002\n", b"OLD0001\nNEW0000\n"]),
+                                          ("bounded-window", 32, "héritage\n".encode("utf-8"), b"courant\n", [b"courant\n", "héritage\n".encode("utf-8")])):
+        path, backup = Path(tmp) / f"{name}.log", Path(tmp) / f"{name}.log.1"
+        _ = backup.write_bytes(old), path.write_bytes(new)
 
-    def reject_whole_history(candidate):
-        if Path(candidate).resolve() in guarded:
-            raise AssertionError("historical source was read as one byte string")
-        return original_read_bytes(candidate)
-
-    with _patched(Path, read_bytes=reject_whole_history):
-        m._ConnectorLogWriter(path, max_bytes=16, backup_count=1).close()
-
-    assert backup.read_bytes() == b"OLD0001\nNEW0000\n"
-    assert path.read_bytes() == b"NEW0001\nNEW0002\n"
-    assert all(item.stat().st_size <= 16 for item in (backup, path))
-
-
-def test_connector_log_bounded_window_check_streams_instead_of_reading_whole_files(tmp):
-    """Startup validates an already-bounded window without materializing it.
-
-    The bounded-window fast path runs on every start and only has to answer
-    "is this valid UTF-8 within the ceiling", so it must not pull a whole
-    ceiling-sized file (10 MiB in production) into memory to do it.
-    """
-    m, path = _mod(), Path(tmp) / "bounded-window.log"
-    backup = path.with_name("bounded-window.log.1")
-    backup.write_bytes("héritage\n".encode("utf-8"))
-    path.write_bytes("courant\n".encode("utf-8"))
-    original_read_bytes = Path.read_bytes
-    guarded = {path.resolve(), backup.resolve()}
-
-    def reject_whole_window(candidate):
-        if Path(candidate).resolve() in guarded:
-            raise AssertionError("bounded window was read as one byte string")
-        return original_read_bytes(candidate)
-
-    with _patched(Path, read_bytes=reject_whole_window):
-        m._ConnectorLogWriter(path, max_bytes=32, backup_count=1).close()
-
-    # An untouched window proves the bounded fast path really ran.
-    assert path.read_bytes() == "courant\n".encode("utf-8")
-    assert backup.read_bytes() == "héritage\n".encode("utf-8")
+        def reject_whole_file(candidate, guarded=(path.resolve(), backup.resolve()), name=name):
+            if Path(candidate).resolve() in guarded:
+                raise AssertionError(f"{name}: a log was read as one byte string")
+            return original_read_bytes(candidate)
+        with _patched(Path, read_bytes=reject_whole_file):
+            m._ConnectorLogWriter(path, max_bytes=limit, backup_count=1).close()
+        assert [path.read_bytes(), backup.read_bytes()] == window and all(item.stat().st_size <= limit for item in (backup, path)), name
 
 
 def test_connector_log_bounded_window_check_rejects_malformed_utf8(tmp):
@@ -521,7 +489,7 @@ OLDER = f"import base64, hashlib, hmac, pathlib\n{inspect.getsource(_envelope)}"
 W = mod._ConnectorLogWriter
 def older(real_unlink=W._unlink_if_identity, real_journal=W._write_migration_manifest, real_stage=W._stage_payload, real_publish=W._publish_migration_slot):
     W._numeric_backups = lambda self: {int(slot.suffix[1:]): slot for slot in self._path.parent.glob("connector.log.[1-9]")}
-    W._held_by_directory = staticmethod(lambda slot: False)
+    W._held_by_directory, W._take_hold = staticmethod(lambda slot: False), lambda self: False
     W._unlink_if_identity = staticmethod(lambda path, *args: os._exit(7) if str(path).endswith(".2") else real_unlink(path, *args))
     W._write_migration_manifest = lambda self, manifest, *args, **kwargs: (manifest.pop("staging", None), real_journal(self, manifest, *args, **kwargs))[1]
     W._stage_payload = lambda self, manifest, index, data, *args: real_stage(
@@ -803,7 +771,7 @@ W(sys.argv[2], max_bytes=16, backup_count=2)
                 m._ConnectorLogWriter(path, max_bytes=16, backup_count=2).close()
             assert seen == [bool(crashed) and not later], (steps, split, later, seen)  # an empty active is any file's
         else:  # read as born later in its generation: dropped, nothing written into the active, the copy left only in the temp
-            journals[0].write_bytes(json.dumps({**json.loads((first := journals[0].read_bytes().split(b"\n", 1))[0]), "birth": [1, 7]}).encode() + b"\n" + first[1])
+            journals[0].write_bytes(json.dumps({**json.loads((first := journals[0].read_bytes().split(b"\n", 1))[0]), "birth": [1, 7], "held": False}).encode() + b"\n" + first[1])
             with _patched(m._StaleJournals, _file_birth=staticmethod(lambda fd, stat_result: [2, 7])), _patched(m._ConnectorLogWriter, _holds_journaled=lambda self, path, real=m._ConnectorLogWriter._holds_journaled, kept=(kept := []): kept.append(real(self, path)) or kept[-1]):
                 m._ConnectorLogWriter(path, max_bytes=16, backup_count=2).close()
             assert kept == [False], (steps, split, later, kept)
@@ -987,7 +955,7 @@ for n in range(240, 440):
             _ = (victim.unlink(), aside.exists() and os.replace(aside, victim)) if foreign else victim.write_bytes(saved)
         elif extra == "later":  # read as born later in its generation: the start keeps the journal by the active's bytes alone, then recovers
             first, rest = (journal := next(lock_root.glob("*.rotate.json"))).read_bytes().split(b"\n", 1)
-            journal.write_bytes(json.dumps({**json.loads(first), "birth": [1, 7]}).encode() + b"\n" + rest)
+            journal.write_bytes(json.dumps({**json.loads(first), "birth": [1, 7], "held": False}).encode() + b"\n" + rest)
             m, kept = _mod(), []
             with _patched(m._StaleJournals, _file_birth=staticmethod(lambda fd, stat_result: [2, 7])), _patched(m._ConnectorLogWriter, _holds_journaled=lambda self, path, real=m._ConnectorLogWriter._holds_journaled, kept=kept: kept.append(real(self, path)) or kept[-1]):
                 m._ConnectorLogWriter(slots[-1], max_bytes=4096, backup_count=backups).close()
@@ -2518,55 +2486,14 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
     assert not list(case.glob(".loop.log.migrate-*.tmp"))
 
 
-def test_connector_log_claim_boundary_crash_loop_reclaims_created_temp(tmp):
-    """A crash after staged-dir fsync cannot strand one temp per restart."""
-    m = _mod()
-    del m
-    case = Path(tmp) / "claim-boundary-crash-loop"
-    case.mkdir()
-    path = case / "loop.log"
-    original = b"historic line\n" * 12
-    path.write_bytes(original)
-    lock_root = case / "lock-root"
+def test_connector_log_claim_crash_loop_reclaims_created_temp(tmp):
+    """A crash after the staged directory's fsync, or before the identity callback, cannot strand a staged temp, in a migration or a rotation."""
     child = r'''
 from pathlib import Path
-real_manifest = mod._ConnectorLogWriter._write_migration_manifest
-real_fsync = mod._ConnectorLogWriter._fsync_directory
-armed = {"value": False}
-def record_intent(self, manifest, kind="migrate", create=False):
-    result = real_manifest(self, manifest, kind=kind, create=create)
-    if create and kind == "migrate":
-        armed["value"] = True
-    return result
-def crash_after_staged_directory_fsync(directory):
-    result = real_fsync(directory)
-    if armed["value"] and Path(directory) == Path(sys.argv[2]).parent:
-        os._exit(179)
-    return result
-mod._ConnectorLogWriter._write_migration_manifest = record_intent
-mod._ConnectorLogWriter._fsync_directory = staticmethod(
-    crash_after_staged_directory_fsync)
-mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2,
-                        lock_root=sys.argv[3])
-'''
-
-    for _ in range(5):
-        _run_child(child, path, lock_root, code=179)
-
-        _restart(path, 16, 2, lock_root=lock_root)
-        path.write_bytes(original)
-
-    leftovers = sorted(case.glob(".loop.log.migrate-*.tmp"))
-    assert len(leftovers) <= 1, [item.name for item in leftovers]
-
-
-def test_connector_log_claim_callback_crash_loop_reclaims_created_temp(tmp):
-    """A crash before the identity callback cannot strand a staged temp, in a migration or a rotation."""
-    child = r'''
-from pathlib import Path
-crash_kind = sys.argv[4]
+crash_kind, seam = sys.argv[4], sys.argv[7]
 real_manifest = mod._ConnectorLogWriter._write_migration_manifest
 real_identity = mod._ConnectorOwnership._identity_for
+real_fsync = mod._ConnectorLogWriter._fsync_directory
 armed = {"value": False}
 def record_intent(self, manifest, kind="migrate", create=False):
     result = real_manifest(self, manifest, kind=kind, create=create)
@@ -2574,26 +2501,32 @@ def record_intent(self, manifest, kind="migrate", create=False):
         armed["value"] = True
     return result
 def crash_before_claim(pathname):
-    if armed["value"] and f".{crash_kind}-" in Path(pathname).name:
+    if seam == "callback" and armed["value"] and f".{crash_kind}-" in Path(pathname).name:
         os._exit(180)
     return real_identity(pathname)
+def crash_after_staged_directory_fsync(directory):
+    result = real_fsync(directory)
+    if seam == "fsync" and armed["value"] and Path(directory) == Path(sys.argv[2]).parent:
+        os._exit(179)
+    return result
 mod._ConnectorLogWriter._write_migration_manifest = record_intent
 mod._ConnectorOwnership._identity_for = staticmethod(crash_before_claim)
+mod._ConnectorLogWriter._fsync_directory = staticmethod(crash_after_staged_directory_fsync)
 writer = mod._ConnectorLogWriter(sys.argv[2], max_bytes=int(sys.argv[5]), backup_count=int(sys.argv[6]),
                                  lock_root=sys.argv[3])
 if crash_kind == "rotate":
     writer.write("x")
 '''
-    for kind, seed, max_bytes, backups in (("migrate", b"historic line\n" * 12, 16, 2), ("rotate", b"A" * 31, 32, 1)):
-        case = Path(tmp) / f"{kind}-claim-callback-crash-loop"
+    for seam, code, kind, seed, max_bytes, backups in (("fsync", 179, "migrate", b"historic line\n" * 12, 16, 2), ("callback", 180, "migrate", b"historic line\n" * 12, 16, 2), ("callback", 180, "rotate", b"A" * 31, 32, 1)):
+        case = Path(tmp) / f"{kind}-{seam}-crash-loop"
         case.mkdir()
         path, lock_root = case / "loop.log", case / "lock-root"
         for _ in range(5):
             path.write_bytes(seed)
-            _run_child(child, path, lock_root, kind, max_bytes, backups, code=180)
+            _run_child(child, path, lock_root, kind, max_bytes, backups, seam, code=code)
             _restart(path, max_bytes, backups, lock_root=lock_root)
         leftovers = sorted(case.glob(f".loop.log.{kind}-*.tmp"))
-        assert len(leftovers) <= 1, (kind, [item.name for item in leftovers])
+        assert len(leftovers) <= 1, (seam, kind, [item.name for item in leftovers])
 
 
 def test_connector_log_partial_rotation_stage_crash_loop_has_bounded_temps(tmp):

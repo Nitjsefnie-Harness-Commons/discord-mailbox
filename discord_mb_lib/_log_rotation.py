@@ -296,6 +296,7 @@ class _RotationJournal(_BackupSlots):
                 journal.unlink()
             except FileNotFoundError:
                 pass
+            self._release_hold()
             self._fsync_directory(self._path.parent)
             self._fsync_directory(journal.parent)
 
@@ -309,6 +310,7 @@ class _RotationJournal(_BackupSlots):
             journal.unlink()
         except FileNotFoundError:
             pass
+        self._release_hold()
         self._cleanup_journal_temp(journal, 'rotate')
         self._fsync_directory(self._path.parent)
         self._fsync_directory(journal.parent)

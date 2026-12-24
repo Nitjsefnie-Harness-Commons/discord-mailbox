@@ -3006,8 +3006,9 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         is ever created.  A stale file at that legacy pathname is therefore
         never adopted or removed based on JSON-shaped contents.
         """
-        payload = (json.dumps({**manifest, 'birth': self._owner.birth, 'handle': self._owner.handle} if create else manifest,
-                              sort_keys=True, separators=(',', ':')).encode('utf-8') + b'\n')
+        if create:
+            manifest = {**manifest, 'birth': self._owner.birth, 'handle': self._owner.handle, 'held': self._take_hold()}
+        payload = json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode('utf-8') + b'\n'
         journal = (self._migration_manifest_path() if kind == 'migrate'
                    else self._rotation_manifest_path())
         self._owner._ensure_secure_lock_root(self._owner.lock_root)
@@ -3364,6 +3365,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                         journal.unlink()
                     except FileNotFoundError:
                         pass
+                    self._release_hold()
                     self._fsync_directory(self._path.parent)
                     self._fsync_directory(journal.parent)
             raise
@@ -3463,7 +3465,10 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             yield ''.join(chars) + '\n'
 
     def _recover_and_open(self):
+        journals = (self._rotation_manifest_path(), self._migration_manifest_path())
+        logs = {self._path, *(log for journal in journals if (log := self._recorded(journal)[0]))}  # a journal may name another hard link of this file
         self._migrate_existing()
+        self._release_hold(*logs)
         self._snapshot_published_names()
         self._open_active()
         self._use_anonymous_staging = False

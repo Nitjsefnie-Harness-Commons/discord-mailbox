@@ -23,7 +23,7 @@ class _StaleJournals:
             if journal.name not in found:
                 if f'{journal.stem}.superseded' in found:
                     (root / f'{journal.stem}.superseded').unlink(missing_ok=True)
-            elif created or self._reissued(self._recorded(journal)[1], journal):
+            elif created or self._reissued(journal):
                 self._drop_journal(journal)
         for name in found.difference(journal.name for journal in own):
             if name.endswith('.json') and self._recorded(root / name)[0] == self._path:
@@ -67,8 +67,35 @@ class _StaleJournals:
                         return [kind, found.raw[8:8 + size].hex()]
         return None
 
-    def _reissued(self: Any, first: Any, journal: Path) -> bool:
-        """Of another generation, or of another handle or a later birth without its journaled bytes."""
+    def _hold_path(self: Any, log: Path) -> Path:
+        return log.with_name(f'.{log.name}.{self._identity_digest}.held.tmp')
+
+    def _is_held(self: Any, log: Path) -> bool:
+        return self._owner.identity is not None and self._owner._entry_identity(self._hold_path(log)) == self._owner.identity
+
+    def _take_hold(self: Any) -> bool:
+        """Where nothing reported tells files apart, a hard link keeps the inode number taken."""
+        owner, hold = self._owner, self._hold_path(self._path)
+        if owner._windows or owner.identity is None or owner.handle is not None or owner.birth[1] is not None:
+            return False
+        with contextlib.suppress(OSError):
+            os.link(self._path, hold)
+            if not self._is_held(self._path):  # the active was swapped
+                hold.unlink()
+        return self._is_held(self._path)
+
+    def _release_hold(self: Any, *logs: Path) -> None:
+        """Once their journal is gone."""
+        for log in logs or (self._path,):
+            if self._is_held(log):
+                with contextlib.suppress(OSError):
+                    self._hold_path(log).unlink()
+
+    def _reissued(self: Any, journal: Path) -> bool:
+        """Not held, and of another generation, or of another handle or a later birth without its bytes."""
+        log, first = self._recorded(journal)
+        if first.get('held') is True and self._is_held(log):
+            return False
         try:
             (born, generation), (now_born, now_generation) = first.get('birth'), self._owner.birth
             if None not in (generation, now_generation) and now_generation != generation:
@@ -138,7 +165,7 @@ class _StaleJournals:
         return rest[:spare - old] == bytes(spare - old) and digest.hexdigest() == item['before_sha256']
 
     @staticmethod
-    def _recorded(journal: Path) -> tuple[Path | None, dict]:
+    def _recorded(journal: Path) -> tuple[Any, dict[str, Any]]:
         try:
             fd = os.open(journal, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0) |
                          getattr(os, 'O_BINARY', 0))
