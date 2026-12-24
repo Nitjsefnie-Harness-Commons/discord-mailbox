@@ -19,8 +19,9 @@ REUSES = ("the filesystem", "another program", "no generation", "only a handle")
 # the journal says swapped, or a digit argv[3] of bytes is copied into the active.
 CRASH_ROTATION = r'''
 W, real_replace = mod._ConnectorLogWriter, os.replace
-if sys.argv[5:]:  # "bare": neither a generation nor a handle, and a birth of 1
-    mod._StaleJournals._file_birth, mod._StaleJournals._file_handle = staticmethod(lambda fd, stat_result: [1, None]), staticmethod(lambda fd: None)
+if sys.argv[5:]:  # no generation; "bare": no handle either, and a birth of 1
+    bare, real_birth, real_handle = sys.argv[5] == "bare", mod._StaleJournals._file_birth, mod._StaleJournals._file_handle
+    mod._StaleJournals._file_birth, mod._StaleJournals._file_handle = staticmethod(lambda fd, stat_result: [1 if bare else real_birth(fd, stat_result)[0], None]), staticmethod(lambda fd: None if bare else real_handle(fd))
 if sys.argv[4] == "bg":
     W._BACKGROUND_ROTATION_MIN_BYTES, W._BACKGROUND_ROTATION_HEADROOM, real_record, real_publish = 0, 16, W._write_rotation_record, W._publish_in_place
     W._write_rotation_record = lambda self, context: (real_record(self, context), sys.argv[3] == "record" and os._exit(178))
@@ -41,12 +42,12 @@ _ = [writer.write(f"crash {i}") for i in range(2, 9)]
 '''
 
 
-def _crashed(case, at, mode, *bare):
+def _crashed(case, at, mode, *unreported):
     """case/connector.log after its rotation, or its migration, crashed at `at`."""
     case.mkdir(parents=True, exist_ok=True)
     lines = [f"line {i:02d}\n".encode() for i in range(10)]  # two active lines let a background rotation start
     seed = (("connector.log", lines),) if mode == "migrate" else (("connector.log", lines[8:]), ("connector.log.1", lines[4:8]), ("connector.log.2", lines[:4]))
-    _ = [(case / name).write_bytes(b"".join(data)) for name, data in seed], _run_child(CRASH_ROTATION, case / "connector.log", at, mode, *bare, code=178)
+    _ = [(case / name).write_bytes(b"".join(data)) for name, data in seed], _run_child(CRASH_ROTATION, case / "connector.log", at, mode, *unreported, code=178)
     return case / "connector.log"
 
 
@@ -128,13 +129,13 @@ def _generation(path):
 
 
 def _handle(path):
-    """[type, hex] by the test's own name_to_handle_at on Linux; None where it fails, or repeats the inode number beside a zero generation."""
+    """[type, hex] by the test's own name_to_handle_at on Linux; None where it fails, repeats the inode number beside a zero generation, or is of a type a remount can change."""
     found, mount = ctypes.create_string_buffer(struct.pack("I", 128), 136), ctypes.c_int()
     with open(path, "rb") as file:
         if not sys.platform.startswith("linux") or all(ctypes.CDLL(None).name_to_handle_at(file.fileno(), b"", found, ctypes.byref(mount), flags) for flags in (0x1000, 0x1200)):
             return None
     size, kind = struct.unpack_from("Ii", found)
-    return None if (kind, size) in ((1, 8), (0x81, 12)) and not any(found.raw[4 + size:8 + size]) else [kind, found.raw[8:8 + size].hex()]
+    return None if kind == 0x81 or (kind, size) == (1, 8) and not any(found.raw[12:16]) else [kind, found.raw[8:8 + size].hex()]
 
 
 def _reported(path):
@@ -173,10 +174,10 @@ def test_a_creation_time_is_read_on_windows_from_a_fat_volume_only(tmp):
 
 
 def test_a_file_handle_is_read_as_overlayfs_gives_it_and_only_where_it_tells_files_apart(tmp):
-    """The second flag is asked where the first is refused; a handle that repeats the inode number beside a zero generation is none."""
+    """The second flag is asked where the first is refused; one that repeats the inode number beside a zero generation, or of the type FUSE numbers anew at a remount, is none."""
     _ = sys.platform.startswith("linux") or _util.skip("file handles are read on Linux only")
     number, none = bytes(range(8)), bytes(4)  # the rows' last but one is tmpfs's: a generation, then a 64-bit number
-    for flags, kind, raw, known in ((0x1000, 1, number, True), (0x1200, 0xF8, number, True), (0x1200, 0x81, number + number[:4], True), (0x1000, 1, number[:4] + none, False), (0x1200, 0x81, number + none, False), (0x1000, 1, number + none, True), (None, 0, b"", False)):
+    for flags, kind, raw, known in ((0x1000, 1, number, True), (0x1200, 0xF8, number, True), (0x1000, 0x81, number + number[:4], False), (0x1000, 1, number[:4] + none, False), (0x1200, 0x81, number + none, False), (0x1000, 1, number + none, True), (None, 0, b"", False)):
         def call(fd, name, found, _mount, asked, flags=flags, kind=kind, raw=raw):
             assert (fd, name, found.raw[:4]) == (7, b"", struct.pack("I", 128)), (fd, name, found.raw)
             return -1 if asked != flags else struct.pack_into(f"Ii{len(raw)}s", found, 0, len(raw), kind, raw) or 0
@@ -192,7 +193,7 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
     for (mode, at, where), reuse, model in ((row, reuse, model) for row in rows for reuse in REUSES for model in (False, True)):
         if model and (mode, at, where, reuse, False) in ran:  # a model only where no freed number came back
             continue
-        path = _crashed(Path(tmp) / f"{mode}{at}{where}-{reuse}-{model}", at, mode)
+        path = _crashed(Path(tmp) / f"{mode}{at}{where}-{reuse}-{model}", at, mode, *["generation"] * (reuse == "only a handle"))
         handle, _ = _handle(path), [hold.unlink() for hold in path.parent.glob(".*.held.tmp")]  # as the erasure does
         if (handle is None if reuse == "only a handle" else reuse != "the filesystem" and _recorded_birth(lock_root, path.parent) == [None, None] and not _reported(path)):  # nothing tells them apart (Windows)
             exempt.add((mode, at, where, reuse))
@@ -226,9 +227,9 @@ def test_a_journal_whose_inode_number_a_new_log_takes_is_dropped_writing_nothing
     assert all({row + (reuse, False), row + (reuse, True)} & ran or row + (reuse,) in exempt for row in rows for reuse in REUSES), sorted(ran)
 
 
-def _bare(m, born=None):
-    """The start reads a birth of `born` and neither a generation nor a handle."""
-    return _patched(m._StaleJournals, _file_birth=staticmethod(lambda fd, stat_result: [born, None]), _file_handle=staticmethod(lambda fd: None))
+def _bare(m, born=None, handle=None):
+    """The start reads a birth of `born`, no generation and `handle`."""
+    return _patched(m._StaleJournals, _file_birth=staticmethod(lambda fd, stat_result: [born, None]), _file_handle=staticmethod(lambda fd: handle))
 
 
 def test_a_hidden_link_keeps_a_crashed_logs_inode_number_until_its_journal_goes(tmp):
@@ -237,20 +238,21 @@ def test_a_hidden_link_keeps_a_crashed_logs_inode_number_until_its_journal_goes(
     m, lock_root, window = _mod(), _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT, [b"".join(f"line {i:02d}\n".encode() for i in range(*span)) for span in ((8, 10), (4, 8), (0, 4))]
     crashes = ((("sync", ".2"), [b"", window[0] + b"crash 0\ncrash 1\n", window[1]]), (("bg", "record"), [b"crash 0\ncrash 1\n", *window[:2]]), (("migrate", ".2"), window))
     rows = (("replaced", True, b"OTHER\n", 2, "superseded"), ("deleted", True, b"OTHER\n", 2, "superseded"), ("same", True, None, 2, "recovered"), ("alias", True, None, 2, "recovered"), ("same", False, None, None, "recovered"),
-            ("same", True, b"OTHER\n", 2, "kept"), ("same", False, b"OTHER\n", None, "kept"), ("same", False, b"OTHER\n", 1, "kept"), ("same", False, b"OTHER\n", 2, "dropped"), ("same", True, b"", 2, "emptied"), ("same", False, b"", None, "emptied"),
+            ("same", True, b"OTHER\n", 2, "kept"), ("same", False, b"OTHER\n", None, "kept"), ("equal handle", False, b"OTHER\n", None, "kept"), ("same", False, b"OTHER\n", 1, "kept"), ("same", False, b"OTHER\n", 2, "dropped"), ("same", True, b"", 2, "emptied"), ("same", False, b"", None, "emptied"),
             *(("same", False, b"OTHER\n", 1 + shift, expected) for shift, expected in ((3600 * 10 ** 9, "kept"), (900 * 10 ** 9 - 200, "kept"), (3600 * 10 ** 9 + 10 ** 7, "dropped"))), ("same", False, b"", 1 + 3600 * 10 ** 9, "emptied"))  # FAT's local time after a zone change; a float reads it 200 ns off
     for ((mode, at), recovered), (since, held, content, born, expected) in ((crash, row) for crash in crashes for row in rows):
         path = _crashed(Path(tmp) / f"{mode}-{since}-{held}-{content}-{born}", at, mode, "bare")
         [hold], [journal], aside, inode = path.parent.glob(".connector.log.*.held.tmp"), lock_root.glob("*.json"), path.with_name("aside"), path.stat().st_ino
         assert hold.stat().st_ino == inode and json.loads(journal.read_bytes().split(b"\n", 1)[0])["held"] is True, (mode, hold)
         _ = held or hold.unlink(), since == "alias" and os.link(path, aside), since == "replaced" and os.replace(path, aside), since == "deleted" and [slot.unlink() for slot in _window(path)]
+        assert since != "equal handle" or journal.write_bytes(data := journal.read_bytes().replace(b'"handle":null', b'"handle":[1,"00"]', 1)) and b'"handle":[1,"00"]' in data, data
         assert (since != "deleted" or not _freed_inode_comes_next(path.parent, inode)) and (content is None or path.write_bytes(content) == len(content)), mode
         expected = ("kept" if mode == "migrate" else "recovered") if expected == "emptied" else expected  # a migration's emptied active is no state of it
 
         def files(path=path):
             return {p.name: p.read_bytes() for p in (*path.parent.iterdir(), *lock_root.iterdir()) if p.is_file() and not p.name.endswith((".lock", ".superseded"))}
         before = files()
-        with _bare(m, born), _refuses(f"{mode}, {since}: started") if expected == "kept" else contextlib.nullcontext():
+        with _bare(m, born, [1, "00"] if since == "equal handle" else None), _refuses(f"{mode}, {since}: started") if expected == "kept" else contextlib.nullcontext():
             m._ConnectorLogWriter(aside if since == "alias" else path, max_bytes=LIMIT, backup_count=2).close()
         assert journal.with_suffix(".superseded").exists() == (expected == "superseded"), (mode, since, held, content, born)
         if expected in ("kept", "superseded"):
@@ -268,7 +270,7 @@ def test_a_hidden_link_keeps_a_crashed_logs_inode_number_until_its_journal_goes(
 def test_a_hidden_link_goes_with_its_journal_and_is_made_only_where_nothing_else_tells_files_apart(tmp):
     """No migration or rotation leaves one, a failed one included, and none depends on it."""
     _ = os.name == "nt" and _util.skip("no link is made on Windows")
-    m, tried = _mod(), []
+    m, tried, stuck = _mod(), [], []
     cls, lock_root, fault = m._ConnectorLogWriter, m._ConnectorOwnership._IDENTITY_LOCK_ROOT, mock.Mock(side_effect=OSError("injected"))
     for background, (name, generation, handle) in ((bg, row) for bg in (False, True) for row in (("made", None, None), ("refused", None, None), ("swapped", None, None), ("generation", 7, None), ("handle", None, [1, "00"]))):
         path, foreign = Path(tmp) / f"{name}-{background}" / "connector.log", Path(tmp) / f"{name}-{background}" / "foreign"
@@ -278,7 +280,12 @@ def test_a_hidden_link_goes_with_its_journal_and_is_made_only_where_nothing_else
             if (held := os.fspath(target).endswith(".held.tmp")) and (tried.append(target) or name == "refused"):
                 raise OSError(1, "injected")
             return real(foreign if held and name == "swapped" else source, target, *args, **kwargs)
-        with mock.patch("os.link", link), _patched(m._StaleJournals, _file_birth=staticmethod(lambda fd, stat_result, generation=generation: [None, generation]), _file_handle=staticmethod(lambda fd, handle=handle: handle)), \
+
+        def unlink(path, *args, real=Path.unlink, **kwargs):
+            if path.name.endswith(".held.tmp") and stuck:
+                raise OSError(13, stuck.pop())
+            return real(path, *args, **kwargs)
+        with mock.patch("os.link", link), mock.patch.object(Path, "unlink", unlink), _patched(m._StaleJournals, _file_birth=staticmethod(lambda fd, stat_result, generation=generation: [None, generation]), _file_handle=staticmethod(lambda fd, handle=handle: handle)), \
                 _patched(cls, _BACKGROUND_ROTATION_MIN_BYTES=0 if background else 1 << 62, _BACKGROUND_ROTATION_HEADROOM=16):
             with _patched(cls, _write_migration_temp=fault), _refuses(name, OSError):
                 cls(path, max_bytes=LIMIT, backup_count=2)
@@ -289,10 +296,11 @@ def test_a_hidden_link_goes_with_its_journal_and_is_made_only_where_nothing_else
                     with _patched(cls, **{seam: fault}), _refuses(name, OSError):
                         _ = [writer.write(f"refused {i}") for i in range(9)]
                     assert seam != seams[0] or _hidden(path.parent) == [] == _journals(lock_root), (name, background, _hidden(path.parent))
-                    _ = [writer.write(f"other {i}") for i in range(9)]
-            assert _hidden(path.parent) == [] == _journals(lock_root) and path.read_bytes().endswith(b"other 8\n"), (name, background, _hidden(path.parent))
-            os.link(foreign if name == "refused" else path, hold.with_name("link"))
-            os.replace(hold.with_name("link"), hold)  # left by a kill once its journal was gone, or another file's
+                    _ = name == "made" and stuck.append("write"), [writer.write(f"other {i}") for i in range(9)]  # its next removal fails, and the one after that works
+            assert _hidden(path.parent) == [] == _journals(lock_root) == stuck and path.read_bytes().endswith(b"other 8\n"), (name, background, _hidden(path.parent))
+            _rebind(hold, link=foreign if name == "refused" else path)  # left by a kill once its journal was gone, or another file's
+            _ = name == "made" and stuck.append("start"), cls(path, max_bytes=LIMIT, backup_count=2).close()
+            assert _hidden(path.parent) == [hold.name] * (name in ("made", "refused")) and not stuck, (name, background, _hidden(path.parent))
             _ = cls(path, max_bytes=LIMIT, backup_count=2).close(), name == "refused" and _rotate(path)
             assert _hidden(path.parent) == [hold.name] * (name == "refused") and foreign.read_bytes() == b"FOREIGN\n", (name, background, _hidden(path.parent))
 
@@ -313,20 +321,21 @@ def test_a_journal_is_dropped_for_another_generation_or_a_later_birth_without_it
     rows = [("torn", "bg", edit, None) for edit in ("same", "old", "unknown", "earlier", "later", "handle", "handle type", "handle length", "handle damaged")] + [("overwrite", "bg", edit, None) for edit in ("later", "handle")] + [("record", "bg", edit, content) for edit, content in (("later", None), ("later?", None), ("generation", None), ("handle", None), ("handle", "other"))] + [("record", "bg", "later", content) for content in (
         "other", "empty tail", "a start of the tail", "the tail then more", "unreadable", "no slots", "a long foreign file", "its prefix, the tail and more", "a negative cut", "a huge cut", "an infinite cut", *(key for key in writes if key.startswith("overwritten")))]
     for index, (at, mode, edit, content) in enumerate(rows + [(".2", "migrate", "later", content) for content in (None, "other", "published", "a backup's")] + [(".2", "migrate", "later?", None)]):  # later?: the generation unknown; torn: empty
-        path = _crashed(Path(tmp) / str(index), at, mode)
+        path = _crashed(Path(tmp) / str(index), at, mode, *["generation"] * (asked := edit.startswith("handle")))  # a handle is read only without a generation
         first, rest = (journal := next(lock_root.glob("*.json"))).read_bytes().split(b"\n", 1)
         (born, generation), handle = (record := json.loads(first)).pop("birth"), record.pop("handle")
-        assert handle == _handle(path) and record.pop("held") is (handle is generation is None and os.name != "nt"), (handle, record)
+        assert handle == (_handle(path) if generation is None else None) and record.pop("held") is (handle is generation is None and os.name != "nt"), (handle, record)
         if hasattr(os, "statx") or not sys.platform.startswith("linux"):  # an independent read; none on Windows
             assert born == (os.statx(path, os.STATX_BTIME).stx_btime_ns if hasattr(os, "statx") else None if os.name == "nt" else round(os.stat(path).st_birthtime * 10 ** 9)), born
-        assert generation == _generation(path), generation
+        assert generation == (None if asked else _generation(path)), generation
         if edit.startswith(("earlier", "later")) and born is None or edit == "generation" and generation is None or edit.startswith("handle") and handle is None:
             edit, content = "same", None  # what this platform or file system does not record
         birth = {"old": None, "unknown": [None, None], "earlier": [born and born + 1, generation], "later": [born and born - 1, generation], "later?": [born and born - 1, None]}.get(edit, [born, generation if edit != "generation" else generation ^ 1])
         shown = _other(handle) if edit == "handle" else [handle[0] + 1, _other(handle)[1]] if edit == "handle type" else [handle[0], _other(handle)[1] + "00"] if edit == "handle length" else 7 if edit == "handle damaged" else handle
         _ = journal.write_bytes(json.dumps(record if birth is None else {**record, "birth": birth, "handle": shown}).encode() + b"\n" + rest + {"unreadable": b"{}\n", "no slots": json.dumps({**record, "destinations": [], "sidecar": None}).encode() + b"\n"}.get(content, b"")), content in writes and path.write_bytes(writes[content]), content in ("empty tail", "a negative cut", "a huge cut", "an infinite cut") and _edit_swap(journal.with_suffix(".swap"), content)
         before, dropped = [p.read_bytes() for p in _window(path)], edit == "generation" or (edit == "handle" or edit.startswith("later")) and (at == "torn" or content in ("other", "empty tail", "a backup's", "unreadable", "no slots", "a long foreign file", "its prefix, the tail and more", "a negative cut", "a huge cut", "an infinite cut", "overwritten, a tail byte changed", "overwritten, a byte shorter"))
-        _ = setattr(writer := _mod()._ConnectorLogWriter, "_rewrite_matches", lambda self, entry, data, real=writer._rewrite_matches: seen.append(len(data)) or real(self, entry, data)), writer(path, max_bytes=LIMIT, backup_count=2).close()  # a read past the tail and one byte fails the long row; kept: the tail is written back over a start of it or an overwrite, the tail then more stays
+        with mock.patch("fcntl.ioctl", side_effect=OSError(25, "ENOTTY")) if edit.startswith("handle") else contextlib.nullcontext():
+            _ = setattr(writer := _mod()._ConnectorLogWriter, "_rewrite_matches", lambda self, entry, data, real=writer._rewrite_matches: seen.append(len(data)) or real(self, entry, data)), writer(path, max_bytes=LIMIT, backup_count=2).close()  # a read past the tail and one byte fails the long row; kept: the tail is written back over a start of it or an overwrite, the tail then more stays
         assert max(seen, default=0) < len(writes["a long foreign file"]) and (len(writes.get(content, b"")) > LIMIT or [p.read_bytes() for p in _window(path)] == (before if dropped else window if mode == "migrate" else [writes[content] if content == "the tail then more" else b"crash 0\ncrash 1\n", *window[:2]])) and not _journals(lock_root), (at, mode, edit, content, [p.read_bytes() for p in _window(path)])
 
 

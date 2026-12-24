@@ -466,8 +466,8 @@ class _ConnectorOwnership:
             except FileExistsError:
                 fd, self.created = os.open(self.target, flags | os.O_APPEND), False
             try:  # birth and handle tell this file from a later one given its number
-                self.handle = _StaleJournals._file_handle(fd)
                 self.birth = _StaleJournals._file_birth(fd, stat_result := os.fstat(fd))
+                self.handle = _StaleJournals._file_handle(fd) if self.birth[1] is None else None
             finally:
                 os.close(fd)
             device = getattr(stat_result, 'st_dev', None)
@@ -785,6 +785,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         self._active_bytes = 0
         self._closed = False
         self._published_since_snapshot = False
+        self._hold_logs = {self._path}
         self._use_anonymous_staging = True
         import threading
         self._thread_lock = threading.RLock()
@@ -3465,10 +3466,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             yield ''.join(chars) + '\n'
 
     def _recover_and_open(self):
-        journals = (self._rotation_manifest_path(), self._migration_manifest_path())
-        logs = {self._path, *(log for journal in journals if (log := self._recorded(journal)[0]))}  # a journal may name another hard link of this file
         self._migrate_existing()
-        self._release_hold(*logs)
+        self._release_hold(*self._hold_logs)
         self._snapshot_published_names()
         self._open_active()
         self._use_anonymous_staging = False

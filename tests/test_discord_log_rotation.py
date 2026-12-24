@@ -211,8 +211,7 @@ LIMIT = 32
 
 def _filled(m, path):
     """A writer whose startup migration filled the active log and both retained backups."""
-    # write_bytes, not write_text: the latter translates \n to \r\n on
-    # Windows, leaving a 9-byte active file the next write does not rotate.
+    # write_bytes, not write_text: \r\n on Windows would leave a 9-byte active file the next write does not rotate.
     path.write_bytes("".join(f"line {i:02d}\n" for i in range(12)).encode("utf-8"))
     writer = m._ConnectorLogWriter(path, max_bytes=LIMIT, backup_count=2)
     assert [p.name for p in _window(path)] == [path.name, f"{path.name}.1", f"{path.name}.2"]
@@ -608,18 +607,15 @@ def test_connector_log_migration_keeps_backup_chronology(tmp):
     writer.close()
 
     assert path.read_text(encoding="utf-8") == "next-status-line-forces\n"
-    assert path.with_name("chronological.log.1").read_text(encoding="utf-8") == \
-        "active-newest\n"
-    assert path.with_name("chronological.log.2").read_text(encoding="utf-8") == \
-        "backup-newer\n"
+    assert path.with_name("chronological.log.1").read_text(encoding="utf-8") == "active-newest\n"
+    assert path.with_name("chronological.log.2").read_text(encoding="utf-8") == "backup-newer\n"
 
 
 def test_connector_log_migration_packs_the_full_bounded_window(tmp):
     """Migration packs multiple historical records into every bounded slot."""
     m, path = _mod(), Path(tmp) / "packed.log"
     lines = [f"{i:02d}\n" for i in range(12)]
-    # write_bytes, not write_text: the latter translates \n to \r\n on
-    # Windows, and the assertions below compare exact bytes.
+    # write_bytes, not write_text: Windows would write \r\n, and the assertions below compare exact bytes.
     path.write_bytes("".join(lines).encode("utf-8"))
 
     m._ConnectorLogWriter(path, max_bytes=16, backup_count=2).close()
@@ -632,8 +628,7 @@ def test_connector_log_migration_packs_the_full_bounded_window(tmp):
 def test_connector_log_migration_crash_keeps_recoverable_sources(tmp):
     """A crash at the first atomic publish leaves a recoverable history set."""
     path = Path(tmp) / "crash.log"
-    # write_bytes, not write_text: the latter translates \n to \r\n on
-    # Windows, and the assertions below compare exact bytes.
+    # write_bytes, not write_text: Windows would write \r\n, and the assertions below compare exact bytes.
     path.write_bytes("".join(f"{i:02d}\n" for i in range(12)).encode("utf-8"))
     child = r'''
 real_replace = os.replace
@@ -646,9 +641,8 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
     _run_child(child, path, code=73)
     visible = []
     for candidate in path.parent.iterdir():
-        if candidate.name == path.name or candidate.name.startswith(path.name + "."):
-            if candidate.is_file():
-                visible.append(candidate.read_bytes())
+        if (candidate.name == path.name or candidate.name.startswith(path.name + ".")) and candidate.is_file():
+            visible.append(candidate.read_bytes())
     assert visible, "the crash removed every source and replacement"
     assert b"00\n" in b"".join(visible)
     assert b"11\n" in b"".join(visible)

@@ -19,6 +19,7 @@ class _StaleJournals:
         root = own[0].parent
         with os.scandir(root) as entries:
             found = {entry.name for entry in entries if entry.name.endswith(('.rotate.json', '.migrate.json', '.superseded'))}
+        self._hold_logs.update(self._recorded(journal)[0] or self._path for journal in own if journal.name in found)  # or another hard link
         for journal in own:
             if journal.name not in found:
                 if f'{journal.stem}.superseded' in found:
@@ -69,8 +70,8 @@ class _StaleJournals:
     @staticmethod
     def _born_later(born: int, now_born: int) -> bool:
         """Not by whole quarter hours: FAT keeps local time, and a zone change shifts it."""
-        shift, quarter, rounding = now_born - born, 900 * 10 ** 9, 1000
-        return shift > 0 and (shift < rounding or min(shift % quarter, -shift % quarter) >= rounding)
+        shift, quarter, float_error = now_born - born, 900 * 10 ** 9, 1000
+        return shift > 0 and (shift < float_error or min(shift % quarter, -shift % quarter) >= float_error)
 
     @staticmethod
     def _file_handle(fd: int) -> list | None:
@@ -83,8 +84,8 @@ class _StaleJournals:
                     found = ctypes.create_string_buffer(struct.pack('I', 128), 136)
                     if read(fd, b'', found, ctypes.byref(mount), flags) == 0:
                         size, kind = struct.unpack_from('Ii', found)
-                        if (kind, size) in ((1, 8), (0x81, 12)) and not any(found.raw[4 + size:8 + size]):
-                            return None  # the inode number and generation 0
+                        if kind == 0x81 or (kind, size) == (1, 8) and not any(found.raw[12:16]):
+                            return None  # FUSE renumbers at a remount; or generation 0
                         return [kind, found.raw[8:8 + size].hex()]
         return None
 
