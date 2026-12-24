@@ -51,7 +51,7 @@ class _MigrationRecovery:
             sources = []
             for raw_source in raw_sources:
                 source = self._manifest_path(raw_source, root)
-                if source.name not in slot_names:
+                if source.name != log_name and not self._backup_index(source.name, log_name):
                     raise ValueError('connector log journal contains an unsafe source')
                 sources.append(source)
         except (KeyError, TypeError, ValueError, ArithmeticError) as exc:

@@ -442,6 +442,7 @@ def test_connector_log_numeric_backups_require_canonical_positive_suffixes(tmp):
     suffix_padded.write_bytes(b"PADDED\n")
     retained.write_bytes(b"RETAINED\n")
     oversized.write_bytes(b"REMOVE\n")
+    path.with_name("canonical-suffix.log.\N{SUPERSCRIPT TWO}").write_bytes(b"NOT A NUMBER TO int()\n")
 
     m._ConnectorLogWriter(path, max_bytes=32, backup_count=1).close()
 
@@ -618,6 +619,8 @@ def publish_then_maybe_crash(*args):
     if mode == "crash" and calls[0] == threshold:
         os._exit(100 + calls[0])
 os.replace = publish_then_maybe_crash
+if mode == "remove":  # all is published, and the backup above the count is next
+    mod._ConnectorLogWriter._unlink_if_identity = staticmethod(lambda path, *args, real=mod._ConnectorLogWriter._unlink_if_identity: os._exit(100) if str(path).endswith(".5") else real(path, *args))
 writer = mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
 writer.close()
 if mode == "count":
@@ -629,13 +632,23 @@ if mode == "count":
     publish_count = int(_run_child(child, probe, "count", "999", code=0, text=True).stdout.strip())
     assert publish_count >= 2, publish_count
 
-    for crash_number in range(1, publish_count + 1):
+    for crash_number in range(publish_count + 1):  # 0: before the removal of a backup above the count, which holds the oldest lines
         case = Path(tmp) / f"publish-crash-{crash_number}"
         path = case / "generation.log"
         case.mkdir()
-        path.write_bytes(original)
-        _run_child(child, path, "crash", crash_number, code=100 + crash_number)
+        _ = crash_number or path.with_name("generation.log.5").write_bytes(original[:6])
+        path.write_bytes(original[0 if crash_number else 6:])
+        _run_child(child, path, "crash" if crash_number else "remove", crash_number, code=100 + crash_number)
+        if not crash_number:  # no slot of this log's: not canonical, or another log's
+            saved = (journal := next(_mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.migrate.json"))).read_bytes()
+            for name in ("generation.log.05", "generation.log.0", "other.log.5"):
+                journal.write_bytes(saved.replace(b"generation.log.5", name.encode()))
+                with _refuses(f"a journal naming {name} as a source was accepted") as caught:
+                    _restart(path, 16, 2)
+                assert "unsafe source" in str(caught[0]), (name, caught)
+            journal.write_bytes(saved)
         _restart(path, 16, 2)
+        assert not path.with_name("generation.log.5").exists(), crash_number
         slots = [path.with_name("generation.log.2"), path.with_name("generation.log.1"), path]
         recovered = b"".join(slot.read_bytes() for slot in slots if slot.exists())
         assert recovered == original, (crash_number, recovered)

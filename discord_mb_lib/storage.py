@@ -2734,18 +2734,18 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         """
         return
 
+    @staticmethod
+    def _backup_index(name, log_name):
+        """N of a canonical ``<log name>.N``, None of any other name."""
+        match = re.fullmatch(rf'{re.escape(log_name)}\.([1-9][0-9]*)', name)
+        return int(match[1]) if match else None
+
     def _numeric_backups(self):
         found = {}
-        prefix = f'{self._path.name}.'
         for candidate in self._path.parent.iterdir():
-            name = candidate.name
-            if not name.startswith(prefix):
-                continue
-            suffix = name[len(prefix):]
-            if suffix.isdigit():
-                index = int(suffix)
-                if index >= 1 and suffix == str(index) and candidate.is_file(follow_symlinks=False):
-                    found[index] = candidate
+            index = self._backup_index(candidate.name, self._path.name)
+            if index and candidate.is_file(follow_symlinks=False):
+                found[index] = candidate
         return found
 
     @staticmethod
