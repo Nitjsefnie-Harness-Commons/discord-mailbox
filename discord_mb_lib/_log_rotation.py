@@ -14,13 +14,13 @@ _NO_ANONYMOUS = frozenset((errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EPER
 
 
 class _BackupSlots:
-    """The numbered backups beside a log writer's ``_path``."""
+    """Numbered backups of a log."""
 
     def _backup_path(self: Any, index: int) -> Path:
         return self._path.with_name(f'{self._path.name}.{index}')
 
     def _backup_slots(self: Any) -> list[Path]:
-        """The slots no directory holds, oldest first."""
+        """Those no directory holds, oldest first."""
         return [slot for index in range(self._backup_count, 0, -1)
                 if not self._held_by_directory(slot := self._backup_path(index))]
 
@@ -167,8 +167,12 @@ class _RotationJournal(_BackupSlots):
 
     def _stage_rotation_copy(self: Any, manifest: dict, data: bytes, mode: Any,
                              planned: Path) -> Path:
-        """Stage the active's bytes, journaling the inode before it is named."""
-        index = len(manifest['destinations']) - 2
+        """Stage the active's bytes."""
+        return self._stage_payload(manifest, len(manifest['destinations']) - 2, data, mode, planned, 'rotate', manifest)
+
+    def _stage_payload(self: Any, manifest: dict, index: int, data: bytes, mode: Any,
+                       planned: Path, kind: str, record: dict) -> Path:
+        """Stage bare bytes, journaling the inode in ``record`` before it is named."""
         item = manifest['destinations'][index]
         self._staging_kind, self._staging_slot = 'rotate', index
         self._staging_destination = Path(item['destination'])
@@ -180,10 +184,10 @@ class _RotationJournal(_BackupSlots):
                 manifest['created_temporaries'].remove(str(staged))
             else:
                 manifest['created_temporaries'].append(str(staged))
-            self._write_migration_manifest(manifest, kind='rotate')
+            self._write_migration_manifest(record, kind=kind)
         self._staging_claim_callback = claim
         try:
-            return self._write_migration_temp(data, mode, name=planned)
+            return self._write_migration_temp(data, mode, name=planned, directory=planned.parent)
         finally:
             self._staging_claim_callback = None
 

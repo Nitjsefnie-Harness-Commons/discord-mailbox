@@ -507,22 +507,30 @@ for path in sys.argv[2:]:
     assert not list(_mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.json"))
 
 
-def test_connector_log_journal_an_older_connector_left_beside_such_a_slot_is_settled(tmp):
-    """That release took any name at a slot for a backup and stopped at it: a start finishes its migration, or migrates afresh if no slot was published."""
-    lines, lock_root = [b"record %04d\n" % index for index in range(6)], _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    child = r'''
-W, real_unlink = mod._ConnectorLogWriter, mod._ConnectorLogWriter._unlink_if_identity
-if sys.argv[3] == "older":  # its two rules; removing a FIFO, it blocked until it was killed
+# Opens a child that puts back the two rules of 0.45.0 and older; removing a FIFO, that release blocked until it was killed.
+OLDER = r'''
+W = mod._ConnectorLogWriter
+def older(real_unlink=W._unlink_if_identity):
     W._numeric_backups = lambda self: {int(slot.suffix[1:]): slot for slot in self._path.parent.glob("connector.log.[1-9]")}
     W._held_by_directory = staticmethod(lambda slot: False)
     W._unlink_if_identity = staticmethod(lambda path, *args: os._exit(7) if str(path).endswith(".2") else real_unlink(path, *args))
+'''
+
+
+def test_connector_log_journal_an_older_connector_left_beside_such_a_slot_is_settled(tmp):
+    """That release took any name at a slot for a backup and stopped at it: a start finishes its migration, or migrates afresh if no slot was published."""
+    lines, lock_root = [b"record %04d\n" % index for index in range(6)], _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT
+    child = OLDER + r'''
+if sys.argv[3] == "older":
+    older()
 try:
     _ = [W(sys.argv[2], max_bytes=32, backup_count=2).close() for _ in range(2)]
 except (OSError, RuntimeError):
     os._exit(7)
 '''
-    # Two lines fit the active; of four, two were to go to .1; of six, .2 got its two before .1 failed, and the start still refuses.
-    for shape, index, count in (("directory", 1, 2), ("link", 1, 2), ("fifo", 2, 4), ("directory", 1, 4), ("directory", 1, 6)):
+    # Two lines fit the active; of four, two were to go to .1; of six, .2 got its two before .1 failed, and the smaller window keeps the last three.
+    # A directory "removed" by hand frees its slot, and the lines staged for it go there.
+    for shape, index, count, first in (("directory", 1, 2, 0), ("link", 1, 2, 0), ("fifo", 2, 4, 0), ("directory", 1, 4, 0), ("directory", 1, 6, 3), ("removed", 1, 4, 0), ("removed", 1, 6, 0)):
         path = Path(tmp) / f"{shape}-{count}" / "connector.log"
         slot, target = path.with_name(f"connector.log.{index}"), path.with_name("target")
         target.mkdir(parents=True)
@@ -536,15 +544,58 @@ except (OSError, RuntimeError):
         [journal] = lock_root.glob("*.migrate.json")
         state = next(state for state in _journal_records(journal)[-1]["path_states"] if state["path"] == str(slot))
         assert state["present"] is False and bool(_hidden(path.parent)) == (index == 1 and count > 2), (shape, count, state)
-        before, held = [p.read_bytes() for p in (journal, *path.parent.iterdir()) if p.is_file()], os.lstat(slot)
-        _run_child(child, path, "now", code=7 if count == 6 else 0, timeout=60)
-        assert os.path.samestat(held, os.lstat(slot)) and (shape == "fifo" or (slot / "kept").read_bytes() == b"KEPT\n"), (shape, count)
-        if count == 6:
-            assert [p.read_bytes() for p in (journal, *path.parent.iterdir()) if p.is_file()] == before
-            continue
+        held, _ = os.lstat(slot), shape == "removed" and os.replace(slot, target / "aside")
+        _run_child(child, path, "now", code=0, timeout=60)
+        assert shape == "removed" or os.path.samestat(held, os.lstat(slot)) and (shape == "fifo" or (slot / "kept").read_bytes() == b"KEPT\n"), (shape, count)
         window = [p.read_bytes() for p in reversed(_window(path)) if p.is_file()]
-        assert b"".join(window) == b"".join(lines[:count]) and all(len(data) <= 32 for data in window), (shape, count, window)
+        assert b"".join(window) == b"".join(lines[first:count]) and all(len(data) <= 32 for data in window), (shape, count, window)
         assert _hidden(path.parent) == [] and not list(lock_root.glob("*.json")), (shape, count, _hidden(path.parent))
+
+
+def test_connector_log_finishing_an_older_connectors_migration_survives_a_crash_at_every_step(tmp):
+    """With directories at .1, or at .1 and .2, killed before any disk operation or inside any write, the next start keeps each line once, in order."""
+    if not hasattr(os, "fork"):
+        _util.skip("this platform cannot fork")
+    child = OLDER + r'''
+import itertools, pathlib
+def forked(act, *args):
+    if pid := os.fork():
+        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    try:
+        os._exit(act(*args) or 0)
+    except (OSError, RuntimeError):
+        os._exit(7)
+def start(case):
+    W(case / "connector.log", max_bytes=32, backup_count=3, lock_root=case / "locks").close()
+def dying(case, at):  # at its `at`th step, or with 0 once the old journal is gone: the migration after it is any other's
+    steps, finish = itertools.count(1), W._finish_migration_journal
+    def step(real, torn=False):
+        return lambda *args, **kwargs: (next(steps) == at and (torn and real(args[0], args[1][:len(args[1]) // 2]), os._exit(9)), real(*args, **kwargs))[1]
+    for name in ("replace", "rename", "unlink", "write", "ftruncate"):
+        setattr(os, name, step(getattr(os, name), name == "write"))
+    W._link_anonymous_fd = staticmethod(step(W._link_anonymous_fd))
+    W._finish_migration_journal = lambda *args: (finish(*args), os._exit(0))
+    start(case)
+for directories, seed, kept in (((1,), {".3": (0, 2), ".2": (2, 4), "": (4, 6)}, 0), ((1, 2), {".3": (0, 2), "": (2, 8)}, 5)):
+    for at in itertools.count(1):
+        case, lines = pathlib.Path(sys.argv[2], f"{len(directories)}-{at}"), [b"record %04d\n" % index if index != 2 else W._TEMP_MAGIC + b":\n" for index in range(max(seed[""]))]  # 2, the first staged for .1 or .2, spells an envelope
+        for index in directories:
+            (case / f"connector.log.{index}" / "kept").mkdir(parents=True)
+        for suffix, span in seed.items():
+            (case / f"connector.log{suffix}").write_bytes(b"".join(lines[slice(*span)]))
+        assert forked(lambda: older() or start(case)) == 7
+        died = forked(dying, case, at)
+        assert died in (0, 9) and [forked(start, case), forked(start, case)] == [0, 0], (directories, at, died)
+        window = [slot.read_bytes() for slot in sorted(case.glob("connector.log*"), reverse=True) if slot.is_file()]
+        assert b"".join(window) == b"".join(lines[kept:]) and max(map(len, window)) <= 32, (directories, at, window)
+        assert all((case / f"connector.log.{index}" / "kept").is_dir() for index in directories), (directories, at)
+        left = [name for name in os.listdir(case) if name[0] == "." and not name.endswith(".lock")]
+        assert not left and not list((case / "locks").glob("*.json")), (directories, at, left)
+        if not died:
+            break
+    assert at > 20, at
+'''
+    _run_child(child, tmp, code=0, timeout=120)
 
 
 def test_connector_log_migration_keeps_backup_chronology(tmp):
@@ -1708,25 +1759,13 @@ def test_connector_log_failed_staging_temp_cleanup_preserves_rebound_path(tmp):
         assert temporary.read_bytes() == b"FOREIGN-STAGING-TEMP", f"{kind} temp cleanup removed the rebound path"
 
 
-def test_connector_log_exact_boundary_accepts_newline_record(tmp):
-    """A record exactly equal to the byte limit is retained without rollover."""
-    m, path = _mod(), Path(tmp) / "boundary.log"
-    writer = m._ConnectorLogWriter(path, max_bytes=4, backup_count=1)
-    writer.write("abc")
-    writer.close()
-    assert path.read_bytes() == b"abc\n"
-    assert not path.with_name("boundary.log.1").exists()
-
-
-def test_connector_log_embedded_newlines_do_not_gain_blank_records(tmp):
-    """Embedded newlines are emitted once, with one terminator per physical line."""
-    m, path = _mod(), Path(tmp) / "embedded.log"
-    writer = m._ConnectorLogWriter(path, max_bytes=4, backup_count=2)
-    writer.write("ab\nc")
-    writer.close()
-    history = path.with_name("embedded.log.1").read_bytes() + path.read_bytes()
-    assert history == b"ab\nc\n"
-    assert b"\n\n" not in history
+def test_connector_log_record_boundaries_add_no_rollover_and_no_blank_line(tmp):
+    """A record exactly equal to the byte limit stays in the active; embedded newlines are emitted once, one terminator per physical line."""
+    for name, line, slots in (("boundary", "abc", [b"abc\n"]), ("embedded", "ab\nc", [b"ab\n", b"c\n"])):
+        path = Path(tmp) / f"{name}.log"
+        with contextlib.closing(_mod()._ConnectorLogWriter(path, max_bytes=4, backup_count=2)) as writer:
+            writer.write(line)
+        assert [slot.read_bytes() for slot in reversed(_window(path))] == slots, name
 
 
 def test_connector_log_ownership_uses_windows_byte_lock_api(tmp):
@@ -3785,47 +3824,23 @@ if "{kind}" == "rotate":
 '''
 
 
-def test_connector_log_first_migration_journal_create_partial_restart_preserves_history(tmp):
-    """A torn initial migration record is discarded and migration retries safely."""
-    case = Path(tmp) / "first-migration-journal-crash"
-    case.mkdir()
-    path = case / "migration.log"
-    lock_root = case / "lock-root"
-    original = b"".join(f"{index:02d}\n".encode() for index in range(12))
-    _restart(path, 16, 2, lock_root=lock_root)  # the seed start
-    path.write_bytes(original)
-    _run_child(_torn_first_journal_child("migrate", 184, 16, 2), path, lock_root, code=184)
-
-    for _ in range(4):
-        _restart(path, 16, 2, lock_root=lock_root)
-        slots = [path.with_name("migration.log.2"), path.with_name("migration.log.1"), path]
-        assert b"".join(slot.read_bytes() for slot in slots if slot.exists()) == original
-
-    assert not list(lock_root.glob("*.migrate.json"))
-    assert not list(case.glob(".migration.log.migrate-*.tmp"))
-    assert not list(lock_root.glob("*.json.tmp"))
-
-
-def test_connector_log_first_rotation_journal_create_partial_restart_is_bounded(tmp):
-    """A torn initial rotation record cannot wedge future rotations."""
-    case = Path(tmp) / "first-rotation-journal-crash"
-    case.mkdir()
-    path = case / "rotation.log"
-    lock_root = case / "lock-root"
-    _restart(path, 32, 1, lock_root=lock_root)  # the seed start
-    path.write_bytes(b"A" * 31)
-    _run_child(_torn_first_journal_child("rotate", 185, 32, 1), path, lock_root, code=185)
-
-    for _ in range(3):
-        restarted = _mod()._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
-        restarted.write("x")
-        restarted.close()
-        assert path.stat().st_size <= 32
-        assert path.with_name("rotation.log.1").stat().st_size <= 32
-
-    assert not list(lock_root.glob("*.rotate.json"))
-    assert not list(case.glob(".rotation.log.rotate-*.tmp"))
-    assert not list(lock_root.glob("*.json.tmp"))
+def test_connector_log_first_journal_create_partial_restart_is_discarded(tmp):
+    """A torn initial record is discarded: the migration retries with its history kept, and rotations go on within bounds."""
+    history = b"".join(f"{index:02d}\n".encode() for index in range(12))
+    for kind, data, limit, backups, code in (("migrate", history, 16, 2, 184), ("rotate", b"A" * 31, 32, 1, 185)):
+        (case := Path(tmp) / f"first-{kind}-journal-crash").mkdir()
+        path, lock_root = case / "first.log", case / "lock-root"
+        _restart(path, limit, backups, lock_root=lock_root)  # the seed start
+        path.write_bytes(data)
+        _run_child(_torn_first_journal_child(kind, code, limit, backups), path, lock_root, code=code)
+        for _ in range(4):
+            with contextlib.closing(_mod()._ConnectorLogWriter(path, max_bytes=limit, backup_count=backups, lock_root=lock_root)) as writer:
+                _ = kind == "rotate" and writer.write("x")
+            window = [slot.read_bytes() for slot in reversed(_window(path))]
+            assert len(window) == backups + 1 and all(len(slot) <= limit for slot in window), (kind, window)
+            assert kind == "rotate" or b"".join(window) == history, window
+        assert not list(lock_root.glob(f"*.{kind}.json")) and not list(lock_root.glob("*.json.tmp")), kind
+        assert not list(case.glob(f".first.log.{kind}-*.tmp")), kind
 
 
 def test_connector_log_first_journal_create_rejects_and_preserves_tampered_record(tmp):

@@ -814,11 +814,11 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         root = self._owner._ensure_secure_lock_root(self._owner.lock_root)
         return root / f'{self._identity_digest}.rotate.json'
 
-    def _owned_temp_path(self, kind, index, directory=None):
+    def _owned_temp_path(self, kind, index, directory=None, log_name=None):
         directory = Path(directory or self._path.parent)
         nonce = getattr(self, '_transaction_nonce', None) or uuid.uuid4().hex
         return directory / (
-            f'.{self._path.name}.{kind}-{self._identity_digest}-'
+            f'.{log_name or self._path.name}.{kind}-{self._identity_digest}-'
             f'{nonce}-{index}.tmp')
 
     _TEMP_MAGIC = b'DISCORD-MB-TEMP-2'
@@ -2291,6 +2291,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                              expected_kind=None, expected_slot=None,
                              expected_destination=None, expected_nonce=None, raw=None):
         raw = temporary.read_bytes() if raw is None else raw
+        if not require_provenance and len(raw) == expected_size and self._sha256_bytes(raw) == expected_digest:
+            return raw  # staged bare, though its first line may spell an envelope's
         try:
             payload, provenance = self._staged_payload(
                 raw, key=self._current_staging_key(),
@@ -2537,6 +2539,13 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         if expected_entry_identity is not None:
             expected_entry_identity = tuple(
                 str(value) for value in expected_entry_identity)
+        path = Path(path)
+        quarantine = path.with_name(f'.{path.name}.unlink-{"-".join(expected_identity)}.tmp')
+        if _ConnectorOwnership._entry_identity(quarantine) == expected_identity:
+            try:
+                quarantine.unlink()  # a crash came between the rename and the unlink below
+            except OSError:
+                pass
         flags = (os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) |
                  getattr(os, 'O_BINARY', 0))
         try:
@@ -2575,9 +2584,9 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                     (expected_entry_identity is not None and
                      final_entry_identity != expected_entry_identity)):
                 return False
-            path = Path(path)
-            quarantine = path.with_name(
-                f'.{path.name}.unlink-{uuid.uuid4().hex}.tmp')
+            if os.path.lexists(quarantine):  # not ours: never replace it
+                quarantine = path.with_name(
+                    f'.{path.name}.unlink-{uuid.uuid4().hex}.tmp')
             try:
                 # Move the validated directory entry out of the public name
                 # atomically.  A rebound pathname is therefore moved to the
@@ -2659,14 +2668,16 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                         entry.get('temporary_entry_identity')),
                 }
         for temporary in planned:
+            recorded = identity_by_temp.get(temporary, {})
+            expected_identity = recorded.get('identity')
+            expected_entry_identity = recorded.get('entry_identity')
             if not temporary.is_file():
+                if not os.path.lexists(temporary):  # its removal may have been cut short
+                    self._unlink_if_identity(temporary, expected_identity, expected_entry_identity)
                 continue
             context = context_by_temp.get(temporary)
             if context is None:
                 continue
-            recorded = identity_by_temp.get(temporary, {})
-            expected_identity = recorded.get('identity')
-            expected_entry_identity = recorded.get('entry_identity')
             if manifest.get('staging') == self._PAYLOAD_STAGING:
                 if temporary in created:
                     # Only the claimed inode is ours: any other file at the name stays.
@@ -3473,24 +3484,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             'path_states': list(path_state_map.values()),
             'stable_paths': self._owner.manifest_stable_paths(),
             'destinations': [
-                {
-                    'destination': str(destination),
-                    'temporary': str(staged_paths[index]),
-                    'size': len(chunk),
-                    'sha256': self._sha256_bytes(chunk),
-                    'in_place': in_place_destinations.get(
-                        destination.name, False),
-                    'before_identity': path_state_map[destination]['identity'],
-                    'before_entry_identity': path_state_map[destination][
-                        'entry_identity'],
-                    'before_present': path_state_map[destination]['present'],
-                    'before_size': path_state_map[destination]['size'],
-                    'before_sha256': path_state_map[destination]['sha256'],
-                    'temporary_identity': None,
-                    'temporary_entry_identity': None,
-                }
-                for index, (destination, chunk)
-                in enumerate(zip(destinations, kept))
+                self._migration_entry(destination, temporary_path, chunk, in_place_destinations.get(destination.name, False), path_state_map[destination])
+                for destination, temporary_path, chunk in zip(destinations, staged_paths, kept)
             ],
         }
         journal = self._migration_manifest_path()

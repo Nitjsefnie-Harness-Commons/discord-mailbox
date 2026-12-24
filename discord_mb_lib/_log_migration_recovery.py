@@ -1,7 +1,9 @@
 """Recovery of an interrupted connector log migration from its journal."""
 # The writer in storage.py supplies every attribute these methods use.
-# pylint: disable=no-member
+# pylint: disable=no-member,attribute-defined-outside-init
 import os
+import uuid
+from pathlib import Path
 from typing import Any
 
 
@@ -28,16 +30,18 @@ class _MigrationRecovery:
         superseded = journal.with_suffix('.superseded')
 
         manifest, root, log_name = self._journal_manifest(journal, 'migrate')
-        if manifest.get('state') == 'preparing':
+        preparing = manifest.get('state') == 'preparing'
+        if preparing or 'next' in manifest:
             # The intent journal was durable before any replacement.  A hard
             # exit in this phase leaves only the paths recorded in the
             # journal; discard them and leave every historical slot untouched.
             try:
                 self._cleanup_preparing_temps(
-                    manifest, root, 'migrate', log_name)
-            except (ValueError, TypeError, ArithmeticError) as exc:
+                    manifest if preparing else manifest.pop('next'), root, 'migrate', log_name)
+            except (AttributeError, ValueError, TypeError, ArithmeticError) as exc:
                 raise RuntimeError(
                     f'cannot recover connector log journal {journal}: {exc}') from exc
+        if preparing:
             self._finish_migration_journal(journal, root)
             return
         try:
@@ -54,6 +58,10 @@ class _MigrationRecovery:
                 if source.name != log_name and not self._backup_index(source.name, log_name):
                     raise ValueError('connector log journal contains an unsafe source')
                 sources.append(source)
+            leftovers = [(self._manifest_path(item['temporary'], root), self._journal_pair(item, 'temporary'))
+                         for item in manifest.get('leftovers', [])]
+            for temporary, _pair in leftovers:
+                self._validate_journal_temp(temporary, 'migrate', log_name)
         except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
             raise RuntimeError(
                 f'cannot recover connector log journal {journal}: {exc}') from exc
@@ -97,13 +105,17 @@ class _MigrationRecovery:
                 raise
             self._drop_journal(journal)  # another file's writer took the slots over; its temps stay
             return
-        if (any(self._held_by_directory(destination) for destination, *_ in destinations) and
-                self._published_nothing(destinations)):
-            # Up to 0.45.0 a directory's slot was a destination no replace can take: the start migrates afresh without it.
-            for _destination, temporary, *_, identity, entry_identity, _size, _digest, _present in destinations:
-                self._unlink_if_identity(temporary, identity, entry_identity)
-            self._finish_migration_journal(journal, root)
-            return
+        if any(self._held_by_directory(destination) for destination, *_ in destinations):
+            # Up to 0.45.0 a directory's slot was a destination, which no replace can take.
+            if self._published_nothing(destinations):  # the start migrates afresh without it
+                for _destination, temporary, *_, identity, entry_identity, _size, _digest, _present in destinations:
+                    self._unlink_if_identity(temporary, identity, entry_identity)
+                self._finish_migration_journal(journal, root)
+                return
+            if not self._held_by_directory(destinations[0][0]):
+                self._leave_directories_out(manifest, destinations, root, log_name)
+                self._recover_migration()
+                return
         destination_paths = {destination for destination, *_ in destinations}
         for index, (destination, temporary, _present, expected_size, expected_digest,
                     in_place, _before_identity, _before_entry_identity,
@@ -148,8 +160,9 @@ class _MigrationRecovery:
                     expected_kind='migrate', expected_slot=index,
                     expected_destination=destination,
                     expected_nonce=manifest.get('transaction_nonce'))
+                freed = not _before_present and self._slot_identity(destination) == (None, None)
                 self._revalidate_destination(
-                    destination, _before_identity, _before_entry_identity)
+                    destination, *((None, None) if freed else (_before_identity, _before_entry_identity)))
                 self._revalidate_staged_for_replace(temporary)
                 try:
                     os.replace(temporary, destination)
@@ -179,10 +192,62 @@ class _MigrationRecovery:
                     expected_digest=expected_digest, expected_kind='migrate',
                     expected_slot=index, expected_destination=destination,
                     expected_nonce=manifest.get('transaction_nonce'))
-                self._unlink_if_identity(
-                    temporary, _temporary_identity,
-                    _temporary_entry_identity)
+            self._unlink_if_identity(
+                temporary, _temporary_identity,
+                _temporary_entry_identity)
+        for temporary, pair in leftovers:
+            self._unlink_if_identity(temporary, *pair)
+        self._owner.refresh_stable_identities()  # the start may go on to migrate these slots
         self._finish_migration_journal(journal, root)
+
+    def _leave_directories_out(self: Any, manifest, destinations, root, log_name) -> None:
+        """Replace the generation by one without the slots a directory holds, in one journal append.
+
+        The chunk staged for such a slot joins the end of the nearest older one.  Until the append the
+        old generation stands and ``next`` names the new one's temps; after it ``leftovers`` names the old one's.
+        """
+        slots: list[tuple] = []
+        for index, (destination, temporary, _present, size, digest, in_place, *_) in enumerate(destinations):
+            if temporary.exists():
+                chunk = self._read_staged_payload(
+                    temporary, expected_size=size, expected_digest=digest, expected_kind='migrate', expected_slot=index,
+                    expected_destination=destination, expected_nonce=manifest.get('transaction_nonce'))
+            elif self._file_matches_state(destination, size, digest):
+                chunk = destination.read_bytes()
+            else:
+                raise RuntimeError(f'connector log migration generation is incomplete: {destination.name} has no staged replacement')
+            if self._held_by_directory(destination):
+                slots[-1][1].append(chunk)
+            else:
+                slots.append((destination, [chunk], in_place))
+        states = {state['path']: state for state in manifest.get('path_states', [])}
+        self._transaction_nonce, self._staging_cleanup_failed = uuid.uuid4().hex, False
+        entries, chunks = [], []
+        for index, (destination, parts, in_place) in enumerate(slots):
+            states[str(destination)] = state = self._journal_file_state(destination)
+            chunks.append(b''.join(parts))
+            entries.append(self._migration_entry(
+                destination, self._owned_temp_path('migrate', index, root, log_name), chunks[-1], in_place, state))
+        planned = [entry['temporary'] for entry in entries]
+        following = {**manifest, 'state': 'preparing', 'staging': self._PAYLOAD_STAGING, 'generation': uuid.uuid4().hex,
+                     'transaction_nonce': self._transaction_nonce, 'temporaries': planned, 'planned_temporaries': planned,
+                     'created_temporaries': [], 'path_states': list(states.values()), 'destinations': entries,
+                     'leftovers': manifest['destinations']}
+        record = {**manifest, 'next': following}
+        self._write_migration_manifest(record)
+        mode = os.stat(self._path).st_mode & 0o7777
+        for index, chunk in enumerate(chunks):
+            self._stage_payload(following, index, chunk, mode, Path(planned[index]), 'migrate', record)
+        following['state'] = 'prepared'
+        self._write_migration_manifest(following)
+
+    def _migration_entry(self: Any, destination, temporary, chunk: bytes, in_place: bool, state: dict) -> dict:
+        """The journal entry that publishes ``chunk`` over a slot now in ``state``."""
+        return {'destination': str(destination), 'temporary': str(temporary), 'size': len(chunk),
+                'sha256': self._sha256_bytes(chunk), 'in_place': in_place,
+                'before_identity': state['identity'], 'before_entry_identity': state['entry_identity'],
+                'before_present': state['present'], 'before_size': state['size'], 'before_sha256': state['sha256'],
+                'temporary_identity': None, 'temporary_entry_identity': None}
 
     def _finish_migration_journal(self: Any, journal, root) -> None:
         """Remove a settled journal, then its marker."""
@@ -193,10 +258,9 @@ class _MigrationRecovery:
         journal.with_suffix('.superseded').unlink(missing_ok=True)
 
     def _published_nothing(self: Any, destinations) -> bool:
-        """Whether every slot still holds what the journal recorded there before its migration."""
-        return all(self._slot_identity(destination) == (identity, entry_identity) and
-                   (not present or self._file_matches_state(destination, size, digest))
-                   for destination, *_, identity, entry_identity, _temporary, _temporary_entry, size, digest, present in destinations)
+        """Whether every slot still is what the journal recorded before its migration, or was freed since."""
+        return all(self._slot_identity(destination) in ((identity, entry_identity), (identity, entry_identity) if present else (None, None))
+                   for destination, *_, identity, entry_identity, _temporary, _temporary_entry, _size, _digest, present in destinations)
 
     def _validate_recovery_states(self: Any, manifest, root, destinations,
                                   sources=(), kind=None):
@@ -274,7 +338,7 @@ class _MigrationRecovery:
                 publish_identity is not None and
                 publish_entry_identity == before_entry_identity and
                 current_identity is None and current_entry_identity is None)
-            if authenticated_post_delete:
+            if authenticated_post_delete or not before_present:  # no file there before: absent, it is free
                 allowed.add(None)
                 allowed_entries.add(None)
             if (current_identity not in allowed or

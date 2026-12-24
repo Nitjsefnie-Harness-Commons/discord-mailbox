@@ -200,7 +200,7 @@ class _RotationRecovery:
                 elif staged_temp and current in (entry['before'], _ABSENT):
                     outcome = 'publish'
                 elif gone and entry['marked'] and current == _ABSENT:
-                    # Published, then deleted: a retained backup's absence.
+                    # Published, then deleted: a backup's absence.
                     outcome, expected = 'absent', None
                 elif gone and (not entry['marked'] or current == entry['before']):
                     raise RuntimeError(
@@ -220,7 +220,7 @@ class _RotationRecovery:
                 elif source == entry['post']:
                     outcome = 'rename'
                 elif source in (_ABSENT, newer):
-                    # The source was deleted, or renamed here and deleted: the backup is absent.
+                    # Deleted, or renamed here and deleted: the backup is absent.
                     outcome, expected = ('complete' if current == _ABSENT else 'unlink'), None
                 else:
                     raise RuntimeError(
@@ -295,7 +295,7 @@ class _RotationRecovery:
         return True
 
     def _held_prefix(self: Any, holder: tuple) -> bytes:
-        """Read, rehashed."""
+        """The stage's prefix, rehashed as read."""
         entry, outcome = holder
         prefix = (entry['destination'] if outcome == 'complete' else entry['temporary']).read_bytes()
         if self._sha256_bytes(prefix) != entry['sha256']:
