@@ -980,11 +980,12 @@ def test_connector_log_background_rotation_keeps_order_and_the_ceiling(tmp):
 
 def test_a_background_rotation_failure_is_reported_on_the_next_write(tmp):
     """A worker's failure raises once, from the next write or, when it escapes before the stage, from the first write at the ceiling;
-    that write appends nothing, and logging then recovers, or refuses for good."""
+    that write appends nothing, and logging then recovers, after a swapped slot once the swap is undone."""
     m, log, case, locked, release, staged, held, opens = _mod(), [], {}, threading.Event(), threading.Event(), threading.Event(), set(), []
     W, own = m._ConnectorLogWriter, m._ConnectorOwnershipError
     real = {name: getattr(W, name) for name in ("_stage_rotation_copy", "_publish_rotation_slot", "_adopt_rotated_identities", "_prepare_rotation_sidecar",
                                                 "_write_rotation_record", "_drop_rotation_journal", "_hold_oldest_backup", "_start_rotation_worker", "_rotate", "_recover_and_open")}
+    real = {"_publish_in_place": lambda self, *args, publish=W._publish_in_place, **kwargs: publish(*args, **kwargs), **real}  # a static method
 
     def seam(name):  # the row's fault fires once: on the worker, or on the caller swapping at the ceiling
         def wrapped(self, *args, **kwargs):
@@ -1011,7 +1012,7 @@ def test_a_background_rotation_failure_is_reported_on_the_next_write(tmp):
         log.append("rotate")
         if case.pop("sync fault", False):
             raise OSError("injected fault after a synchronous rotation")
-    with _patched(W, _BACKGROUND_ROTATION_MIN_BYTES=0, _BACKGROUND_ROTATION_HEADROOM=16, _rotate=rotate, **{name: seam(name) for name in list(real)[:7]},
+    with _patched(W, _BACKGROUND_ROTATION_MIN_BYTES=0, _BACKGROUND_ROTATION_HEADROOM=16, _rotate=rotate, **{name: seam(name) for name in list(real)[:8]},
                   _recover_and_open=lambda self: real["_recover_and_open"](self) or log.append("recover"),
                   _await_rotation_worker=lambda self, wait=W._await_rotation_worker: case["ceiling"].set() or self._rotation_staged.wait(60) and wait(self),  # unsignalled: no swap
                   _start_rotation_worker=lambda self, cut: real["_start_rotation_worker"](self, cut) or log.append(self._rotation_worker)), \
@@ -1022,8 +1023,10 @@ def test_a_background_rotation_failure_is_reported_on_the_next_write(tmp):
                                                       ("_hold_oldest_backup", ValueError("injected hold fault"), "refused".ljust(15, "+")),
                                                       ("_write_rotation_record", OSError("injected record fault"), "refused"), ("_drop_rotation_journal", OSError("injected fault after the swap"), "refused"),
                                                       ("_publish_rotation_slot", OSError("injected fault after the in-lock record"), "refused"), ("_adopt_rotated_identities", "connector.log.1", "refused"),
-                                                      ("_start_rotation_worker", "start", ""), ("_adopt_rotated_identities", "connector.log", "refused".ljust(15, "+")), ("_stage_rotation_copy", "fork", ""))):
-            if error == "fork" and not hasattr(os, "fork") or error == "connector.log" and os.name == "nt":  # rows 4 and 5 run last
+                                                      ("_start_rotation_worker", "start", ""),
+                                                      *((seam_name, "connector.log", "refused".ljust(width, "+")) for seam_name in ("_adopt_rotated_identities", "_publish_in_place") for width in (15, 7)),
+                                                      ("_stage_rotation_copy", "fork", ""))):
+            if error == "fork" and not hasattr(os, "fork") or error == "connector.log" and os.name == "nt":  # these rows run last
                 _util.skip("this platform cannot fork" if error == "fork" else "Windows refuses to rename the active while the worker reads it")
             case.update(seam=name, error=error, refused=refused, fired=False, ceiling=threading.Event(), path=Path(tmp) / f"row-{row}" / "connector.log", target=Path(tmp) / f"row-{row}" / "target")
             case["path"].parent.mkdir()
@@ -1059,17 +1062,16 @@ def test_a_background_rotation_failure_is_reported_on_the_next_write(tmp):
                 assert len(refused) > 7 or not log[1].is_alive(), "the failed worker never finished"
                 with _refuses(f"{name}: the write after a failed rotation was accepted", BaseException) as caught:  # SystemExit too
                     writer.write(refused)
-                assert case["fired"] and (caught[0] is error if isinstance(error, BaseException) else isinstance(caught[0], FileExistsError if planted else own)), (name, caught)
+                assert case["fired"] and (caught[0] is error if isinstance(error, BaseException) else isinstance(caught[0], FileExistsError if planted else own) or name == "_publish_in_place" and "changed before in-place publish" in str(caught[0])), (name, caught)
                 assert len(refused) > 7 or caught[0] is stored, (name, caught, stored)  # the stored error itself, raised before any refusal
                 assert b"refused" not in b"".join(p.read_bytes() for p in _window(path)), name
                 assert name != "_write_rotation_record" or not writer._published_since_snapshot, name  # a failed record published nothing
-                if isinstance(error, str) and not planted:  # from either thread, later writes refuse with no recovery: by revalidation, and still once the swap is undone
-                    for undo, message in ((False, "was replaced while owned"), (True, "after an ownership error")):
-                        _ = undo and os.replace(path.with_name("aside"), path.with_name(error))
-                        with _refuses(f"{error}: a write was accepted after an ownership error, undo={undo}", own) as caught:
-                            writer.write("refused")
-                        assert message in str(caught[0]) and "recover" not in log and writer._rotation_manifest_path().exists(), (caught, log)
-                    continue
+                if isinstance(error, str) and not planted:  # after a failure on either thread, writes refuse while the swap lasts and are accepted once it is undone
+                    with _refuses(f"{error}: a write was accepted into a swapped window", own) as caught:
+                        writer.write("refused")
+                    assert "was replaced while owned" in str(caught[0]) and "recover" not in log and writer._rotation_manifest_path().exists(), (caught, log)
+                    assert path.with_name(error).read_bytes() == b"FOREIGN\n", name
+                    os.replace(path.with_name("aside"), path.with_name(error))
                 case["sync fault"], lost = isinstance(error, SystemExit), 1 if isinstance(error, SystemExit) else None
                 for n in range(9):
                     with _refuses("the injected synchronous rotation fault was not raised", OSError) if n == lost else contextlib.nullcontext():

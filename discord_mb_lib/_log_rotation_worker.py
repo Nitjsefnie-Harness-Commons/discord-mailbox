@@ -138,10 +138,8 @@ class _RotationWorker:
             self._swap_rotation(context)
             if finish:
                 self._finish_rotation(context)
-        except BaseException as exc:
+        except BaseException:
             fh, self._fh, self._rotation_failed = self._fh, None, True
-            if isinstance(exc, self._PERMANENT_ROTATION_ERRORS):  # on either thread
-                self._rotation_refusal = exc
             if fh is not None:
                 fh.close()
             raise

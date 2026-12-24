@@ -6,6 +6,7 @@ import json
 import os
 import threading
 from pathlib import Path
+from unittest import mock
 
 import _gateway
 import _util
@@ -106,31 +107,36 @@ def test_a_replaced_backup_or_a_vanished_owned_file_is_still_refused(tmp):
 
 
 def test_a_slot_swapped_during_a_rotation_is_refused_and_never_written(tmp):
-    """A backup or the active file swapped in before a rotation ends refuses every later write."""
+    """A backup or the active swapped before a rotation or its recovery ends refuses every write until the swap is undone; no line is lost."""
     m = _mod()
     cls = m._ConnectorLogWriter
-    for seam, victim, refusal in (("_publish_in_place", "connector.log.1", "namespace path"),
-                                  ("_cleanup_journal_temp", "connector.log", "identity")):
-        path = Path(tmp) / seam / "connector.log"
+    for seam, victim in (("_publish_in_place", "connector.log"), ("_adopt_rotated_identities", "connector.log.1"), ("_adopt_rotated_identities", "connector.log"),
+                         ("_cleanup_journal_temp", "connector.log"), ("_snapshot_published_names", "connector.log")):
+        path = Path(tmp) / f"{seam}-{victim}" / "connector.log"
         path.parent.mkdir()
-        writer, real = _filled(m, path), cls.__dict__[seam]
+        writer, target, aside = _filled(m, path), path.with_name(victim), path.with_name("aside")
+        before = [p.read_bytes() for p in _window(path)]
 
-        def swap(*args, call=getattr(writer, seam), seam=seam, real=real, target=path.with_name(victim)):
-            setattr(cls, seam, real)  # one swap per row
-            result = call(*args)
-            target.with_name("foreign").write_bytes(b"FOREIGN\n")
-            os.replace(target.with_name("foreign"), target)
-            return result
-        setattr(cls, seam, staticmethod(swap))
-        try:
-            for attempt in range(2):  # the refusal holds on the write after it
-                with _refuses(f"{seam}: write {attempt} accepted a swapped {victim}", m._ConnectorOwnershipError) as caught:
+        def swap(*args, writer=writer, seam=seam, real=getattr(writer, seam), target=target, aside=aside):  # once; the instance attribute shadows the method
+            delattr(writer, seam)
+            os.replace(target, aside)
+            target.write_bytes(b"FOREIGN\n")
+            return real(*args)
+        with contextlib.closing(writer):
+            if seam == "_snapshot_published_names":  # only the recovery after a failed rotation gets there
+                with _patched(writer, _publish_in_place=mock.Mock(side_effect=OSError("injected"))), _refuses("the rotation ran past its fault", OSError):
                     writer.write("refused")
-                assert str(caught[0]) == f"connector log {refusal} was replaced while owned: {path.with_name(victim)}", caught
-        finally:
-            setattr(cls, seam, real)
-            writer.close()
-        assert path.with_name(victim).read_bytes() == b"FOREIGN\n", seam  # swapped, and never written
+            setattr(writer, seam, swap)
+            for attempt in range(2):  # the refusal holds on the write after it
+                in_place = seam == "_publish_in_place" and attempt == 0
+                with _refuses(f"{seam}: write {attempt} accepted a swapped {victim}", RuntimeError if in_place else m._ConnectorOwnershipError) as caught:
+                    writer.write("refused")
+                assert str(caught[0]) == ("connector log destination changed before in-place publish: " if in_place else
+                                          f"connector log {'identity' if target == path else 'namespace path'} was replaced while owned: ") + str(target), caught
+                assert target.read_bytes() == b"FOREIGN\n", seam  # swapped, and never written
+            os.replace(aside, target)
+            writer.write("z" * 25)
+        assert [p.read_bytes() for p in _window(path)] == [b"z" * 25 + b"\n", *before[:2]], (seam, victim)
     for background in (False, True)[:2 * (os.name != "nt")]:
         path, swapped = Path(tmp) / f"read-{background}" / "connector.log", threading.Event()
         path.parent.mkdir()

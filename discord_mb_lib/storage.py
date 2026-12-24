@@ -538,9 +538,10 @@ class _ConnectorOwnership:
             f'connector log path changed while acquiring ownership: {self.requested}')
 
     def _snapshot_stable_identities(self):
-        """Remember every locked pathname so external replacement is visible."""
+        """Remember every locked pathname, the active by its owned identity, so external replacement is visible."""
         self._stable_identities = {
-            path: self._identity_for(path) for path in self._path_candidates()
+            path: self.identity if self.identity and path in (self.requested, self.target)
+            else self._identity_for(path) for path in self._path_candidates()
         }
 
     def _after_fork_child(self):
@@ -738,7 +739,6 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
     rotated. Closing the writer releases it, and an OS process death releases
     it automatically on both POSIX and Windows.
     """
-    _PERMANENT_ROTATION_ERRORS = (_ConnectorOwnershipError,)
 
     def __init__(self, path, max_bytes=CONNECTOR_LOG_MAX_BYTES,
                  backup_count=CONNECTOR_LOG_BACKUP_COUNT, lock_root=None):
@@ -782,7 +782,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         self._rotation_worker = self._rotation_context = self._rotation_staged = None
         self._rotation_finishing = self._rotation_finish_error = None
         self._rotation_stop = self._rotation_failed = False
-        self._rotation_error = self._rotation_refusal = None
+        self._rotation_error = None
         self._fh = None
         self._active_bytes = 0
         self._closed = False
@@ -3706,10 +3706,6 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             error, self._rotation_error = self._rotation_error, None
             if error is not None:  # a rotation worker's failure, raised once with nothing appended
                 raise error
-            if self._rotation_refusal is not None:  # no recovery or rebuild follows an ownership error
-                self._owner.revalidate()
-                raise _ConnectorOwnershipError(
-                    f'connector log refuses writes after an ownership error: {self._path}') from self._rotation_refusal
             if self._fh is None:
                 # A failed rotation left no handle. Accept the names it published only while
                 # their journal remains to validate them; otherwise any change still refuses.
