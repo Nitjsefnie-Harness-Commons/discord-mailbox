@@ -114,8 +114,7 @@ class _RotationJournal:
 
         ``expected`` maps a rotated slot to that identity.  A name that
         resolves to no rotated slot keeps the identity held before.  While a
-        slot holds another file, this call and every later write refuse, as
-        revalidation compares against these identities.
+        slot holds another file, this call and every later write refuse.
         """
         self._check_rotation_owner()
         owner = self._owner
@@ -151,7 +150,7 @@ class _RotationJournal:
 
     def _stage_rotation_copy(self: Any, manifest: dict, data: bytes, mode: Any,
                              planned: Path) -> Path:
-        """Stage the active's bytes for ``.1``, journaling the inode before it is named."""
+        """Stage the active's bytes, journaling the inode before it is named."""
         index = len(manifest['destinations']) - 2
         item = manifest['destinations'][index]
         self._staging_kind, self._staging_slot = 'rotate', index
@@ -295,11 +294,21 @@ class _RotationJournal:
         self._fsync_directory(self._path.parent)
         self._fsync_directory(journal.parent)
 
+    def _backup_slots(self: Any) -> list[Path]:
+        """The slots no directory holds, oldest first."""
+        return [slot for index in range(self._backup_count, 0, -1)
+                if not self._held_by_directory(slot := self._backup_path(index))]
+
+    @staticmethod
+    def _held_by_directory(slot: Path) -> bool:
+        """os.replace fails onto a directory, on Windows also onto a link to one."""
+        return slot.is_dir(follow_symlinks=os.name == 'nt')
+
     def _rotation_plan(self: Any, data_len: int, digest: str | None,
                        version: int) -> tuple[dict, Path | None]:
         owner = self._owner
         empty = self._sha256_bytes(b'')
-        backups = [self._backup_path(index) for index in range(self._backup_count, 0, -1)]
+        backups = self._backup_slots()
         states = {slot: self._journal_file_state(slot, hash_content=False)
                   for slot in (*backups, self._path)}
         dropped = set()

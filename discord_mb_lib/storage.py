@@ -3397,9 +3397,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         elif not sources:
             return
 
-        # os.replace cannot take over a directory's name nor, on Windows, that of a link to one.
-        slots = [slot for i in range(self._backup_count, 0, -1)
-                 if not (slot := self._backup_path(i)).is_dir(follow_symlinks=os.name == 'nt')] + [self._path]
+        slots = self._backup_slots() + [self._path]
         # Select the newest complete lines/chunks that fit the *whole* window
         # before packing them into files.  Dropping already-packed oldest files
         # can discard a newer record that would have fit beside later records.

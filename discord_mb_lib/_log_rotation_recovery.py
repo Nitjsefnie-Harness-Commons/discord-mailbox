@@ -185,7 +185,6 @@ class _RotationRecovery:
     def _classify_rotation(self: Any, entries: list[dict[str, Any]]) -> list[tuple]:
         """Decide each entry from its slots' identities, changing nothing."""
         plan: list[tuple] = []
-        decided = {}
         for position, entry in enumerate(entries):
             destination, method = entry['destination'], entry['method']
             current = self._slot_identity(destination)
@@ -238,7 +237,7 @@ class _RotationRecovery:
             else:
                 expected, swapped = self._owner.identity, entry['swapped']
                 data, tail = destination.read_bytes(), entry['tail']
-                holder = decided.get(destination.name + '.1')
+                holder = plan[-1][:2] if plan else None  # the stage
                 holds_prefix = holder is None or (
                     holder[1] in ('complete', 'publish') and
                     holder[0].get('sha256') == entry['prefix_sha256'])
@@ -271,7 +270,6 @@ class _RotationRecovery:
                 elif not self._file_matches_state(temporary, entry['size'], entry['sha256']):
                     raise RuntimeError(
                         f'connector log staging temp digest mismatch: {temporary}')
-            decided[destination.name] = (entry, outcome)
             plan.append((entry, outcome, expected))
         return plan
 
@@ -297,7 +295,7 @@ class _RotationRecovery:
         return True
 
     def _held_prefix(self: Any, holder: tuple) -> bytes:
-        """``.1``'s prefix, rehashed as read."""
+        """Read, rehashed."""
         entry, outcome = holder
         prefix = (entry['destination'] if outcome == 'complete' else entry['temporary']).read_bytes()
         if self._sha256_bytes(prefix) != entry['sha256']:

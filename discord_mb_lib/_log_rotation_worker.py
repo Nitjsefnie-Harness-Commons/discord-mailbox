@@ -11,7 +11,7 @@ from typing import Any
 
 
 class _RotationWorker:
-    """A worker stages ``[0, cut)`` for ``.1`` while appends continue; a swap under the lock
+    """A worker stages ``[0, cut)`` while appends continue; a swap under the lock
     then rewrites the active to the tail.  The caller never stages beside a worker."""
 
     _BACKGROUND_ROTATION_HEADROOM = 1 << 20
@@ -84,10 +84,10 @@ class _RotationWorker:
                 os.close(held)  # after the lock: the swap freed no inode
 
     def _hold_oldest_backup(self: Any) -> int | None:
-        if os.name == 'nt' or not hasattr(os, 'posix_fadvise') or not self._backup_count:
+        if os.name == 'nt' or not hasattr(os, 'posix_fadvise') or not (slots := self._backup_slots()):
             return None  # Windows: os.replace fails over an open file
         try:
-            held = os.open(str(self._backup_path(self._backup_count)), os.O_RDONLY | getattr(os, 'O_BINARY', 0) |
+            held = os.open(str(slots[0]), os.O_RDONLY | getattr(os, 'O_BINARY', 0) |
                            getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
         except OSError:
             return None

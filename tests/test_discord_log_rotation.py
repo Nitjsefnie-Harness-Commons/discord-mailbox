@@ -232,22 +232,31 @@ def test_patching_sys_modules_restores_only_the_named_keys(tmp):
 
 
 def test_connector_log_rotates_with_bounded_backups(tmp):
-    """Continuous writes keep the active file plus exactly two backups; a rotation that empties the active syncs none of its data."""
-    m, path, synced = _mod(), Path(tmp) / "custom-connector.log", []
-    writer = m._ConnectorLogWriter(path, max_bytes=96, backup_count=2)
-    try:
-        with _patched(m.os, fdatasync=synced.append):
-            for i in range(80):
-                writer.write(f"scheduled status update {i:03d}")
-    finally:
-        writer.close()
-    assert synced == [], synced
+    """Continuous writes keep the active and exactly the backups no directory's name takes, on either path; a rotation that empties the active syncs none of its data."""
+    m, lines = _mod(), [f"scheduled status update {i:03d}" for i in range(80)]
+    for background, held in ((background, held) for background in (False, True) for held in ((), (1,), (2,), (3,), (1, 2, 3))):
+        path, synced = Path(tmp) / f"{background}-{held}" / "custom-connector.log", []
+        names, directories = [path.name, *(f"{path.name}.{index}" for index in (1, 2, 3) if index not in held)], [path.with_name(f"{path.name}.{index}") for index in held]
+        for directory in directories:
+            directory.mkdir(parents=True)
+            (directory / "kept").write_bytes(b"KEPT\n")
+        path.parent.mkdir(exist_ok=True)
+        before = [directory.stat() for directory in directories]
+        with _patched(m._ConnectorLogWriter, _BACKGROUND_ROTATION_MIN_BYTES=0 if background else 1 << 62, _BACKGROUND_ROTATION_HEADROOM=40), \
+                contextlib.closing(m._ConnectorLogWriter(path, max_bytes=96, backup_count=3)) as writer:
+            with contextlib.nullcontext() if background else _patched(m.os, fdatasync=synced.append):
+                for line in lines:
+                    writer.write(line)
+        assert synced == [], synced
 
-    files = sorted(path.parent.glob("custom-connector.log*"))
-    assert [p.name for p in files] == ["custom-connector.log", "custom-connector.log.1", "custom-connector.log.2"], files
-    assert all(p.stat().st_size <= 96 for p in files), [(p.name, p.stat().st_size) for p in files]
-    joined = "\n".join(p.read_text(encoding="utf-8") for p in files)
-    assert "scheduled status update 079" in joined
+        files = [p for p in _window(path) if p not in directories]
+        assert [p.name for p in files] == names, files
+        assert all(0 < p.stat().st_size <= 96 for p in files), [(p.name, p.stat().st_size) for p in files]
+        window = "".join(p.read_text(encoding="utf-8") for p in reversed(files)).splitlines()
+        assert window == lines[-len(window):], (background, held, window)
+        assert [(now.st_ino, now.st_mtime_ns) for now in map(Path.stat, directories)] == [(then.st_ino, then.st_mtime_ns) for then in before], (background, held)
+        assert all((directory / "kept").read_bytes() == b"KEPT\n" for directory in directories), (background, held)
+        assert _hidden(path.parent) == [] and not list(m._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.rotate.*")), (background, held)
 
 
 def test_connector_log_rotation_keeps_a_line_spelling_the_staging_header(tmp):
@@ -816,11 +825,15 @@ for n in range(240, 440):
                         ("after-swapped", ""), ("after-swapped", "torn-alone"), ("mid-overwrite", "alone"), ("after-swapped", "torn-short"), ("after-swapped", "reused"),
                         ("after-stage-publish", "reused-absent"), ("after-stage-publish", "torn-absent"), ("after-stage-publish", "torn-tail-absent"),
                         ("mid-overwrite", "torn-prefix"), ("after-overwrite", "torn-prefix"), ("after-overwrite", "absent"), ("mid-overwrite", "torn-longer"),
+                        ("after-rename-2", "directory"), ("mid-overwrite", "directory"), ("after-rename-2", "reused-directory-absent"),
                         *((step, extra) for step in (*in_lock, "after-release", "after-swapped") for extra in ("torn-active", "foreign-c.log", "foreign-c.log.1"))):
         case, rolled_back, backups = Path(tmp) / f"{step}-{extra}", step == "after-prealloc" or extra == "torn" and step != "after-swapped" or extra.startswith("stale"), 3 - 3 * extra.endswith("alone")
         case.mkdir()
         slots = [case / name for name in ("c.log.3", "c.log.2", "c.log.1", "c.log")]
-        for index, slot in [*enumerate(slots)][3 - backups:]:
+        if "directory" in extra:  # a directory at .1: .2 gets the stage
+            slots.pop(2).mkdir()
+            (case / "c.log.1" / "kept").write_bytes(b"KEPT\n")
+        for index, slot in [*enumerate(slots, 4 - len(slots))][3 - backups:]:
             slot.write_bytes(b"".join(lines[60 * index:60 * index + 60] if index < 3 or extra != "repeat" else lines[241:261] + lines[200:240]))
         done = int(_run_child(child, slots[-1], step, extra, code=190, text=True).stdout.split()[-1])
         # Publishing the stage appends no record of its own: the swap's one in-lock record goes to the sidecar.
@@ -862,7 +875,7 @@ for n in range(240, 440):
         elif extra.startswith(("torn-", "foreign-", "reused")):  # power loss tears the active, or a file is put at a slot, after the crash
             foreign, victim, aside = extra.startswith("foreign"), case / (extra[8:] if extra.startswith("foreign") else "c.log"), case / "aside"
             saved, _ = (victim.read_bytes(), foreign and os.replace(victim, aside)) if victim.exists() else (b"", None)
-            _ = extra.endswith("-absent") and slots[2].unlink()  # .1 deleted: the active holds the only copy of its bytes
+            _ = extra.endswith("-absent") and slots[-2].unlink()  # the newest backup deleted: the active holds the only copy of its bytes
             victim.write_bytes(crafted := b"FOREIGN\n" if foreign or extra.startswith("reused") else saved[:16] if extra == "torn-short" else saved[:-2] + b"x\n" if extra == "torn-tail-absent" else saved[:(cut := slots[2].stat().st_size) - 16] + b"x" * 16 + saved[cut:] if extra == "torn-prefix" else saved + b"x" if extra == "torn-longer" else b"x" * 16 + saved[16:])
             # A torn active refuses; "reused" writes foreign bytes into the owned inode, as a new file reusing its number holds them;
             # a foreign active at another inode is opened as a fresh log, its journal its own.
@@ -896,6 +909,7 @@ for n in range(240, 440):
             writer.write(lines[window[-1] + 1].decode()[:-1])
         assert slots[-1].read_bytes().endswith(lines[window[-1] + 1]) and all(slot.stat().st_size <= 4096 for slot in slots if slot.exists()), step
         assert _hidden(case) == [] and not list(lock_root.glob("*.rotate.*")), (step, _hidden(case))
+        assert "directory" not in extra or (case / "c.log.1" / "kept").read_bytes() == b"KEPT\n", step
 
 
 def test_connector_log_rotation_recovery_rehashes_the_prefix_it_checks_an_overwritten_head_against(tmp):
@@ -953,6 +967,9 @@ def test_connector_log_background_rotation_keeps_order_and_the_ceiling(tmp):
                     assert ((fd := writer._hold_oldest_backup()) is not None) == evicts and (fd is None or os.close(fd) is None), name
             if os.name != "nt":  # a symlink at the slot fails the open (ELOOP), which must not escape the worker before it signals the stage
                 assert (slots[0].unlink(), slots[0].symlink_to(slots[1]), writer._hold_oldest_backup())[2] is None
+            if hasattr(os, "posix_fadvise"):  # a directory at the slot is not in the window: the next slot is the oldest
+                _ = slots[0].unlink(), slots[0].mkdir()
+                assert os.path.samestat(os.fstat(fd := writer._hold_oldest_backup()), slots[1].stat()) and os.close(fd) is None
             writer._rotation_worker = threading.Thread(target=print)
             for call in (lambda: writer._write_migration_temp(b"x", None), lambda: writer._adopt_rotated_identities({})):
                 with _refuses("the caller staged or adopted beside a running worker", AssertionError):
@@ -1289,34 +1306,18 @@ def test_connector_log_hardlink_aliases_share_ownership_across_processes(tmp):
     assert target.with_name("inode-target.log.1").exists() is False
 
 
-def test_connector_log_hardlink_alias_stays_bounded_during_migration(tmp):
-    """Migration updates a shared active inode instead of orphaning its alias."""
-    m, target = _mod(), Path(tmp) / "inode-migration-target.log"
-    alias = Path(tmp) / "inode-migration-alias.log"
-    target.write_bytes(("historical status\n" * 20).encode("utf-8"))
-    os.link(target, alias)
-    m._ConnectorLogWriter(target, max_bytes=32, backup_count=1).close()
-    assert target.stat().st_ino == alias.stat().st_ino
-    assert target.stat().st_size <= 32
-    assert alias.stat().st_size <= 32
-    assert alias.read_bytes() == target.read_bytes()
-    assert target.with_name("inode-migration-target.log.1").stat().st_size <= 32
-
-
-def test_connector_log_hardlink_alias_stays_bounded_after_rotation(tmp):
-    """Rotation preserves the shared active inode and its byte ceiling."""
-    m, target = _mod(), Path(tmp) / "inode-rotation-target.log"
-    alias = Path(tmp) / "inode-rotation-alias.log"
-    target.write_bytes(b"")
-    os.link(target, alias)
-    writer = m._ConnectorLogWriter(target, max_bytes=8, backup_count=1)
-    writer.write("1234567")
-    writer.write("next")
-    writer.close()
-    assert target.stat().st_ino == alias.stat().st_ino
-    assert target.stat().st_size <= 8
-    assert alias.stat().st_size <= 8
-    assert target.with_name("inode-rotation-target.log.1").stat().st_size <= 8
+def test_connector_log_hardlink_alias_stays_bounded_after_a_migration_or_a_rotation(tmp):
+    """Either updates a shared active inode within its byte ceiling instead of orphaning its alias."""
+    m = _mod()
+    for name, seed, limit, lines in (("migration", b"historical status\n" * 20, 32, ()), ("rotation", b"", 8, ("1234567", "next"))):
+        target, alias = Path(tmp) / f"{name}-target.log", Path(tmp) / f"{name}-alias.log"
+        target.write_bytes(seed)
+        os.link(target, alias)
+        with contextlib.closing(m._ConnectorLogWriter(target, max_bytes=limit, backup_count=1)) as writer:
+            _ = [writer.write(line) for line in lines]
+        assert target.stat().st_ino == alias.stat().st_ino, name
+        assert target.read_bytes() == alias.read_bytes(), name
+        assert all(p.stat().st_size <= limit for p in (target, alias, target.with_name(f"{name}-target.log.1"))), name
 
 
 def test_connector_log_fork_child_closes_inherited_descriptor(tmp):
@@ -4062,38 +4063,23 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
     assert all(item.stat().st_size <= 16 for item in path.parent.glob("prepared-streaming.log*"))
 
 
-def test_connector_log_migration_rejects_rebound_journal_destination(tmp):
-    """Migration recovery fails closed before replacing a rebound slot."""
-    m, path = _mod(), Path(tmp) / "migration-rebound.log"
-    path.write_bytes(b"".join(f"{i:02d}\n".encode() for i in range(12)))
-    writer = m._ConnectorLogWriter(path, max_bytes=16, backup_count=2)
-    lock_root = writer._owner.lock_root
-    writer.close()
-    path.write_bytes(b"".join(f"{i:02d}\n".encode() for i in range(12)))
-    _run_child(_crash_after_first_replace_script("migrate"), path, lock_root, code=174)
-    rebound = path.with_name("migration-rebound.log.1")
-    rebound.write_bytes(b"LIVE-MIGRATION-WRITER\n")
-    before = rebound.read_bytes()
-    with _refuses("migration recovery overwrote a rebound destination"):
-        m._ConnectorLogWriter(path, max_bytes=16, backup_count=2, lock_root=lock_root)
-    assert rebound.read_bytes() == before
-
-
-def test_connector_log_rotation_rejects_rebound_journal_destination(tmp):
-    """Rotation recovery fails closed before replacing a rebound slot."""
-    m, path = _mod(), Path(tmp) / "rotation-rebound.log"
-    path.write_bytes(b"A" * 31)
-    path.with_name("rotation-rebound.log.1").write_bytes(b"B" * 10)
-    writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
-    lock_root = writer._owner.lock_root
-    writer.close()
-    _run_child(_crash_after_first_replace_script("rotate"), path, lock_root, code=174)
-    rebound = path.with_name("rotation-rebound.log.1")
-    rebound.write_bytes(b"LIVE-ROTATION-WRITER\n")
-    before = rebound.read_bytes()
-    with _refuses("rotation recovery overwrote a rebound destination"):
-        m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
-    assert rebound.read_bytes() == before
+def test_connector_log_recovery_rejects_a_rebound_journal_destination(tmp):
+    """Migration and rotation recovery fail closed before replacing a rebound slot."""
+    m = _mod()
+    for kind, seed, backup, limit, backups in (("migrate", b"".join(f"{i:02d}\n".encode() for i in range(12)), None, 16, 2), ("rotate", b"A" * 31, b"B" * 10, 32, 1)):
+        path = Path(tmp) / f"{kind}-rebound.log"
+        path.write_bytes(seed)
+        rebound = path.with_name(f"{path.name}.1")
+        _ = backup and rebound.write_bytes(backup)
+        writer = m._ConnectorLogWriter(path, max_bytes=limit, backup_count=backups)
+        lock_root = writer._owner.lock_root
+        writer.close()
+        path.write_bytes(seed)
+        _run_child(_crash_after_first_replace_script(kind), path, lock_root, code=174)
+        rebound.write_bytes(b"LIVE-WRITER\n")
+        with _refuses(f"{kind} recovery overwrote a rebound destination"):
+            m._ConnectorLogWriter(path, max_bytes=limit, backup_count=backups, lock_root=lock_root)
+        assert rebound.read_bytes() == b"LIVE-WRITER\n", kind
 
 
 def test_connector_log_recovery_refuses_a_generation_missing_its_staged_replacement(tmp):
