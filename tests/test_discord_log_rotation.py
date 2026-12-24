@@ -478,6 +478,7 @@ def test_connector_log_backup_slot_without_a_regular_file_is_absent_at_startup(t
     """A FIFO, link or directory at .1 is never read or written through: the writer starts twice, and a migration it needs, crashed or not, finishes."""
     lines = [b"record %04d\n" % index for index in range(10)]
     child = r'''
+import json
 W = mod._ConnectorLogWriter
 def crash(*args, real=W._prepare_staged_for_replace, **kwargs):  # once, at the first publish: the journal stays
     W._prepare_staged_for_replace = real
@@ -489,7 +490,9 @@ for path in sys.argv[2:]:
             W(path, max_bytes=32, backup_count=2)
             sys.exit("no migration ran")
         except OSError:
-            assert list(mod._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.migrate.json"))
+            [journal] = mod._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.migrate.json")
+            slots = json.loads(journal.read_bytes().splitlines()[-1])["destinations"]
+            assert not any(slot["before_present"] for slot in slots if slot["destination"].endswith(".1")), slots
     writer = W(path, max_bytes=32, backup_count=2)
     writer.write("one")
     writer.close()
@@ -497,13 +500,13 @@ for path in sys.argv[2:]:
 '''
     planted = {}
     for active in ("bounded", "oversized", "crashed"):
-        for shape in ("fifo", "dangling link", "link to a directory", "link to a file", "directory"):
+        for shape in ("fifo", "dangling link", "link to a directory", "link to a file", "link to an unrelated file", "directory"):
             path = Path(tmp) / f"{active} {shape}" / "connector.log"
             slot, target = path.with_name("connector.log.1"), path.with_name("target")
             path.parent.mkdir()
             path.write_bytes(b"active\n" if active == "bounded" else b"".join(lines))
-            if shape == "link to a file":  # malformed, so reading it would migrate; else the very bytes .1 is to get
-                target.write_bytes(b"\xff\n" if active == "bounded" else b"".join(lines[6:8]))
+            if "file" in shape:  # malformed, so reading it would migrate; else the very bytes .1 is to get, or others
+                target.write_bytes(b"".join(lines[6:8]) if shape == "link to a file" and active != "bounded" else b"\xff\n")
             elif shape == "link to a directory":
                 target.mkdir()
             try:

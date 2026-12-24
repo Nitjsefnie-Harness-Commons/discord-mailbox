@@ -279,7 +279,7 @@ class _MigrationRecovery:
                     if destination.exists():
                         raise RuntimeError(
                             f'connector log journal absent destination was rebound: {destination}')
-                elif before_present and destination.is_file():
+                elif destination.is_file(follow_symlinks=before_present):
                     pre_matches = self._file_matches_state(
                         destination, before_size, before_digest)
                     post_matches = self._file_matches_state(
