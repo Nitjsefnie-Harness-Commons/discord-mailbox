@@ -259,7 +259,7 @@ class _MigrationRecovery:
 
     def _published_nothing(self: Any, destinations) -> bool:
         """Whether every slot still is what the journal recorded before its migration, or was freed since."""
-        return all(self._slot_identity(destination) in ((identity, entry_identity), (identity, entry_identity) if present else (None, None))
+        return all((current := self._slot_identity(destination)) == (identity, entry_identity) or (not present and current == (None, None))
                    for destination, *_, identity, entry_identity, _temporary, _temporary_entry, _size, _digest, present in destinations)
 
     def _validate_recovery_states(self: Any, manifest, root, destinations,

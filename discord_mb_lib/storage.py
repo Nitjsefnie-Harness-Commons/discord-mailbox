@@ -2416,23 +2416,13 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 chunks.append(chunk)
             raw = b''.join(chunks)
             try:
-                actual_payload, _provenance = self._staged_payload(
-                    raw, key=self._current_staging_key(),
-                    expected_token=self._identity_digest,
-                    expected_nonce=context.get('expected_nonce'),
-                    expected_kind=context.get('expected_kind'),
-                    expected_slot=context.get('expected_slot'),
-                    expected_destination=context.get('expected_destination'))
-            except (RuntimeError, ValueError) as exc:
+                self._read_staged_payload(
+                    temporary, expected_size=expected_size,
+                    expected_digest=expected_digest, raw=raw, **context)
+            except RuntimeError as exc:
                 raise RuntimeError(
                     f'connector log staging temp changed during preparation: '
                     f'{temporary}') from exc
-            if (actual_payload != payload or
-                    len(actual_payload) != int(expected_size) or
-                    self._sha256_bytes(actual_payload) != str(expected_digest)):
-                raise RuntimeError(
-                    f'connector log staging temp content changed during preparation: '
-                    f'{temporary}')
 
             # Revalidate the directory entry immediately before mutating the
             # opened inode.  If an attacker rebound the name to a hard link,

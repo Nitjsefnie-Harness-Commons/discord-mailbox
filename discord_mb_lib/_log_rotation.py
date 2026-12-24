@@ -174,7 +174,7 @@ class _RotationJournal(_BackupSlots):
                        planned: Path, kind: str, record: dict) -> Path:
         """Stage bare bytes, journaling the inode in ``record`` before it is named."""
         item = manifest['destinations'][index]
-        self._staging_kind, self._staging_slot = 'rotate', index
+        self._staging_kind, self._staging_slot = 'rotate', index  # whatever ``kind``: this value stages bare
         self._staging_destination = Path(item['destination'])
 
         def claim(staged, identity):

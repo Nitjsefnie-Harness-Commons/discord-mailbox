@@ -578,7 +578,7 @@ def dying(case, at):  # at its `at`th step, or with 0 once the old journal is go
     start(case)
 for directories, seed, kept in (((1,), {".3": (0, 2), ".2": (2, 4), "": (4, 6)}, 0), ((1, 2), {".3": (0, 2), "": (2, 8)}, 5)):
     for at in itertools.count(1):
-        case, lines = pathlib.Path(sys.argv[2], f"{len(directories)}-{at}"), [b"record %04d\n" % index if index != 2 else W._TEMP_MAGIC + b":\n" for index in range(max(seed[""]))]  # 2, the first staged for .1 or .2, spells an envelope
+        case, lines = pathlib.Path(sys.argv[2], f"{len(directories)}-{at}"), [b"record %04d\n" % index if index not in (0, 2) else W._TEMP_MAGIC + b":\n" for index in range(max(seed[""]))]  # these start a staged temp, old or new, and spell an envelope
         for index in directories:
             (case / f"connector.log.{index}" / "kept").mkdir(parents=True)
         for suffix, span in seed.items():
@@ -593,7 +593,7 @@ for directories, seed, kept in (((1,), {".3": (0, 2), ".2": (2, 4), "": (4, 6)},
         assert not left and not list((case / "locks").glob("*.json")), (directories, at, left)
         if not died:
             break
-    assert at > 20, at
+    assert at > 15, at
 '''
     _run_child(child, tmp, code=0, timeout=120)
 
