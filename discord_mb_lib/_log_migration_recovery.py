@@ -38,11 +38,7 @@ class _MigrationRecovery:
             except (ValueError, TypeError, ArithmeticError) as exc:
                 raise RuntimeError(
                     f'cannot recover connector log journal {journal}: {exc}') from exc
-            journal.unlink()
-            self._cleanup_journal_temp(journal, 'migrate')
-            self._fsync_directory(root)
-            self._fsync_directory(journal.parent)
-            superseded.unlink(missing_ok=True)
+            self._finish_migration_journal(journal, root)
             return
         try:
             raw_sources = manifest['sources']
@@ -100,6 +96,13 @@ class _MigrationRecovery:
             if not superseded.exists():
                 raise
             self._drop_journal(journal)  # another file's writer took the slots over; its temps stay
+            return
+        if (any(self._held_by_directory(destination) for destination, *_ in destinations) and
+                self._published_nothing(destinations)):
+            # Up to 0.45.0 a directory's slot was a destination no replace can take: the start migrates afresh without it.
+            for _destination, temporary, *_, identity, entry_identity, _size, _digest, _present in destinations:
+                self._unlink_if_identity(temporary, identity, entry_identity)
+            self._finish_migration_journal(journal, root)
             return
         destination_paths = {destination for destination, *_ in destinations}
         for index, (destination, temporary, _present, expected_size, expected_digest,
@@ -179,11 +182,21 @@ class _MigrationRecovery:
                 self._unlink_if_identity(
                     temporary, _temporary_identity,
                     _temporary_entry_identity)
+        self._finish_migration_journal(journal, root)
+
+    def _finish_migration_journal(self: Any, journal, root) -> None:
+        """Remove a settled journal, then its marker."""
         journal.unlink()
         self._cleanup_journal_temp(journal, 'migrate')
         self._fsync_directory(root)
         self._fsync_directory(journal.parent)
-        superseded.unlink(missing_ok=True)
+        journal.with_suffix('.superseded').unlink(missing_ok=True)
+
+    def _published_nothing(self: Any, destinations) -> bool:
+        """Whether every slot still holds what the journal recorded there before its migration."""
+        return all(self._slot_identity(destination) == (identity, entry_identity) and
+                   (not present or self._file_matches_state(destination, size, digest))
+                   for destination, *_, identity, entry_identity, _temporary, _temporary_entry, size, digest, present in destinations)
 
     def _validate_recovery_states(self: Any, manifest, root, destinations,
                                   sources=(), kind=None):
@@ -335,7 +348,7 @@ class _MigrationRecovery:
                     (state['entry_identity'], None)):
                 raise RuntimeError(
                     f'connector log journal source entry was rebound: {source}')
-            if current_identity == state['identity'] and current_identity is not None:
+            if state['present'] and current_identity == state['identity'] and current_identity is not None:
                 if not self._file_matches_state(
                         source, state['size'], state['sha256']):
                     raise RuntimeError(

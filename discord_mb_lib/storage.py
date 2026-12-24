@@ -3147,8 +3147,9 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         return tuple(str(item) for item in value)
 
     def _manifest_path_identity(self, manifest, path):
+        """The recorded identities of a path that held a file, else a pair no removal acts on."""
         for record in manifest.get('path_states', []):
-            if isinstance(record, dict) and record.get('path') == str(path):
+            if isinstance(record, dict) and record.get('path') == str(path) and record.get('present'):
                 return (
                     self._manifest_identity(record.get('identity')),
                     self._manifest_identity(record.get('entry_identity')),

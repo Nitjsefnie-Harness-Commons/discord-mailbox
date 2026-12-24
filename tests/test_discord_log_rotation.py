@@ -416,50 +416,18 @@ def test_connector_log_in_place_publish_requires_a_verified_staged_payload(tmp):
     assert temporary.read_bytes() == b"UNVERIFIED"
 
 
-def test_connector_log_append_retries_short_writes(tmp):
-    """A short file write is completed before accounting the record."""
-    m, path = _mod(), Path(tmp) / "short-write.log"
-    writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
-    written = bytearray()
-
-    class ShortWriteHandle:
-        def write(self, data):
-            count = min(2, len(data))
-            written.extend(bytes(data[:count]))
-            return count
-
-        def flush(self):
-            return None
-
-        def close(self):
-            return None
-
-    with contextlib.closing(writer), _patched(writer, _fh=ShortWriteHandle()):
-        writer._append_record("abc")
-        assert bytes(written) == b"abc"
-        assert writer._active_bytes == 3
-
-
-def test_connector_log_append_rejects_zero_progress_write(tmp):
-    """A zero-byte file write fails without advancing the byte counter."""
-    m, path = _mod(), Path(tmp) / "zero-write.log"
-    writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
-
-    class ZeroWriteHandle:
-        def write(self, data):
-            return 0
-
-        def flush(self):
-            raise AssertionError("zero-progress write was flushed")
-
-        def close(self):
-            return None
-
-    with contextlib.closing(writer), _patched(writer, _fh=ZeroWriteHandle()):
-        with _refuses("zero-progress write was accepted", OSError) as failure:
-            writer._append_record("abc")
-        assert "short write" in str(failure[0])
-        assert writer._active_bytes == 0
+def test_connector_log_append_completes_short_writes_and_rejects_one_without_progress(tmp):
+    """A short write is completed before the record is counted; a zero-byte one fails, with nothing flushed or counted."""
+    m = _mod()
+    for step in (2, 0):
+        writer, written, flushed = m._ConnectorLogWriter(Path(tmp) / f"{step}.log", max_bytes=32, backup_count=1), bytearray(), []
+        handle = types.SimpleNamespace(write=lambda data, step=step, written=written: written.extend(bytes(data[:step])) or min(step, len(data)),
+                                       flush=lambda flushed=flushed: flushed.append(True), close=lambda: None)
+        with contextlib.closing(writer), _patched(writer, _fh=handle):
+            with contextlib.nullcontext() if step else _refuses("zero-progress write was accepted", OSError) as failure:
+                writer._append_record("abc")
+            assert step or "short write" in str(failure[0])
+            assert (bytes(written), writer._active_bytes, bool(flushed)) == ((b"abc", 3, True) if step else (b"", 0, False)), step
 
 
 def test_connector_log_numeric_backups_require_canonical_positive_suffixes(tmp):
@@ -536,6 +504,46 @@ for path in sys.argv[2:]:
         assert target.read_bytes() == written if written is not None else not target.exists() or not any(target.iterdir()), (active, shape)
         assert _hidden(path.parent) == [], (active, shape, _hidden(path.parent))
     assert not list(_mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT.glob("*.json"))
+
+
+def test_connector_log_journal_an_older_connector_left_beside_such_a_slot_is_settled(tmp):
+    """That release took any name at a slot for a backup and stopped at it: a start finishes its migration, or migrates afresh if no slot was published."""
+    lines, lock_root = [b"record %04d\n" % index for index in range(6)], _mod()._ConnectorOwnership._IDENTITY_LOCK_ROOT
+    child = r'''
+W, real_unlink = mod._ConnectorLogWriter, mod._ConnectorLogWriter._unlink_if_identity
+if sys.argv[3] == "older":  # its two rules; removing a FIFO, it blocked until it was killed
+    W._numeric_backups = lambda self: {int(slot.suffix[1:]): slot for slot in self._path.parent.glob("connector.log.[1-9]")}
+    W._held_by_directory = staticmethod(lambda slot: False)
+    W._unlink_if_identity = staticmethod(lambda path, *args: os._exit(7) if str(path).endswith(".2") else real_unlink(path, *args))
+try:
+    _ = [W(sys.argv[2], max_bytes=32, backup_count=2).close() for _ in range(2)]
+except (OSError, RuntimeError):
+    os._exit(7)
+'''
+    # Two lines fit the active; of four, two were to go to .1; of six, .2 got its two before .1 failed, and the start still refuses.
+    for shape, index, count in (("directory", 1, 2), ("link", 1, 2), ("fifo", 2, 4), ("directory", 1, 4), ("directory", 1, 6)):
+        path = Path(tmp) / f"{shape}-{count}" / "connector.log"
+        slot, target = path.with_name(f"connector.log.{index}"), path.with_name("target")
+        target.mkdir(parents=True)
+        path.write_bytes(b"".join(lines[:count]))
+        try:
+            _ = os.mkfifo(slot) if shape == "fifo" else slot.symlink_to(target, target_is_directory=True) if shape == "link" else slot.mkdir()
+        except (AttributeError, OSError, NotImplementedError):
+            continue  # this platform has no such shape; the directory rows always run
+        _ = shape != "fifo" and (slot / "kept").write_bytes(b"KEPT\n")
+        _run_child(child, path, "older", code=7, timeout=60)
+        [journal] = lock_root.glob("*.migrate.json")
+        state = next(state for state in _journal_records(journal)[-1]["path_states"] if state["path"] == str(slot))
+        assert state["present"] is False and bool(_hidden(path.parent)) == (index == 1 and count > 2), (shape, count, state)
+        before, held = [p.read_bytes() for p in (journal, *path.parent.iterdir()) if p.is_file()], os.lstat(slot)
+        _run_child(child, path, "now", code=7 if count == 6 else 0, timeout=60)
+        assert os.path.samestat(held, os.lstat(slot)) and (shape == "fifo" or (slot / "kept").read_bytes() == b"KEPT\n"), (shape, count)
+        if count == 6:
+            assert [p.read_bytes() for p in (journal, *path.parent.iterdir()) if p.is_file()] == before
+            continue
+        window = [p.read_bytes() for p in reversed(_window(path)) if p.is_file()]
+        assert b"".join(window) == b"".join(lines[:count]) and all(len(data) <= 32 for data in window), (shape, count, window)
+        assert _hidden(path.parent) == [] and not list(lock_root.glob("*.json")), (shape, count, _hidden(path.parent))
 
 
 def test_connector_log_migration_keeps_backup_chronology(tmp):
@@ -1201,43 +1209,24 @@ def test_connector_log_refuses_a_slot_swapped_between_its_check_and_its_publish(
         assert list(lock_root.glob(f"*.{kind}.json")), f"{kind} journal was discarded: {victim}"
 
 
-def test_connector_log_migration_propagates_unremovable_old_backup(tmp):
-    """A numeric backup beyond the configured count cannot be hidden."""
-    m, path = _mod(), Path(tmp) / "count-change.log"
-    path.write_text("active\n", encoding="utf-8")
-    extra = path.with_name("count-change.log.3")
-    extra.write_text("old\n", encoding="utf-8")
-    original_unlink = m._ConnectorLogWriter._unlink_if_identity
+def test_connector_log_an_unremovable_old_backup_fails_the_start_or_the_rotation(tmp):
+    """Neither a backup beyond the configured count nor one a rotation drops is hidden when its removal fails."""
+    m = _mod()
+    W = m._ConnectorLogWriter
+    for index, active, limit, backups, lines in ((3, b"active\n", 32, 1, ()), (2, b"", 8, 2, ("1234567", "next"))):
+        path = Path(tmp) / f"{index}.log"
+        path.write_bytes(active)
+        (stale := path.with_name(f"{path.name}.{index}")).write_bytes(b"old\n")
 
-    def deny_extra(candidate, *args, **kwargs):
-        if candidate == extra:
-            raise PermissionError("injected backup deletion failure")
-        return original_unlink(candidate, *args, **kwargs)
-
-    with _patched(m._ConnectorLogWriter, _unlink_if_identity=staticmethod(deny_extra)):
-        with _refuses("unremovable numeric backup was silently retained", PermissionError) as failure:
-            m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
-    assert "injected backup deletion failure" in str(failure[0])
-
-
-def test_connector_log_rotation_propagates_backup_deletion_failure(tmp):
-    """Rotation does not swallow an error deleting a stale backup."""
-    m, path = _mod(), Path(tmp) / "rotate-delete.log"
-    stale = path.with_name("rotate-delete.log.2")
-    stale.write_bytes(b"stale\n")
-    writer = m._ConnectorLogWriter(path, max_bytes=8, backup_count=2)
-    original_unlink = m._ConnectorLogWriter._unlink_if_identity
-
-    def deny_stale(candidate, *args, **kwargs):
-        if candidate == stale:
-            raise PermissionError("injected rotation deletion failure")
-        return original_unlink(candidate, *args, **kwargs)
-
-    with contextlib.closing(writer), _patched(m._ConnectorLogWriter, _unlink_if_identity=staticmethod(deny_stale)):
-        with _refuses("rotation swallowed a backup deletion failure", PermissionError) as failure:
-            writer.write("1234567")
-            writer.write("next")
-    assert "injected rotation deletion failure" in str(failure[0])
+        def deny(candidate, *args, real=W._unlink_if_identity, stale=stale, **kwargs):
+            if candidate == stale:
+                raise PermissionError("injected backup deletion failure")
+            return real(candidate, *args, **kwargs)
+        writer = W(path, max_bytes=limit, backup_count=backups) if lines else None  # only the start itself fails in the first row
+        with _patched(W, _unlink_if_identity=staticmethod(deny)), _refuses(f".{index}: the deletion failure was swallowed", PermissionError) as failure:
+            with contextlib.closing(writer or W(path, max_bytes=limit, backup_count=backups)) as writer:
+                _ = [writer.write(line) for line in lines]
+        assert "injected backup deletion failure" in str(failure[0]), index
 
 
 def test_connector_log_preserves_symlink_target_and_bounded_metadata(tmp):
@@ -1602,52 +1591,29 @@ def test_connector_log_count_decrease_removes_old_backups(tmp):
     assert path.stat().st_ino == before.st_ino
 
 
-def test_connector_log_count_decrease_preserves_rebound_obsolete_backup(tmp):
-    """Count-decrease cleanup cannot unlink a replacement after observation."""
-    m, path = _mod(), Path(tmp) / "decrease-rebound.log"
-    path.write_text("active\n", encoding="utf-8")
-    obsolete = path.with_name("decrease-rebound.log.3")
-    obsolete.write_text("old\n", encoding="utf-8")
-    original_bounded = m._ConnectorLogWriter._window_is_bounded
-    swapped = []
+def test_connector_log_an_old_backup_swapped_before_its_removal_is_kept(tmp):
+    """A start with fewer backups, a migration and a rotation each keep a file put at a slot after they observed it, and the journal of their transaction."""
+    m = _mod()
+    W, lock_root = m._ConnectorLogWriter, m._ConnectorOwnership._IDENTITY_LOCK_ROOT
+    for owner, seam, active, index, limit, backups, kind in ((W, "_window_is_bounded", b"active\n", 3, 32, 1, None), (m.os, "replace", b"active\n" * 8, 3, 10, 1, "migrate"),
+                                                             (W, "_write_migration_manifest", b"A" * 31, 2, 32, 2, "rotate")):
+        path, swapped = Path(tmp) / f"{seam}.log", threading.Event()
+        path.write_bytes(active)
+        slot = path.with_name(f"{path.name}.{index}")
+        _ = kind != "rotate" and slot.write_bytes(b"old\n")  # a rotation's is empty
 
-    def bounded_then_replace(self, backups):
-        result = original_bounded(self, backups)
-        if not swapped:
-            swapped.append(True)
-            _rebind(obsolete, b"FOREIGN-COUNT-DECREASE")
-        return result
-
-    with _patched(m._ConnectorLogWriter, _window_is_bounded=bounded_then_replace):
-        with _refuses("rebound obsolete backup was silently removed"):
-            m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
-    assert swapped
-    assert obsolete.read_bytes() == b"FOREIGN-COUNT-DECREASE"
-
-
-def test_connector_log_migration_preserves_rebound_source_and_journal(tmp):
-    """Migration source cleanup retains a pathname replaced after staging."""
-    m, path = _mod(), Path(tmp) / "migration-source-rebound.log"
-    path.write_bytes(b"active\n" * 8)
-    obsolete = path.with_name("migration-source-rebound.log.3")
-    obsolete.write_bytes(b"old\n")
-    lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    original_replace = m.os.replace
-    swapped = []
-
-    def replace_then_swap(source, destination):
-        result = original_replace(source, destination)
-        if not swapped:
-            swapped.append(True)
-            _rebind(obsolete, b"FOREIGN-MIGRATION-SOURCE")
-        return result
-
-    with _patched(m.os, replace=replace_then_swap):
-        with _refuses("rebound migration source was silently removed"):
-            m._ConnectorLogWriter(path, max_bytes=10, backup_count=1)
-    assert swapped
-    assert obsolete.read_bytes() == b"FOREIGN-MIGRATION-SOURCE"
-    assert list(lock_root.glob("*.migrate.json")), "migration journal was discarded"
+        def then_swap(*args, real=getattr(owner, seam), rotates=kind == "rotate", slot=slot, swapped=swapped, **kwargs):  # once; a rotation's, after its journal names the slots
+            result = real(*args, **kwargs)
+            if not swapped.is_set() and (not rotates or kwargs.get("kind") == "rotate" and args[1].get("state") == "prepared"):
+                swapped.set()
+                _rebind(slot, b"FOREIGN\n")
+            return result
+        with _patched(owner, **{seam: then_swap}), _refuses(f"{seam}: a rebound slot was silently removed"):
+            with contextlib.closing(W(path, max_bytes=limit, backup_count=backups)) as writer:
+                writer.write("x")
+        assert swapped.is_set(), seam
+        assert slot.read_bytes() == b"FOREIGN\n", seam
+        assert kind is None or list(lock_root.glob(f"*.{kind}.json")), f"{kind} journal was discarded"
 
 
 def test_connector_log_journal_hardlink_swap_never_writes_external_inode(tmp):
@@ -1672,31 +1638,6 @@ def test_connector_log_journal_hardlink_swap_never_writes_external_inode(tmp):
 
     assert swapped
     assert external.read_bytes() == b"EXTERNAL-JOURNAL-KEEP\n"
-
-
-def test_connector_log_rotation_preserves_rebound_sparse_destination(tmp):
-    """Sparse rotation deletion retains a replacement at an absent slot."""
-    m, path = _mod(), Path(tmp) / "sparse-rebound.log"
-    path.write_bytes(b"A" * 31)
-    obsolete = path.with_name("sparse-rebound.log.2")
-    lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
-    original_manifest = m._ConnectorLogWriter._write_migration_manifest
-    swapped = []
-
-    def manifest_then_swap(self, manifest, kind="migrate", **kwargs):
-        result = original_manifest(self, manifest, kind=kind, **kwargs)
-        if kind == "rotate" and manifest.get("state") == "prepared" and not swapped:
-            swapped.append(True)
-            _rebind(obsolete, b"FOREIGN-SPARSE-DESTINATION")
-        return result
-
-    with _patched(m._ConnectorLogWriter, _write_migration_manifest=manifest_then_swap):
-        writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=2)
-        with contextlib.closing(writer), _refuses("rebound sparse destination was silently removed"):
-            writer.write("x")
-    assert swapped
-    assert obsolete.read_bytes() == b"FOREIGN-SPARSE-DESTINATION"
-    assert list(lock_root.glob("*.rotate.json")), "rotation journal was discarded"
 
 
 def test_connector_log_failed_staging_key_cleanup_preserves_rebound_path(tmp):
