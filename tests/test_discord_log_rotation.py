@@ -3615,19 +3615,54 @@ def test_connector_log_named_path_survives_a_kill_at_every_change_to_a_file(tmp,
 
 
 def test_connector_log_start_finishes_only_its_own_cut_short_removals(tmp):
-    """A file at such a name with another identity, a directory, and a file no transaction names stay."""
-    _restart(path := Path(tmp) / "c.log", 32, 1)
-    root, claim, left = Path(os.environ[LOCK_ROOT_ENV]), ".connector-staging.key.create.claim", []
-    for name, directory, off in ((claim, False, 0), (claim, False, 1), (claim, True, 0), (".connector-staging.key", False, 0)):
-        made = root / "made"
-        if directory:
-            made.mkdir()
-        else:
-            made.write_bytes(b"KEPT")
-        info = os.lstat(made)
-        left.append(made.rename(root / f".{name}.unlink-{info.st_dev + off}-{info.st_ino}.tmp"))
+    """Any transaction name is finished under its file's identity or 0.45.0's 32 hex digits; another id, a directory, and a file no transaction names stay."""
+    with contextlib.closing(_mod()._ConnectorLogWriter(path := Path(tmp) / "c.log", max_bytes=32, backup_count=1)) as writer:
+        names = [name.name for name in writer._named_transaction_paths()]
+    root, claim, uuid, left = Path(os.environ[LOCK_ROOT_ENV]), ".connector-staging.key.create.claim", "0a" * 16, {}
+    assert len(names) == 15 and claim in names
+    for name, make, ending, stays in (
+            *((name, Path.touch, uuid, False) for name in names), (claim, Path.touch, "{0.st_dev}-{0.st_ino}", False),
+            (claim, Path.touch, "1{0.st_dev}-{0.st_ino}", True), (claim, Path.mkdir, "{0.st_dev}-{0.st_ino}", True), (claim, Path.mkdir, uuid[::-1], True),
+            (claim, Path.touch, uuid + "0", True), (claim, Path.touch, uuid[1:] + "g", True), *((".connector-staging.key", Path.touch, ending, True) for ending in ("{0.st_dev}-{0.st_ino}", uuid))):
+        make(made := root / "made")
+        left[made.rename(root / f".{name}.unlink-{ending.format(os.lstat(made))}.tmp")] = stays
     _restart(path, 32, 1)
-    assert [entry.exists() for entry in left] == [False, True, True, True]
+    assert {entry: entry.exists() for entry in left} == left
+
+
+def test_connector_log_start_removes_a_creation_payload_left_without_a_proof(tmp, monkeypatch):
+    """0.45.0's recovery removed a claim but neither its payload nor its temp: a start removes them, and the journal is created, unless they may be another's."""
+    monkeypatch.setenv("DISCORD_MAILBOX_DISCORD_MB_PORTABLE_PUBLICATION", "1")
+    m, journals = _mod(), ("rotate", "migrate")
+    for kind, shape in (*itertools.product(journals, ("ours", "no temp", "another name", "another log", "torn", "not a record", "two inodes")),
+                        *itertools.product(("key",), ("ours", "no temp", "another name", "two inodes"))):
+        (case := Path(tmp) / f"{kind}-{shape}").mkdir()
+
+        def opened(case=case):
+            return contextlib.closing(m._ConnectorLogWriter(case / "c.log", max_bytes=32, backup_count=1, lock_root=case / "locks"))
+        with opened() as writer:
+            target = {"key": writer._staging_key_path(), "rotate": writer._rotation_manifest_path(), "migrate": writer._migration_manifest_path()}[kind]
+            temporary, _, payload = writer._named_publish_paths(target)
+            token = "0" * 32 if shape == "another log" else writer._identity_digest
+            record = {"version": 3, "kind": kind, "token": token, "root": str(case), "log_name": "c.log"}
+            if kind in journals:
+                writer._write_migration_manifest(record, kind=kind, create=True)
+        (os.link if kind == "key" else os.rename)(target, payload)
+        if shape in ("torn", "not a record"):
+            payload.write_bytes(payload.read_bytes()[:-9] if shape == "torn" else b"[]\n")
+        if shape == "two inodes":
+            temporary.write_bytes(payload.read_bytes())
+        elif shape != "no temp":
+            os.link(payload, temporary)
+        if shape == "another name":
+            os.link(payload, payload.with_name("another"))
+        ours = shape in ("ours", "no temp")
+        with opened() as writer:
+            assert (payload.exists(), temporary.exists()) == (not ours, not ours), (kind, shape)
+            if kind in journals:
+                with contextlib.nullcontext() if ours else _refuses(f"{kind}: {shape} was adopted", FileExistsError):
+                    writer._write_migration_manifest(record, kind=kind, create=True)
+            assert target.exists() == (ours or kind == "key"), (kind, shape)
 
 
 def _torn_first_journal_child(kind, code, max_bytes, backup_count):

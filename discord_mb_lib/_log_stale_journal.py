@@ -31,6 +31,30 @@ class _StaleJournals:
                 (root / name).with_suffix('.superseded').touch(0o600)
                 self._fsync_directory(root)
 
+    def _discard_orphaned_payload(self: Any, path: Path, kind: str | None) -> None:
+        """Drop the payload and temp 0.45.0 left of ``path``'s creation.
+
+        Both are one inode: this log's record or, with no ``kind``, the key.
+        """
+        if not os.path.lexists(f'{path.parent}/.{path.name}.create.payload'):
+            return
+        temporary, _claim, payload = self._named_publish_paths(path)
+        info = os.lstat(payload)
+        pair = (str(info.st_dev), str(info.st_ino))
+        left = [name for name in (temporary, payload) if os.path.lexists(name)]
+        names = left if kind else [*left, path]
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != len(names) or
+                any(self._owner._entry_identity(name) != pair for name in names)):
+            return
+        try:
+            if kind:
+                self._journal_manifest(payload, kind)
+        except (AttributeError, RuntimeError):
+            return
+        for name in left:
+            self._unlink_if_identity(name, pair, pair)
+        self._fsync_directory(path.parent)
+
     @staticmethod
     def _file_birth(fd: int, stat_result: os.stat_result) -> list:
         """[birth ns, inode generation], None if unknown."""

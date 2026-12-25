@@ -2586,16 +2586,18 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
     def _finish_cut_removals(directory, paths):
         """Finish each removal a kill cut between ``_unlink_if_identity``'s rename and unlink.
 
-        ``paths``, all in ``directory``, are read only if one was cut.  A listing is
-        for a start, never on an ordinary rotation.
+        Up to 0.45.0 the file got 32 random hex digits, not its identity.  ``paths``, all
+        in ``directory``, are read only if one was cut.  A listing is for a start, never
+        on an ordinary rotation.
         """
         cuts = [name for name in os.listdir(directory) if '.unlink-' in name]
-        names = [path.name for path in paths] if cuts else []
+        names = [f'.{path.name}' for path in paths] if cuts else []
         for cut in cuts:
             entry = Path(directory, cut)
             identity = '-'.join(_ConnectorOwnership._entry_identity(entry) or ())
-            if (cut in [f'.{name}.unlink-{identity}.tmp' for name in names] and
-                    entry.is_file(follow_symlinks=False)):
+            name, _, ending = cut.rpartition('.unlink-')
+            if (name in names and entry.is_file(follow_symlinks=False) and
+                    (ending == f'{identity}.tmp' or re.fullmatch(r'[0-9a-f]{32}\.tmp', ending))):
                 try:
                     entry.unlink()
                 except OSError:
@@ -3188,6 +3190,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             # a bounded orphan survives every normal open that needs no new
             # rotation or migration.
             self._recover_named_claim(journal, auth_key=self._staging_key_bytes)
+        for path, kind in (*journals, (journals[0][0].with_name(self._STAGING_KEY_NAME), None)):
+            self._discard_orphaned_payload(path, kind)
         self._settle_stale_journals(tuple(journal for journal, _kind in journals))  # before any journal's slots are locked
         for journal, kind in journals:
             records = self._lock_journal_stable_paths(journal, kind)
