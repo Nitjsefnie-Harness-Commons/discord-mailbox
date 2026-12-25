@@ -198,8 +198,9 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
              "read_extension_registry": lambda identity, flavor=None: {"path": str(ext)} if extension else {},
              "msg_cache_dir": lambda: root / "msgs", "pins_dir": lambda: root / "pins", "TOKEN_DIR": root / "tokens",
              "meta_in_dir": lambda identity: in_dir, "meta_out_dir": lambda identity: out_dir,
-             "outbox_dir": lambda identity: out_box, "write_extension_registry": lambda *args: None,
-             **({"asyncio": types.SimpleNamespace(**{**vars(asyncio), "sleep": sleep})} if instant else {})}
+             "outbox_dir": lambda identity: out_box, "write_extension_registry": lambda *args: None}
+    if instant:
+        swaps["asyncio"] = types.SimpleNamespace(**{**vars(asyncio), "sleep": sleep})
     for d in (in_dir, out_dir, out_box, root / "inbox", root / "msgs"):
         d.mkdir(parents=True, exist_ok=True)
     saved = {n: getattr(c, n) for n in swaps}

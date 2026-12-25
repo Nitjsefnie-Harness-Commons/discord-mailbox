@@ -259,6 +259,7 @@ def test_the_heartbeat_watcher_emits_and_logs_once_when_the_registry_write_fails
     assert beats[0].get("running_version") == "1.0.0", f"the heartbeat misnames the code that emitted it: {beats}"
     assert reads == ["running", "stat"], f"the heartbeat loop checks the package: {reads}"    # start-up's own two reads
     assert client.log.count("heartbeat date not persisted: NotADirectoryError") == 1
+    assert set(client.sleeps["heartbeat_watcher"]) == {300}, f"the heartbeat loop must sleep 300 s: {client.sleeps['heartbeat_watcher']}"
 
 
 # ------------------------------------------------ installed-package drift
@@ -401,7 +402,8 @@ def test_stat_signature_of_an_unreadable_root_is_unknown(tmp):
 def _run_installed(tmp, script, watcher):
     """Run `watcher` over a fake installed package 1.0.0 -> (client, the reads of that package, in order)."""
     from discord_mb_lib import connector as c
-    pkg, reads = _fake_pkg(tmp, "installed", "1.0.0"), []
+    pkg = _fake_pkg(tmp, "installed", "1.0.0")
+    reads = []
 
     def reading(name, function):
         return lambda: reads.append(name) or function(pkg)
@@ -413,11 +415,13 @@ def _run_installed(tmp, script, watcher):
 
 def test_an_install_under_a_running_connector_is_reported_once_and_restarts_nothing(tmp):
     """Replacing a live gateway connection is the owning session's decision."""
-    left, cadence = [], _mod(tmp).PACKAGE_CHECK_SECONDS
+    left = []
+    cadence = _mod(tmp).PACKAGE_CHECK_SECONDS
 
     async def script(client, reads):
         await client.passes("version_watcher")
-        assert reads.count("stat") > 2 and "hash" not in reads, f"an unchanged package was hashed: {reads}"
+        assert reads.count("stat") > 2, f"the watcher does not stat the package on every round: {reads}"
+        assert "hash" not in reads, f"an unchanged package was hashed: {reads}"
         _fake_pkg(tmp, "installed", "1.10.0")
         await client.passes("version_watcher")
         assert not left and not client.closed, f"the connector left when the install moved: {left}"
@@ -425,8 +429,10 @@ def test_an_install_under_a_running_connector_is_reported_once_and_restarts_noth
         await client.ask({"list": {"op": "extension-list"}})
     with mock.patch.multiple(os, **dict.fromkeys(("execv", "execve", "_exit"), lambda *args: left.append(args))):
         client, reads = _run_installed(tmp, script, "version_watcher")
-    assert [e for e in client.events if e["event"] == "version_changed"] == [
-        {"event": "version_changed", "identity": "gate-test", "running": "1.0.0", "installed": "1.10.0", "restart_required": True}], client.events
+    reported = [e for e in client.events if e["event"] == "version_changed"]
+    assert len(reported) == 1, f"one install must be reported once, not {len(reported)} times: {client.events}"
+    assert reported[0] == {"event": "version_changed", "identity": "gate-test", "running": "1.0.0", "installed": "1.10.0",
+                           "restart_required": True}, f"the report misdescribes the install: {reported[0]}"
     assert reads.count("running") == 1, "the running code is captured once, at startup: a later read describes the install"
     listed = client.responses["list"]
     assert listed["running_version"] == "1.0.0", f"extension-list misnames the running version: {listed}"
