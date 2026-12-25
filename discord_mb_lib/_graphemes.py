@@ -1,4 +1,4 @@
-"""UAX #29 grapheme cluster boundaries from general category and tables (Unicode 16.0 and 17.0).
+"""UAX #29 grapheme cluster boundaries from unicodedata, and tables where it has no function (Unicode 16.0 and 17.0).
 
 A pair with an unassigned code point is no boundary; the cut moves earlier.
 """
@@ -36,14 +36,16 @@ def _joins(c: str) -> bool:
 
 if sys.version_info >= (3, 15):
     _incb = unicodedata.indic_conjunct_break
-else:   # Unicode 16.0 InCB; Extend is also every other Mn and Me, and _JOINERS but three
+    _pictographic = unicodedata.extended_pictographic
+else:   # Unicode 16.0. InCB Extend is _EXTEND, and any Mn or Me that is no Linker
     _LINKERS = _cps((0x94D, 0x94D), (0x9CD, 0x9CD), (0xACD, 0xACD), (0xB4D, 0xB4D), (0xC4D, 0xC4D), (0xD4D, 0xD4D))
     _CONSONANTS = _cps((0x915, 0x939), (0x958, 0x95F), (0x978, 0x97F), (0x995, 0x9A8), (0x9AA, 0x9B0), (0x9B2, 0x9B2),
                        (0x9B6, 0x9B9), (0x9DC, 0x9DD), (0x9DF, 0x9DF), (0x9F0, 0x9F1), (0xA95, 0xAA8), (0xAAA, 0xAB0),
                        (0xAB2, 0xAB3), (0xAB5, 0xAB9), (0xAF9, 0xAF9), (0xB15, 0xB28), (0xB2A, 0xB30), (0xB32, 0xB33),
                        (0xB35, 0xB39), (0xB5C, 0xB5D), (0xB5F, 0xB5F), (0xB71, 0xB71), (0xC15, 0xC28), (0xC2A, 0xC39),
                        (0xC58, 0xC5A), (0xD15, 0xD3A))
-    _EXTEND = _JOINERS - {0x0E33, 0x0EB3, 0x200C} | _cps(   # plus the Mc ones
+    # U+0E33, U+0EB3 and U+200C are left out of the joiners: they have no InCB value. The spans are Mc.
+    _EXTEND = _JOINERS - {0x0E33, 0x0EB3, 0x200C} | _cps(
         (0x9BE, 0x9BE), (0x9D7, 0x9D7), (0xB3E, 0xB3E), (0xB57, 0xB57), (0xBBE, 0xBBE), (0xBD7, 0xBD7), (0xCC0, 0xCC0),
         (0xCC2, 0xCC2), (0xCC7, 0xCC8), (0xCCA, 0xCCB), (0xCD5, 0xCD6), (0xD3E, 0xD3E), (0xD57, 0xD57), (0xDCF, 0xDCF),
         (0xDDF, 0xDDF), (0x1715, 0x1715), (0x1734, 0x1734), (0x1B35, 0x1B35), (0x1B3B, 0x1B3B), (0x1B3D, 0x1B3D),
@@ -61,6 +63,25 @@ else:   # Unicode 16.0 InCB; Extend is also every other Mn and Me, and _JOINERS 
             return 'Consonant'
         return 'Extend' if o in _EXTEND or unicodedata.category(c) in ('Mn', 'Me') else 'None'
 
+    # Extended_Pictographic of Unicode 16.0; the spans also cover unassigned code points, refused earlier.
+    _PICTOGRAPHS = _cps(
+        (0xA9, 0xA9), (0xAE, 0xAE), (0x203C, 0x203C), (0x2049, 0x2049), (0x2122, 0x2122), (0x2139, 0x2139),
+        (0x2194, 0x2199), (0x21A9, 0x21AA), (0x231A, 0x231B), (0x2328, 0x2328), (0x2388, 0x2388), (0x23CF, 0x23CF),
+        (0x23E9, 0x23F3), (0x23F8, 0x23FA), (0x24C2, 0x24C2), (0x25AA, 0x25AB), (0x25B6, 0x25B6), (0x25C0, 0x25C0),
+        (0x25FB, 0x25FE), (0x2600, 0x2605), (0x2607, 0x2612), (0x2614, 0x2685), (0x2690, 0x2705), (0x2708, 0x2712),
+        (0x2714, 0x2714), (0x2716, 0x2716), (0x271D, 0x271D), (0x2721, 0x2721), (0x2728, 0x2728), (0x2733, 0x2734),
+        (0x2744, 0x2744), (0x2747, 0x2747), (0x274C, 0x274C), (0x274E, 0x274E), (0x2753, 0x2755), (0x2757, 0x2757),
+        (0x2763, 0x2767), (0x2795, 0x2797), (0x27A1, 0x27A1), (0x27B0, 0x27B0), (0x27BF, 0x27BF), (0x2934, 0x2935),
+        (0x2B05, 0x2B07), (0x2B1B, 0x2B1C), (0x2B50, 0x2B50), (0x2B55, 0x2B55), (0x3030, 0x3030), (0x303D, 0x303D),
+        (0x3297, 0x3297), (0x3299, 0x3299), (0x1F000, 0x1F0F5), (0x1F10D, 0x1F10F), (0x1F12F, 0x1F12F),
+        (0x1F16C, 0x1F171), (0x1F17E, 0x1F17F), (0x1F18E, 0x1F18E), (0x1F191, 0x1F19A), (0x1F1AD, 0x1F1AD),
+        (0x1F201, 0x1F202), (0x1F21A, 0x1F21A), (0x1F22F, 0x1F22F), (0x1F232, 0x1F23A), (0x1F250, 0x1F3FA),
+        (0x1F400, 0x1F53D), (0x1F546, 0x1F64F), (0x1F680, 0x1F6FC), (0x1F774, 0x1F77F), (0x1F7D5, 0x1F7F0),
+        (0x1F8B0, 0x1F8C1), (0x1F90C, 0x1F93A), (0x1F93C, 0x1F945), (0x1F947, 0x1FAF8))
+
+    def _pictographic(c: str) -> bool:
+        return ord(c) in _PICTOGRAPHS
+
 
 def _jamo(c: str) -> str:
     o = ord(c)
@@ -73,19 +94,25 @@ def _boundary(s: str, i: int) -> bool:
     a, b = s[i - 1], s[i]
     if a == '\r' and b == '\n':
         return False
-    if _joins(b) or ord(a) == 0x200D or ord(a) in _PREPEND or unicodedata.category(a) == 'Cn':
+    if _joins(b) or ord(a) in _PREPEND or unicodedata.category(a) == 'Cn':
         return False
     if (_jamo(a), _jamo(b)) in _JAMO_JOINS:
         return False
+    if _incb(b) == 'Consonant':   # GB9c: Consonant, then Extend/Linker with a Linker, joins a Consonant
+        j, linked = i - 1, False
+        while j >= 0 and (kind := _incb(s[j])) in ('Extend', 'Linker'):
+            linked = linked or kind == 'Linker'
+            j -= 1
+        if linked and j >= 0 and _incb(s[j]) == 'Consonant':
+            return False
+    if a == '\u200d' and _pictographic(b):   # GB11: pictograph, GCB Extend, ZWJ, pictograph
+        j = i - 2
+        while j >= 0 and (s[j] == '\u200c' or s[j] != '\u200d' and _incb(s[j]) in ('Extend', 'Linker')):
+            j -= 1
+        return j < 0 or not _pictographic(s[j])
     if a in _RIS and b in _RIS:
         return (i - len(s[:i].rstrip(_RIS))) % 2 == 0
-    if _incb(b) != 'Consonant':
-        return True
-    j, linked = i - 1, False   # GB9c: Consonant, then Extend/Linker with a Linker, joins a Consonant
-    while j >= 0 and (kind := _incb(s[j])) in ('Extend', 'Linker'):
-        linked = linked or kind == 'Linker'
-        j -= 1
-    return not (linked and j >= 0 and _incb(s[j]) == 'Consonant')
+    return True
 
 
 def hard_cut(text: str, start: int, limit: int) -> int:
