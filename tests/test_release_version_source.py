@@ -10,6 +10,11 @@ is pointed at the right file.
 Stdlib only, no YAML parser (the suites' locks carry none), OS-agnostic.
 """
 import ast
+import itertools
+import re
+import subprocess
+import sys
+import tomllib
 from pathlib import Path
 
 import _util
@@ -35,6 +40,15 @@ def _modules_defining_version():
     return found
 
 
+def _nested(*keys):
+    """tag.yml's lines nested under that path of mapping keys, read by indentation; blank and comment lines dropped."""
+    lines = [line for line in TAG_WORKFLOW.read_text(encoding="utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    for depth, key in enumerate(keys):
+        lines = lines[lines.index(f"{'  ' * depth}{key}:") + 1:]
+        lines = list(itertools.takewhile(lambda line, inside="  " * (depth + 1): line.startswith(inside), lines))
+    return lines
+
+
 def test_exactly_one_module_declares_the_version(_tmp):
     """Two would make "the file that holds __version__" ambiguous, and the
     workflow can only watch one of them."""
@@ -47,30 +61,26 @@ def test_exactly_one_module_declares_the_version(_tmp):
 def test_the_tag_workflow_watches_the_file_that_holds_the_version(_tmp):
     """The bump has to land on a watched path or the workflow never starts."""
     version_file = _modules_defining_version()[0]
-    text = TAG_WORKFLOW.read_text(encoding="utf-8")
-    trigger = text.split("paths:", 1)
-    assert len(trigger) == 2, "tag.yml no longer filters its push trigger"
-    trigger = trigger[1].split("workflow_dispatch:", 1)[0]
-    assert version_file in trigger, (
+    paths = [line.strip().removeprefix("- ").split(" #")[0].strip(" '\"") for line in _nested("on", "push", "paths")]
+    assert version_file in paths, (
         f"tag.yml does not watch {version_file}, so bumping __version__ "
-        f"schedules no run at all:\n{trigger}")
+        f"schedules no run at all: {paths}")
 
 
-def test_the_tag_workflow_does_not_read_the_version_off_the_bare_package(_tmp):
-    """`discord_mb_lib` defines no `__version__` — reading it there is an
-    AttributeError, and `__init__.py` cannot gain one without importing core,
-    which drags discord.py and psutil into every consumer of the package.
-
-    Read the checkout rather than importing it: an import answers for whatever
-    copy is installed on the box, which is not the tree the workflow will run
-    against, and on a runner with no install it does not answer at all.
-    """
-    assert "discord_mb_lib/__init__.py" not in _modules_defining_version(), (
-        "the package root now declares __version__; this test's premise moved "
-        "and tag.yml's read should be revisited with it")
-    text = TAG_WORKFLOW.read_text(encoding="utf-8")
-    code = "\n".join(line for line in text.splitlines()
-                     if not line.lstrip().startswith("#"))
-    assert "discord_mb_lib.__version__" not in code, (
-        "tag.yml reads __version__ from the package root, which does not "
-        "define it, so the version step fails with AttributeError")
+def test_the_tag_workflow_reads_the_version_off_the_built_distribution(_tmp):
+    """Not off `discord_mb_lib`, which defines no `__version__`: the step's own
+    command runs here against a stand-in for the installed metadata."""
+    steps = "\n".join(_nested("jobs", "version", "steps")).split("\n      - ")
+    script = [line.strip() for step in steps if "\n        id: version\n" in step
+              for line in step.partition("\n        run: |\n")[2].splitlines()]
+    assert "python3 -m pip install --quiet --no-deps --no-build-isolation ." in script, f"the step builds no distribution: {script}"
+    reads = [line for line in script if line.startswith("version=")]
+    command = re.fullmatch(r"""version="\$\(python3 -c '([^']+)'\)\"""", "\n".join(reads))
+    assert command, f"the version is not read by one python3 command: {reads}"
+    stand_in = "import importlib.metadata as m; m.version = 'built {}'.format\n"
+    ran = subprocess.run([sys.executable, "-c", stand_in + command[1]], capture_output=True, text=True, timeout=60, check=False)
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert ran.stdout.strip() == f"built {project['project']['name']}", f"{command[1]!r} does not read the built version: {ran}"
+    attr = _modules_defining_version()[0].removesuffix(".py").replace("/", ".") + ".__version__"
+    assert project["project"]["dynamic"] == ["version"] and project["tool"]["setuptools"]["dynamic"]["version"] == {"attr": attr}, (
+        f"the distribution's version does not come from {attr}")
