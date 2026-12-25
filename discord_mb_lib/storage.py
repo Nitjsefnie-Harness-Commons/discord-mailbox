@@ -2734,6 +2734,35 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 found[index] = candidate
         return found
 
+    def _sweep_interrupted_removals(self):
+        """Remove hidden copies left by an interrupted backup removal.
+
+        ``_unlink_if_identity`` renames a validated backup to
+        ``.<log>.<N>.unlink-<dev>-<ino>.tmp`` before unlinking it, so a kill
+        between the two steps leaves that name behind.  Only a regular file
+        whose entry is still the recorded inode is removed; a random-suffixed
+        name records no identity and is left alone.  A failed unlink is not
+        a start-up error.
+        """
+        hidden = re.compile(
+            rf'\.{re.escape(self._path.name)}\.[1-9][0-9]*\.unlink-'
+            r'(?P<dev>[0-9]+)-(?P<ino>[0-9]+)\.tmp')
+        for candidate in self._path.parent.iterdir():
+            match = hidden.fullmatch(candidate.name)
+            if match is None:
+                continue
+            try:
+                info = os.lstat(candidate)
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode) or (
+                    str(info.st_dev), str(info.st_ino)) != (match['dev'], match['ino']):
+                continue
+            try:
+                candidate.unlink()
+            except OSError:
+                pass
+
     @staticmethod
     def _decodes_as_utf8(path, block=64 * 1024):
         """Validate a file's UTF-8 in bounded blocks, never as one string.
@@ -3203,6 +3232,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 journal_paths, revalidate_identities=True)
         self._recover_rotation()
         self._recover_migration()
+        self._sweep_interrupted_removals()
         backups = self._numeric_backups()
         obsolete_backup_states = {
             old: self._journal_file_state(old)

@@ -2660,6 +2660,103 @@ def test_connector_log_unlink_identity_rejects_swap_after_final_validation(tmp):
     assert path.read_bytes() == b"FOREIGN-KEEP"
 
 
+def test_connector_log_count_decrease_sweeps_an_interrupted_removal(tmp):
+    """A kill between the rename and the unlink of a backup above a lowered count leaves a hidden copy; the next start removes it."""
+    case = Path(tmp) / "log"
+    case.mkdir()
+    path = case / "connector.log"
+    path.write_bytes(b"ACTIVE\n")
+    path.with_name("connector.log.1").write_bytes(b"ONE\n")
+    path.with_name("connector.log.2").write_bytes(b"TWO\n")
+    path.with_name("connector.log.3").write_bytes(b"THREE\n")
+    child = r'''
+real_rename = os.rename
+def rename_then_die(src, dst, *args, **kwargs):
+    real_rename(src, dst, *args, **kwargs)
+    if os.path.basename(str(dst)).startswith(".connector.log.2.unlink-"):
+        os._exit(7)  # killed after backup 2 was moved aside, before its unlink
+os.rename = rename_then_die
+mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1).close()
+'''
+    _run_child(child, path, code=7)
+
+    assert not path.with_name("connector.log.2").exists()
+    assert len([name for name in _hidden(case) if ".connector.log.2.unlink-" in name]) == 1, _hidden(case)
+
+    _restart(path, 32, 1)
+    _restart(path, 32, 1)
+
+    assert _hidden(case) == [], _hidden(case)
+    assert not path.with_name("connector.log.2").exists() and not path.with_name("connector.log.3").exists()
+    assert path.with_name("connector.log.1").read_bytes() == b"ONE\n"
+
+
+def _sweep_case(tmp):
+    """A connector log in its own directory: the active file and backups 1 to 3."""
+    case = Path(tmp) / "log"
+    case.mkdir()
+    path = case / "connector.log"
+    path.write_bytes(b"ACTIVE\n")
+    for n in (1, 2, 3):
+        path.with_name(f"connector.log.{n}").write_bytes(b"BACKUP\n")
+    return case, path
+
+
+def test_connector_log_sweep_keeps_a_file_whose_inode_differs(tmp):
+    """The sweep removes a hidden copy only while its entry is the inode its name records."""
+    case, path = _sweep_case(tmp)
+    wrong = path.with_name(".connector.log.2.unlink-0-0.tmp")
+    wrong.write_bytes(b"FOREIGN\n")
+    _restart(path, 32, 1)
+    assert wrong.read_bytes() == b"FOREIGN\n"
+
+
+def test_connector_log_sweep_keeps_a_symlink_named_as_a_copy(tmp):
+    """A symlink is not a regular file: the sweep leaves it and its target alone."""
+    case, path = _sweep_case(tmp)
+    target = case / "target"
+    target.write_bytes(b"TARGET\n")
+    link = path.with_name(".connector.log.2.unlink-0-0.tmp")
+    link.symlink_to(target)
+    st = os.lstat(link)
+    renamed = path.with_name(f".connector.log.2.unlink-{st.st_dev}-{st.st_ino}.tmp")
+    link.rename(renamed)
+    _restart(path, 32, 1)
+    assert renamed.is_symlink() and target.read_bytes() == b"TARGET\n"
+
+
+def test_connector_log_sweep_keeps_names_it_does_not_own(tmp):
+    """Only the deterministic unlink name is swept: a random-suffixed copy or another hidden temp is kept."""
+    case, path = _sweep_case(tmp)
+    random_name = path.with_name(f".connector.log.2.unlink-{'a' * 32}.tmp")
+    random_name.write_bytes(b"R\n")
+    other_file = path.with_name("other")
+    other_file.write_bytes(b"O\n")
+    st = os.stat(other_file)
+    other = path.with_name(f".connector.log.2.copy-{st.st_dev}-{st.st_ino}.tmp")
+    other_file.rename(other)
+    _restart(path, 32, 1)
+    assert random_name.read_bytes() == b"R\n" and other.read_bytes() == b"O\n"
+
+
+def test_connector_log_sweep_unlink_failure_does_not_block_start(tmp, monkeypatch):
+    """A leftover copy that cannot be unlinked is not a start-up failure."""
+    case, path = _sweep_case(tmp)
+    st = os.stat(path.with_name("connector.log.3"))
+    leftover = path.with_name(f".connector.log.2.unlink-{st.st_dev}-{st.st_ino}.tmp")
+    leftover.write_bytes(b"STUCK\n")
+    real_unlink = Path.unlink
+
+    def refuse(self, *args, **kwargs):
+        if self == leftover:
+            raise PermissionError(13, "refused", str(self))
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    _restart(path, 32, 1)
+    assert leftover.read_bytes() == b"STUCK\n"
+
+
 def test_connector_log_alias_recovery_refuses_rebound_live_stable_path(tmp):
     """Alias recovery cannot overwrite a path rebound to another live inode."""
     m, case = _mod(), Path(tmp)
