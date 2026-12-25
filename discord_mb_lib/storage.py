@@ -977,6 +977,11 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         _temporary, claim, _payload = cls._named_publish_paths(path)
         return claim.with_name(claim.name + '.tmp')
 
+    @classmethod
+    def _named_transaction_paths(cls, path):
+        return (*cls._named_publish_paths(path), cls._named_claim_staging_path(path),
+                cls._named_claim_proof_path(path))
+
     @staticmethod
     def _named_claim_proof_path(path):
         """Return the fixed transaction-provenance inode for one target.
@@ -1544,22 +1549,36 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                     os.fspath(claim))
             return False
 
-        if not stage_exists:
-            # A complete proof with no stage is the other half of an
-            # interrupted fixed-pair cleanup (or a crash before the stage
-            # link).  Only the exclusive single-link proof may be discarded;
-            # a rebound/extra hard link is a collision and stays intact.
-            if os.path.lexists(str(claim)) or proof_info['nlink'] != 1:
+        if stage_exists:
+            stage_identity = cls._named_claim_stage_identity(claim_stage)
+            if (stage_identity is None or
+                    stage_identity[0] != proof_info['identity']):
                 raise FileExistsError(
                     errno.EEXIST,
-                    'named create proof has no matching claim stage',
+                    'named create claim stage proof mismatch',
+                    os.fspath(claim_stage))
+            expected_links = 3 if os.path.lexists(str(claim)) else 2
+            if proof_info['nlink'] != expected_links:
+                # A third-party hard link to the proof inode would let it mutate
+                # an unrelated pathname while this transaction writes the stage.
+                # Link-count drift is therefore a collision, not ownership.
+                raise FileExistsError(
+                    errno.EEXIST,
+                    'named create proof has an unexpected link count',
                     os.fspath(proof))
+        elif os.path.lexists(str(claim)) or proof_info['nlink'] != 1:
+            raise FileExistsError(
+                errno.EEXIST,
+                'named create proof has no matching claim stage',
+                os.fspath(proof))
 
-            # A cleanup interruption can leave the canonical destination and
-            # its payload/temp hard links behind as well.  When the proof's
-            # complete claim record authenticates those exact inodes, remove
-            # the remaining transaction names in the same identity-bound
-            # cleanup.  A missing/foreign/rebound payload is never guessed at.
+        if not os.path.lexists(str(claim)):
+            # No claim yet, or a cut-short cleanup, which removes the claim
+            # first and can leave the canonical destination and its payload/temp
+            # hard links behind.  When the proof's complete claim record
+            # authenticates those exact inodes, remove the remaining names in
+            # the same identity-bound cleanup.  A missing/foreign/rebound
+            # payload is never guessed at.
             expected_size = proof_info.get('size')
             expected_digest = proof_info.get('sha256')
             payload_info = None
@@ -1646,48 +1665,24 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 proof_entry_identity=proof_info['entry_identity'])
             return False
 
-        stage_identity = cls._named_claim_stage_identity(claim_stage)
-        if (stage_identity is None or
-                stage_identity[0] != proof_info['identity']):
-            raise FileExistsError(
-                errno.EEXIST,
-                'named create claim stage proof mismatch',
-                os.fspath(claim_stage))
-        expected_links = 3 if os.path.lexists(str(claim)) else 2
-        if proof_info['nlink'] != expected_links:
-            # A third-party hard link to the proof inode would let it mutate
-            # an unrelated pathname while this transaction writes the stage.
-            # Link-count drift is therefore a collision, not ownership.
-            raise FileExistsError(
-                errno.EEXIST,
-                'named create proof has an unexpected link count',
-                os.fspath(proof))
-
         # The proof/stage hard-link relationship is the transaction proof.  A
         # malformed record on that inode is therefore our torn write and may
         # be removed; the same malformed bytes without the proof above are
         # never cleanup-authoritative.
-        record = None
-        if os.path.lexists(str(claim)):
-            stage_identity = cls._named_claim_stage_identity(claim)
-            # None where the entry vanished between the checks: no identity to
-            # match, so the comparison below fails closed rather than raising
-            # a TypeError out of the subscript.
-            claim_identity = (stage_identity[0]
-                              if stage_identity is not None else None)
-            if claim_identity != proof_info['identity']:
-                raise FileExistsError(
-                    errno.EEXIST,
-                    'named create claim collision',
-                    os.fspath(claim))
-            try:
-                record = cls._read_named_claim_record(
-                    claim, path, auth_key=auth_key)
-            except (FileExistsError, ValueError):
-                record = None
+        claim_identity = cls._named_claim_stage_identity(claim)
+        if claim_identity is None or claim_identity[0] != proof_info['identity']:
+            raise FileExistsError(
+                errno.EEXIST,
+                'named create claim collision',
+                os.fspath(claim))
+        try:
+            record = cls._read_named_claim_record(
+                claim, path, auth_key=auth_key)
+        except (FileExistsError, ValueError):
+            record = None
         if record is None:
             try:
-                staged_record = cls._read_named_claim_record(
+                cls._read_named_claim_record(
                     claim_stage, path, auth_key=auth_key)
             except (FileExistsError, ValueError):
                 cls._cleanup_named_claim(
@@ -1700,25 +1695,9 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                     proof_identity=proof_info['identity'],
                     proof_entry_identity=proof_info['entry_identity'])
                 return False
-            if os.path.lexists(str(claim)):
-                raise FileExistsError(errno.EEXIST,
-                                      'named create claim collision',
-                                      os.fspath(claim))
-            try:
-                os.link(str(claim_stage), str(claim))
-                cls._fsync_directory(Path(path).parent)
-            except FileExistsError:
-                raise
-            # There is no payload yet: this record was durable before the
-            # payload transaction began.  Remove only this proven inode and
-            # let the caller start a fresh bounded publication.
-            staged_record['proof_identity'] = proof_info['identity']
-            staged_record['proof_entry_identity'] = proof_info['entry_identity']
-            cls._cleanup_named_claim(
-                claim, staged_record, payload_path, proof=proof,
-                proof_identity=proof_info['identity'],
-                proof_entry_identity=proof_info['entry_identity'])
-            return False
+            raise FileExistsError(errno.EEXIST,
+                                  'named create claim collision',
+                                  os.fspath(claim))
 
         record['proof_identity'] = proof_info['identity']
         record['proof_entry_identity'] = proof_info['entry_identity']
@@ -2141,6 +2120,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                     f'{guard_path}')
             raise last_error
         try:
+            if not self._staging_key_authority_seeded:
+                self._finish_cut_removals(*self._named_transaction_paths(path))
             try:
                 existing = self._read_secure_staging_key(path)
             except FileNotFoundError:
@@ -2614,6 +2595,22 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 except OSError:
                     pass
 
+    @staticmethod
+    def _finish_cut_removals(*paths):
+        """Finish each removal a kill cut between ``_unlink_if_identity``'s rename and unlink.
+
+        ``paths`` share one directory, which is listed: for a start, never for a rotation.
+        """
+        names = '|'.join(re.escape(path.name) for path in paths)
+        for entry in paths[0].parent.iterdir():
+            cut = re.fullmatch(rf'\.(?:{names})\.unlink-(\d+)-(\d+)\.tmp', entry.name)
+            if (cut and _ConnectorOwnership._entry_identity(entry) == cut.groups() and
+                    entry.is_file(follow_symlinks=False)):
+                try:
+                    entry.unlink()
+                except OSError:
+                    pass  # a claim it blocks still refuses
+
     def _cleanup_preparing_temps(self, manifest, root, kind, log_name):
         """Remove only temps with durable/enveloped creation proof.
 
@@ -2627,6 +2624,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             manifest, root, kind, log_name, field='planned_temporaries')
         created = set(self._journal_temporary_paths(
             manifest, root, kind, log_name, field='created_temporaries'))
+        if planned and root.is_dir():
+            self._finish_cut_removals(*planned)
         context_by_temp = {}
         identity_by_temp = {}
         entries = manifest.get('destinations', [])
@@ -2661,8 +2660,6 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             expected_identity = recorded.get('identity')
             expected_entry_identity = recorded.get('entry_identity')
             if not temporary.is_file():
-                if not os.path.lexists(temporary):  # its removal may have been cut short
-                    self._unlink_if_identity(temporary, expected_identity, expected_entry_identity)
                 continue
             context = context_by_temp.get(temporary)
             if context is None:
@@ -3194,6 +3191,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         journal_present = False
         journals = ((self._rotation_manifest_path(), 'rotate'),
                     (self._migration_manifest_path(), 'migrate'))
+        self._finish_cut_removals(*(
+            path for journal, _kind in journals for path in self._named_transaction_paths(journal)))
         for journal, _kind in journals:
             # The journal pathname may already be published when cleanup is
             # interrupted.  Sweep its authenticated fixed proof/stage pair

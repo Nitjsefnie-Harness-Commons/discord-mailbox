@@ -9,6 +9,7 @@ are intentionally separate concerns and are covered by their existing code.
 # assertion; check=True would raise before the test could read it.
 import base64
 import os
+import re
 import stat
 import sys
 import contextlib
@@ -17,6 +18,7 @@ import hashlib
 import hmac
 import inspect
 import io
+import itertools
 import json
 import signal
 import subprocess
@@ -3362,108 +3364,6 @@ def test_connector_staging_key_raw_file_wins_over_a_disagreeing_authority(tmp):
     assert m._ConnectorLogWriter._authority_staging_key(authority) == b"S" * 32
 
 
-def _bootstrap_destination_link_child():
-    """Return a child which dies before the virgin key is ever published."""
-    return r'''
-mod.os.O_TMPFILE = None
-real_link = os.link
-def interrupt_before_destination(source, destination, *args, **kwargs):
-    if os.path.basename(str(destination)) == "connector-staging.key":
-        os._exit(int(sys.argv[4]))
-    return real_link(source, destination, *args, **kwargs)
-os.link = interrupt_before_destination
-mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1,
-                        lock_root=sys.argv[3])
-'''
-
-
-def _bootstrap_partial_payload_child():
-    """Return a child which tears the virgin key payload mid-write."""
-    return r'''
-mod.os.O_TMPFILE = None
-armed = {"value": False}
-real_publish = mod._ConnectorLogWriter._publish_named_bytes
-def publish(path, payload, mode=0o600, auth_key=None):
-    if os.path.basename(str(path)) == "connector-staging.key":
-        armed["value"] = True
-    return real_publish(path, payload, mode=mode, auth_key=auth_key)
-mod._ConnectorLogWriter._publish_named_bytes = staticmethod(publish)
-real_write = os.write
-def partial_key_payload(fd, data):
-    if armed["value"] and len(data) == mod._ConnectorLogWriter._STAGING_KEY_BYTES:
-        armed["value"] = False
-        real_write(fd, bytes(data)[:len(data) // 2])
-        os._exit(int(sys.argv[4]))
-    return real_write(fd, data)
-os.write = partial_key_payload
-mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1,
-                        lock_root=sys.argv[3])
-'''
-
-
-def _restart_bootstrap_twice(m, path, lock_root, key_path):
-    """Restart twice, returning the agreed key and each lock-root listing."""
-    keys = set()
-    listings = []
-    for _ in range(2):
-        writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
-        keys.add(writer._current_staging_key())
-        writer.close()
-        assert len(key_path.read_bytes()) == 32
-        listings.append(sorted(item.name for item in lock_root.iterdir()))
-    assert len(keys) == 1, "restarts disagreed about the durable bootstrap key"
-    return keys.pop(), listings
-
-
-def test_connector_staging_key_bootstrap_transaction_residue_recovers_twice(tmp):
-    """A virgin portable bootstrap killed before publication restarts itself."""
-    case = Path(tmp) / "bootstrap-transaction-residue"
-    case.mkdir()
-    path = case / "connector.log"
-    lock_root = case / "lock-root"
-    _run_child(_bootstrap_destination_link_child(), path, lock_root, 202, code=202)
-
-    key_path = lock_root / "connector-staging.key"
-    assert not key_path.exists(), "the destination was published before the exit"
-    proof = _mod()._ConnectorLogWriter._named_claim_proof_path(key_path)
-    stage = _mod()._ConnectorLogWriter._named_claim_staging_path(key_path)
-    assert proof.exists(), "no writer-created proof residue to recover"
-    assert stage.exists(), "no writer-created stage residue to recover"
-
-    m = _mod()
-    with _patched(m.os, O_TMPFILE=None):
-        _key, listings = _restart_bootstrap_twice(m, path, lock_root, key_path)
-    assert not proof.exists() and not stage.exists()
-    assert not list(lock_root.glob("*.create.*")), sorted(item.name for item in lock_root.glob("*.create.*"))
-    assert not list(lock_root.glob("*.create-proof"))
-    assert listings[0] == listings[1], listings
-
-
-def test_connector_staging_key_bootstrap_partial_payload_recovers_twice(tmp):
-    """A torn virgin key payload is reclaimed instead of wedging every start."""
-    case = Path(tmp) / "bootstrap-partial-payload"
-    case.mkdir()
-    path = case / "connector.log"
-    lock_root = case / "lock-root"
-    _run_child(_bootstrap_partial_payload_child(), path, lock_root, 203, code=203)
-
-    key_path = lock_root / "connector-staging.key"
-    assert not key_path.exists()
-    _temporary, _claim, payload_path = \
-        _mod()._ConnectorLogWriter._named_publish_paths(key_path)
-    torn = payload_path.read_bytes()
-    assert 0 < len(torn) < 32, torn
-
-    m = _mod()
-    with _patched(m.os, O_TMPFILE=None):
-        key, listings = _restart_bootstrap_twice(m, path, lock_root, key_path)
-    assert not payload_path.exists()
-    assert not list(lock_root.glob("*.create.*")), sorted(item.name for item in lock_root.glob("*.create.*"))
-    assert not list(lock_root.glob("*.create-proof"))
-    assert key_path.read_bytes() == key
-    assert listings[0] == listings[1], listings
-
-
 def test_connector_staging_key_bootstrap_preserves_unauthenticated_residue(tmp):
     """A durable authority never turns a foreign fixed entry into ownership."""
     m = _mod()
@@ -3615,35 +3515,6 @@ def _restarts_clean_twice(case, path, kind, lock_root, proof, stage):
         assert not list(lock_root.glob("*.create-proof")), case
 
 
-def _proof_only_claim_child():
-    return r'''
-mod.os.O_TMPFILE = None
-real_link = os.link
-def interrupt_before_stage(source, destination, *args, **kwargs):
-    if str(destination).endswith(".create.claim.tmp"):
-        os._exit(int(sys.argv[4]))
-    return real_link(source, destination, *args, **kwargs)
-os.link = interrupt_before_stage
-''' + _OPEN_BY_KIND + "open_by_kind()\n"
-
-
-def test_connector_named_claim_proof_only_restart_is_authenticated_or_fails_closed(tmp):
-    """Writer-created proof-only residue is authenticated and recovered.
-
-    The bootstrap key destination is no different from the journals: its
-    durable authenticator is minted before the first publication, so a
-    proof-only residue this writer created is reconciled by the next two
-    starts instead of wedging every one of them.
-    """
-    scenarios = (("key", 193), ("migrate", 194), ("rotate", 195))
-    for kind, code in scenarios:
-        case, path, lock_root, proof, stage = _named_claim_scenario(tmp, kind)
-        _run_child(_proof_only_claim_child(), path, kind, code, lock_root, code=code)
-        assert proof.exists(), (kind, "proof-only residue was not created")
-        assert not stage.exists(), (kind, "stage link happened unexpectedly")
-        _restarts_clean_twice(case, path, kind, lock_root, proof, stage)
-
-
 def _stage_validation_exception_child():
     return r'''
 from pathlib import Path
@@ -3692,31 +3563,79 @@ def test_connector_named_claim_stage_validation_restart_is_authenticated_or_fail
         _restarts_clean_twice(case, path, kind, lock_root, proof, stage)
 
 
-def _cleanup_interrupt_child():
-    return r'''
-from pathlib import Path
-mod.os.O_TMPFILE = None
-claim_stage = Path(sys.argv[6])
-real_unlink = mod._ConnectorLogWriter._unlink_if_identity
-def unlink_then_interrupt(candidate, *args, **kwargs):
-    result = real_unlink(candidate, *args, **kwargs)
-    if result and Path(candidate) == claim_stage:
-        os._exit(int(sys.argv[4]))
-    return result
-mod._ConnectorLogWriter._unlink_if_identity = staticmethod(
-    unlink_then_interrupt)
-''' + _OPEN_BY_KIND + "open_by_kind()\n"
+class _Killed(BaseException):
+    """Ends a simulated kill."""
 
 
-def test_connector_named_claim_cleanup_half_state_restart_is_recoverable(tmp):
-    """An exit after stage cleanup cannot leave proof-only residue blocking open."""
-    scenarios = (("key", 199), ("migrate", 200), ("rotate", 201))
-    for kind, code in scenarios:
-        case, path, lock_root, proof, stage = _named_claim_scenario(tmp, kind)
-        _run_child(_cleanup_interrupt_child(), path, kind, code, lock_root, stage, code=code)
-        assert proof.exists(), (kind, "cleanup did not leave proof residue")
-        assert not stage.exists(), (kind, "stage cleanup did not run")
-        _restarts_clean_twice(case, path, kind, lock_root, proof, stage)
+def _killed(act, at):
+    """Run `act` until its `at`th change to a file, a write being two: before it and halfway. No later change is made, so a kill's own files are left; False once `act` ended first."""
+    steps, dead = itertools.count(1), []
+
+    def step(name, real):
+        def change(*args, **kwargs):
+            if name == "open" and not args[1] & os.O_CREAT:
+                return real(*args, **kwargs)
+            for torn in (False, True)[:1 + (name == "write")]:
+                if dead or next(steps) == at:
+                    _ = torn and not dead and real(args[0], args[1][:len(args[1]) // 2])
+                    dead.append(name)
+                    raise _Killed
+            return real(*args, **kwargs)
+        return change
+    names = ("open", "link", "rename", "replace", "unlink", "write", "ftruncate")
+    with _patched(os, **{name: step(name, getattr(os, name)) for name in names}), contextlib.suppress(_Killed):
+        act()
+    return bool(dead)
+
+
+def test_connector_log_named_path_survives_a_kill_at_every_change_to_a_file(tmp, monkeypatch):
+    """Killed at each, a first start that migrates, a rotating write, and a start after one killed with its first temp unrecorded lose no line; two starts then agree, and a rotation leaves no hidden name."""
+    monkeypatch.setenv("DISCORD_MAILBOX_DISCORD_MB_PORTABLE_PUBLICATION", "1")
+    monkeypatch.setattr(os, "fsync", lambda fd: None)  # a kill loses no unsynced byte
+    m, lines, seen, unrecorded = _mod(), [f"record {n:04d}" for n in range(8)], set(), 0
+
+    def opened(case):
+        return contextlib.closing(m._ConnectorLogWriter(case / "c.log", max_bytes=32, backup_count=3, lock_root=case / "locks"))
+
+    def start(case):
+        with opened(case) as writer:
+            return writer._current_staging_key(), (case / "locks" / "connector-staging.key").read_bytes(), sorted(os.listdir(case / "locks"))
+
+    def write(case, *records):
+        with opened(case) as writer:
+            _ = [writer.write(record) for record in records]
+    for kind in ("start", "rotate", "again"):
+        for at in itertools.count(1):
+            (case := Path(tmp) / f"{kind}-{at}").mkdir()
+            (case / "c.log").write_bytes("".join(f"{line}\n" for line in lines[:4]).encode())
+            _ = kind == "rotate" and start(case), kind == "again" and _killed(lambda case=case: start(case), unrecorded)
+            died = _killed(lambda case=case, kind=kind: write(case, lines[4]) if kind == "rotate" else start(case), at)
+            seen.add(frozenset(re.sub("[0-9a-f]{32}", "J", re.sub(r"[0-9]+-[0-9]+\.tmp$", "", name)) for name in _hidden(case / "locks")) if (case / "locks").exists() else frozenset())
+            unrecorded = unrecorded or at * bool(_hidden(case))  # the first kill that leaves a temp beside the log
+            first, second = start(case), start(case)
+            assert first == second and first[0] == first[1] and len(first[0]) == 32, (kind, at, first, second)
+            write(case, *lines[5:])
+            window = [slot.read_bytes() for slot in reversed(_window(case / "c.log"))]
+            kept = lines if kind == "rotate" and not died else lines[:4] + lines[5:]
+            assert b"".join(window).decode().splitlines() == kept and len(window) == 4 and max(map(len, window)) <= 32, (kind, at, window)
+            assert not _hidden(case) and not _hidden(case / "locks") and not list((case / "locks").glob("*.json")), (kind, at, _hidden(case), _hidden(case / "locks"))
+            if not died:
+                break
+    for target in ("connector-staging.key", "J.migrate.json", "J.rotate.json"):  # a kill came before the stage's link and inside the removal of each name
+        names = [f".{target}.create{suffix}" for suffix in ("-proof", ".claim", ".claim.tmp", ".tmp", ".payload")]
+        assert {names[0]} in seen and {f".{name}.unlink-" for name in names} <= frozenset().union(*seen), (target, seen)
+
+
+def test_connector_log_start_finishes_only_its_own_cut_short_removals(tmp):
+    """A file at such a name with another identity, a directory, and a file no transaction names stay."""
+    _restart(path := Path(tmp) / "c.log", 32, 1)
+    root, claim, left = Path(os.environ[LOCK_ROOT_ENV]), ".connector-staging.key.create.claim", []
+    for name, directory, off in ((claim, False, 0), (claim, False, 1), (claim, True, 0), (".connector-staging.key", False, 0)):
+        made = root / "made"
+        _ = made.mkdir() if directory else made.write_bytes(b"KEPT")
+        left.append(made.rename(root / f".{name}.unlink-{(info := os.lstat(made)).st_dev + off}-{info.st_ino}.tmp"))
+    _restart(path, 32, 1)
+    assert [entry.exists() for entry in left] == [False, True, True, True]
 
 
 def _torn_first_journal_child(kind, code, max_bytes, backup_count):
