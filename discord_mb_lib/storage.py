@@ -2586,9 +2586,9 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
     def _finish_cut_removals(directory, paths):
         """Finish each removal a kill cut between ``_unlink_if_identity``'s rename and unlink.
 
-        Up to 0.45.0 the file got 32 random hex digits, not its identity.  ``paths``, all
-        in ``directory``, are read only if one was cut.  A listing is for a start, never
-        on an ordinary rotation.
+        32 random hex digits stand for the identity up to 0.45.0 or where its name was taken.
+        ``paths``, all in ``directory``, are read only if one was cut.  A listing is for a
+        start, never on an ordinary rotation.
         """
         cuts = [name for name in os.listdir(directory) if '.unlink-' in name]
         names = [f'.{path.name}' for path in paths] if cuts else []

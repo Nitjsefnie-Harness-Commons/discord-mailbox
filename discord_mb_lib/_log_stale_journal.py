@@ -32,14 +32,15 @@ class _StaleJournals:
                 self._fsync_directory(root)
 
     def _discard_orphaned_payload(self: Any, path: Path, kind: str | None) -> None:
-        """Drop the payload and temp 0.45.0 left of ``path``'s creation.
+        """Drop the payload and temp 0.45.0 left, once the caller recovered claim, stage and proof.
 
-        Both are one inode: this log's record or, with no ``kind``, the key.
+        Both are our record's inode or the key's.
         """
-        if not os.path.lexists(f'{path.parent}/.{path.name}.create.payload'):
+        try:
+            info = os.lstat(f'{path.parent}/.{path.name}.create.payload')
+        except OSError:
             return
         temporary, _claim, payload = self._named_publish_paths(path)
-        info = os.lstat(payload)
         pair = (str(info.st_dev), str(info.st_ino))
         left = [name for name in (temporary, payload) if os.path.lexists(name)]
         names = left if kind else [*left, path]
@@ -52,7 +53,8 @@ class _StaleJournals:
         except (AttributeError, RuntimeError):
             return
         for name in left:
-            self._unlink_if_identity(name, pair, pair)
+            if not self._unlink_if_identity(name, pair, pair):
+                break
         self._fsync_directory(path.parent)
 
     @staticmethod

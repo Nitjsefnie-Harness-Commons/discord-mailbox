@@ -3653,11 +3653,12 @@ def test_connector_log_start_finishes_only_its_own_cut_short_removals(tmp):
 
 
 def test_connector_log_start_removes_a_creation_payload_left_without_a_proof(tmp, monkeypatch):
-    """0.45.0's recovery removed a claim but neither its payload nor its temp: a start removes them, and the journal is created, unless they may be another's."""
+    """0.45.0's recovery removed a claim but neither its payload nor its temp: a start removes them, and the journal is created, unless they may be another's or the temp cannot be removed."""
     monkeypatch.setenv("DISCORD_MAILBOX_DISCORD_MB_PORTABLE_PUBLICATION", "1")
     m, journals = _mod(), ("rotate", "migrate")
-    for kind, shape in (*itertools.product(journals, ("ours", "no temp", "another name", "another log", "torn", "not a record", "two inodes")),
-                        *itertools.product(("key",), ("ours", "no temp", "another name", "two inodes"))):
+    real = m._ConnectorLogWriter._unlink_if_identity
+    for kind, shape in (*itertools.product(journals, ("ours", "no temp", "another name", "another log", "torn", "not a record", "two inodes", "temp in use")),
+                        *itertools.product(("key",), ("ours", "no temp", "another name", "two inodes", "temp in use"))):
         (case := Path(tmp) / f"{kind}-{shape}").mkdir()
 
         def opened(case=case):
@@ -3679,7 +3680,8 @@ def test_connector_log_start_removes_a_creation_payload_left_without_a_proof(tmp
         if shape == "another name":
             os.link(payload, payload.with_name("another"))
         ours = shape in ("ours", "no temp")
-        with opened() as writer:
+        in_use = _patched(m._ConnectorLogWriter, _unlink_if_identity=staticmethod(lambda name, *args, held=temporary: name != held and real(name, *args)))
+        with in_use if shape == "temp in use" else contextlib.nullcontext(), opened() as writer:
             assert (payload.exists(), temporary.exists()) == (not ours, not ours), (kind, shape)
             if kind in journals:
                 with contextlib.nullcontext() if ours else _refuses(f"{kind}: {shape} was adopted", FileExistsError):
