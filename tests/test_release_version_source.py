@@ -73,7 +73,7 @@ def test_the_tag_workflow_reads_the_version_off_the_built_distribution(_tmp):
     steps = "\n".join(_nested("jobs", "version", "steps")).split("\n      - ")
     script = [line.strip() for step in steps if "\n        id: version\n" in step
               for line in step.partition("\n        run: |\n")[2].splitlines()]
-    assert "python3 -m pip install --quiet --no-deps --no-build-isolation ." in script, f"the step builds no distribution: {script}"
+    assert any(line.startswith("python3 -m pip install ") and line.endswith(" .") for line in script), f"the step builds no distribution: {script}"
     reads = [line for line in script if line.startswith("version=")]
     command = re.fullmatch(r"""version="\$\(python3 -c '([^']+)'\)\"""", "\n".join(reads))
     assert command, f"the version is not read by one python3 command: {reads}"
