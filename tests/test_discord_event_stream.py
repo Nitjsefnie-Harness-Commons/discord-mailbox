@@ -454,14 +454,17 @@ def test_the_connector_emits_into_the_bounded_event_stream(tmp):
             await client.handlers["on_message"](client.message(msg_id, _gateway.ALICE, "hello", client.dm(1)))
     with mock.patch.object(c, "_EventStreamWriter", functools.partial(c._EventStreamWriter, max_bytes=1, retain=1)):
         client = _gateway.run(tmp, script)
-    kept = [json.loads(p.read_text(encoding="utf-8")) for p in _segments(Path(tmp) / "state")]
-    assert [e["msg_id"] for e in kept] == ["102", "103"] and kept == client.events[-2:], (kept, client.events)
+    kept = [json.loads(line) for p in _segments(Path(tmp) / "state") for line in p.read_text(encoding="utf-8").splitlines()]
+    assert [e["msg_id"] for e in kept] == ["102", "103"], f"the connector's events are not in the bounded stream: {kept}"
+    assert kept == client.events[-2:], f"the stream differs from the events on stdout: {kept}, {client.events}"
     assert not (Path(tmp) / "state" / "events.jsonl").exists(), "the unbounded event log is back"
 
 
 def test_the_leech_follows_the_stream_and_logs_a_gap_through_the_bounded_log(tmp, capsys):
     """No connector to follow; then one that prunes the segment the leech stands in and goes away."""
-    m, pidfile, log_path = _mod(), Path(tmp) / "connector.pid", Path(tmp) / "leech.log"
+    m = _mod()
+    pidfile = Path(tmp) / "connector.pid"
+    log_path = Path(tmp) / "leech.log"
 
     def prune():
         for _ in range(3):
@@ -474,12 +477,14 @@ def test_the_leech_follows_the_stream_and_logs_a_gap_through_the_bounded_log(tmp
             _LeechLogWriter=functools.partial(m._LeechLogWriter, max_bytes=1, backup_count=1)):
         with TestCase().assertRaises(SystemExit) as refused:
             m.leech_main("me")
-        assert refused.exception.code == 1 and log_path.read_text(encoding="utf-8").count("\n") == 1, "one refusal, one line"
+        assert refused.exception.code == 1, f"a leech with no connector must exit 1, not {refused.exception.code}"
+        refusal = log_path.read_text(encoding="utf-8")
+        assert refusal.count("\n") == 1, f"the refusal is not one terminated log line: {refusal!r}"
         pidfile.write_text(str(os.getpid()), encoding="utf-8")
         m.leech_main("me", claude_pid=os.getpid(), flavor="claude")
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [e.get("n") for e in events] == [None, 1], f"the leech lost the event after the gap: {events}"
     gap, last = (p.read_text(encoding="utf-8") for p in (log_path.with_name("leech.log.1"), log_path))
     assert "was pruned before it drained" in gap, f"the gap never reached the leech's bounded log: {gap}"
-    assert "leech exiting: master connector" in last, last
+    assert "leech exiting: master connector" in last, f"the leech did not log that its connector went away: {last}"
     assert all(log.endswith("\n") and log.count("\n") == 1 for log in (gap, last)), f"one line, one terminator: {gap, last}"
