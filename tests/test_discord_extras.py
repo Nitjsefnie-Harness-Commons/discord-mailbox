@@ -15,6 +15,7 @@ Stdlib only apart from discord.py itself, OS-agnostic.
 import json
 import os
 import sys
+from types import SimpleNamespace
 import asyncio
 import inspect
 
@@ -115,19 +116,15 @@ def test_body_rendered_marks_a_body_that_is_not_the_message(_tmp):
     assert "All Systems Operational" in rec["body_rendered"]
 
 
-class _Reaction:
+def _reaction(emoji, count, me):
     """Stands in for discord.Reaction: the three fields a record reads."""
-
-    def __init__(self, emoji, count, me):
-        self.emoji = emoji
-        self.count = count
-        self.me = me
+    return SimpleNamespace(emoji=emoji, count=count, me=me)
 
 
 def test_reactions_are_readable_off_the_record(_tmp):
     """Reactions have a read path, not only a write path."""
     mb, msg = _msg({"content": "hi"})
-    msg.reactions = [_Reaction("\u2705", 2, True), _Reaction("\U0001f44d", 1, False)]
+    msg.reactions = [_reaction("\u2705", 2, True), _reaction("\U0001f44d", 1, False)]
     rec = mb.attach_extras({"body": msg.content}, msg)
     assert rec["reactions"] == [
         {"emoji": "\u2705", "count": 2, "me": True},
@@ -138,7 +135,7 @@ def test_reactions_are_readable_off_the_record(_tmp):
 def test_me_distinguishes_my_receipt_from_anyone_reacting(_tmp):
     """"Did my ✅ land" and "did anyone react" are different questions."""
     mb, msg = _msg({"content": "hi"})
-    msg.reactions = [_Reaction("\u2705", 3, False)]
+    msg.reactions = [_reaction("\u2705", 3, False)]
     rec = mb.attach_extras({"body": msg.content}, msg)
     assert rec["reactions"][0]["count"] == 3
     assert rec["reactions"][0]["me"] is False, (
@@ -150,7 +147,7 @@ def test_custom_emoji_reads_back_in_the_form_the_write_verb_takes(_tmp):
     mb, msg = _msg({"content": "hi"})
     _mb, discord = _mod()
     custom = discord.PartialEmoji(name="clawd", id=1234567890)
-    msg.reactions = [_Reaction(custom, 1, True)]
+    msg.reactions = [_reaction(custom, 1, True)]
     rec = mb.attach_extras({"body": msg.content}, msg)
     assert rec["reactions"][0]["emoji"] == str(custom)
     assert ":" in rec["reactions"][0]["emoji"], rec
@@ -225,21 +222,8 @@ def test_flattener_survives_a_broken_component(_tmp):
 
 def test_poll_is_captured(_tmp):
     mb, msg = _msg({"content": ""})
-
-    class Media:
-        def __init__(self, text):
-            self.text = text
-
-    class Answer:
-        def __init__(self, text, votes):
-            self.media, self.vote_count = Media(text), votes
-
-    class Poll:
-        question = Media("ship it?")
-        answers = [Answer("yes", 3), Answer("no", 1)]
-        multiple = False
-
-    msg.poll = Poll()
+    answers = [SimpleNamespace(media=SimpleNamespace(text=text), vote_count=votes) for text, votes in (("yes", 3), ("no", 1))]
+    msg.poll = SimpleNamespace(question=SimpleNamespace(text="ship it?"), answers=answers, multiple=False)
     x = mb.message_extras(msg)
     assert x["poll"]["question"] == "ship it?"
     assert x["poll"]["answers"][0] == {"text": "yes", "votes": 3}
