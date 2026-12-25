@@ -356,7 +356,7 @@ class _RotationRecovery:
                 finally:
                     self._forget_verified_staged(temporary)
             else:
-                # A removal may be cut short.
+                # A kill may cut short the temp's removal, or an emptied slot's.
                 if temporary is not None and (not entry['v4'] or os.path.lexists(temporary)):
                     self._unlink_if_identity(temporary, *entry['staged'])
                 if observed == _ABSENT:

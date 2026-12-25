@@ -2613,7 +2613,7 @@ writer = mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=3)
 writer.write("E" * 20)
 writer.write("F" * 20)
 '''
-    for victim, kept in ((".1", "HGED"), (".2", "HGDC")):  # the second write leaves .3 without a source, or the first does
+    for victim, kept in ((".1", "HGED"), (".2", "HGDC")):  # `.3` loses its source at the second write, or at the first
         path = Path(tmp) / victim / "sparse.log"
         path.parent.mkdir()
         path.write_bytes(b"".join(letter * 20 + b"\n" for letter in (b"A", b"B", b"C", b"D")))
