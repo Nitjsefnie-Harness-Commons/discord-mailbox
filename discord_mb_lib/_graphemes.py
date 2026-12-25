@@ -2,6 +2,7 @@
 
 A pair with an unassigned code point is no boundary; the cut moves earlier.
 """
+import sys
 import unicodedata
 from itertools import chain
 
@@ -33,6 +34,34 @@ def _joins(c: str) -> bool:
     return ord(c) in _JOINERS or (ord(c) not in _APART and unicodedata.category(c) in ('Mn', 'Mc', 'Me', 'Cn'))
 
 
+if sys.version_info >= (3, 15):
+    _incb = unicodedata.indic_conjunct_break
+else:   # Unicode 16.0 InCB; Extend is also every other Mn and Me, and _JOINERS but three
+    _LINKERS = _cps((0x94D, 0x94D), (0x9CD, 0x9CD), (0xACD, 0xACD), (0xB4D, 0xB4D), (0xC4D, 0xC4D), (0xD4D, 0xD4D))
+    _CONSONANTS = _cps((0x915, 0x939), (0x958, 0x95F), (0x978, 0x97F), (0x995, 0x9A8), (0x9AA, 0x9B0), (0x9B2, 0x9B2),
+                       (0x9B6, 0x9B9), (0x9DC, 0x9DD), (0x9DF, 0x9DF), (0x9F0, 0x9F1), (0xA95, 0xAA8), (0xAAA, 0xAB0),
+                       (0xAB2, 0xAB3), (0xAB5, 0xAB9), (0xAF9, 0xAF9), (0xB15, 0xB28), (0xB2A, 0xB30), (0xB32, 0xB33),
+                       (0xB35, 0xB39), (0xB5C, 0xB5D), (0xB5F, 0xB5F), (0xB71, 0xB71), (0xC15, 0xC28), (0xC2A, 0xC39),
+                       (0xC58, 0xC5A), (0xD15, 0xD3A))
+    _EXTEND = _JOINERS - {0x0E33, 0x0EB3, 0x200C} | _cps(   # plus the Mc ones
+        (0x9BE, 0x9BE), (0x9D7, 0x9D7), (0xB3E, 0xB3E), (0xB57, 0xB57), (0xBBE, 0xBBE), (0xBD7, 0xBD7), (0xCC0, 0xCC0),
+        (0xCC2, 0xCC2), (0xCC7, 0xCC8), (0xCCA, 0xCCB), (0xCD5, 0xCD6), (0xD3E, 0xD3E), (0xD57, 0xD57), (0xDCF, 0xDCF),
+        (0xDDF, 0xDDF), (0x1715, 0x1715), (0x1734, 0x1734), (0x1B35, 0x1B35), (0x1B3B, 0x1B3B), (0x1B3D, 0x1B3D),
+        (0x1B43, 0x1B44), (0x1BAA, 0x1BAA), (0x1BF2, 0x1BF3), (0x302E, 0x302F), (0xA953, 0xA953), (0xA9C0, 0xA9C0),
+        (0x111C0, 0x111C0), (0x11235, 0x11235), (0x1133E, 0x1133E), (0x1134D, 0x1134D), (0x11357, 0x11357),
+        (0x113B8, 0x113B8), (0x113C2, 0x113C2), (0x113C5, 0x113C5), (0x113C7, 0x113C9), (0x113CF, 0x113CF),
+        (0x114B0, 0x114B0), (0x114BD, 0x114BD), (0x115AF, 0x115AF), (0x116B6, 0x116B6), (0x11930, 0x11930),
+        (0x1193D, 0x1193D), (0x11F41, 0x11F41), (0x16FF0, 0x16FF1), (0x1D165, 0x1D166), (0x1D16D, 0x1D172))
+
+    def _incb(c: str) -> str:
+        o = ord(c)
+        if o in _LINKERS:
+            return 'Linker'
+        if o in _CONSONANTS:
+            return 'Consonant'
+        return 'Extend' if o in _EXTEND or unicodedata.category(c) in ('Mn', 'Me') else 'None'
+
+
 def _jamo(c: str) -> str:
     o = ord(c)
     if 0xAC00 <= o <= 0xD7A3:
@@ -50,13 +79,13 @@ def _boundary(s: str, i: int) -> bool:
         return False
     if a in _RIS and b in _RIS:
         return (i - len(s[:i].rstrip(_RIS))) % 2 == 0
-    j = i - 1
-    if unicodedata.category(b) == 'Lo':   # GB9c: a virama joins conjuncts
-        while j >= 0 and _joins(s[j]):
-            if unicodedata.combining(s[j]) == 9 or unicodedata.category(s[j]) == 'Cn':
-                return False
-            j -= 1
-    return True
+    if _incb(b) != 'Consonant':
+        return True
+    j, linked = i - 1, False   # GB9c: Consonant, then Extend/Linker with a Linker, joins a Consonant
+    while j >= 0 and (kind := _incb(s[j])) in ('Extend', 'Linker'):
+        linked = linked or kind == 'Linker'
+        j -= 1
+    return not (linked and j >= 0 and _incb(s[j]) == 'Consonant')
 
 
 def hard_cut(text: str, start: int, limit: int) -> int:
