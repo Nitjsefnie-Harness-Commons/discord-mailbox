@@ -1,16 +1,17 @@
-"""An extension module another local user can rewrite is refused by `extension set`
-and by the startup reload; a group-writable one loads with a warning. The registry
-is written through a private temporary file into a private directory."""
+"""What another local user can rewrite is refused: an extension module by `extension set` and the
+startup reload (a group-writable one loads with a warning), a temp entry by the ownership check. The
+registry goes through a private temporary file into a private directory. A status plugin is a .py file."""
 import errno
 import os
 import sys
 import types
 from importlib.util import cache_from_source
 from pathlib import Path
+from unittest import TestCase
 
 import _gateway
 import _util
-from discord_mb_lib import _ext_trust, core
+from discord_mb_lib import _ext_trust, _temp_provenance, core
 
 ME, OTHER, FD = 1000, 1001, "descriptor"
 
@@ -160,3 +161,34 @@ def test_the_connector_refuses_an_exposed_module_at_start_and_on_set(tmp):
     assert (warned["ok"], warned.get("path"), warned.get("warning")) == (True, str(shared), warning), warned
     assert f"extension loaded: {shared} (warning: {warning})" in client.log, client.log
     assert (_loaded(relay), _loaded(exposed), _loaded(shared)) == (False, False, True)
+
+
+def test_a_temp_entry_another_user_could_control_is_not_ours(tmp, monkeypatch):
+    entry = Path(tmp) / "entry"
+    marker = entry / _temp_provenance.OWNER_MARKER
+    link = Path(tmp) / "link"
+    monkeypatch.setattr(_temp_provenance.tempfile, "tempdir", tmp)
+    _temp_provenance.ensure_owned_temp_dir(entry, "shared")
+    assert _temp_provenance.owned_temp_scope(entry) == "shared", "our own private directory is refused"
+    if _util.POSIX_MODES:   # Windows reports neither a uid nor these modes
+        link.symlink_to(entry, target_is_directory=True)
+        os.link(marker, f"{link}{_temp_provenance.OWNER_MARKER}")   # a link's marker lies beside the link
+        assert _temp_provenance.owned_temp_scope(link) is None, "a symlink is taken as ours"
+        me = os.geteuid()
+        for entry_stat, marker_stat, refused in (((0o40777, me), (0o100600, me), "a directory others can write to"),
+                                                 ((0o40700, me + 1), (0o100600, me), "another user's directory"),
+                                                 ((0o40700, me), (0o100600, me + 1), "a directory another user marked")):
+            with monkeypatch.context() as patch:
+                patch.setattr(Path, "lstat", _stats({entry: entry_stat, marker: marker_stat}))
+                assert _temp_provenance.owned_temp_scope(entry) is None, f"{refused} is taken as ours"
+    monkeypatch.setattr(_temp_provenance.tempfile, "tempdir", _util.SCRIPTS)
+    assert _temp_provenance.owned_temp_scope(entry) is None, "an entry outside the temp root is taken as ours"
+
+
+def test_a_status_plugin_not_named_py_is_refused_and_the_installed_one_kept(tmp, monkeypatch):
+    monkeypatch.setattr(core, "state_dir", lambda identity: Path(tmp))
+    core.install_status_plugin("bob", __file__)
+    with TestCase().assertRaisesRegex(ValueError, "must be a .py file", msg="a plugin not named .py is installed"):
+        core.install_status_plugin("bob", _util.script("README.md"))
+    slot = [path.read_bytes() for path in Path(tmp).glob("status-plugin/*")]
+    assert slot == [Path(__file__).read_bytes()], "a refused install changed the installed plugin"
