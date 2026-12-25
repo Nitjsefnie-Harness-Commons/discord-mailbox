@@ -33,11 +33,8 @@ RECYCLED = "C:\\WINDOWS\\system32\\svchost.exe -k netsvcs -p -s WpnService"
 
 
 def _mod():
-    """discord_mb with pid_cmdline stubbable, or None when discord.py is absent."""
-    try:
-        return _util.load(MB, "mb_connector_lock")
-    except ImportError:
-        return None                      # no discord.py on this host
+    """discord_mb with pid_cmdline stubbable."""
+    return _util.load(MB, "mb_connector_lock")
 
 
 def _verdict(m, cmdline, identity):
@@ -45,21 +42,10 @@ def _verdict(m, cmdline, identity):
     return m.is_connector_process(4242, identity)
 
 
-def _claim_module():
-    """The connector's ownership claim, or None when discord.py is absent."""
-    sys.path.insert(0, _util.SCRIPTS)
-    try:
-        from discord_mb_lib import connector
-    except ImportError:
-        return None
-    return connector
-
-
 def test_only_lock_contention_reads_as_already_running(tmp):
     """A lock file that cannot be opened is not another connector."""
-    c = _claim_module()
-    if c is None:
-        return
+    sys.path.insert(0, _util.SCRIPTS)
+    from discord_mb_lib import connector as c
     pidfile = Path(tmp) / "connector.pid"
     held = c._ConnectorOwnership(pidfile)
     try:
@@ -105,8 +91,6 @@ def test_only_lock_contention_reads_as_already_running(tmp):
 def test_only_a_held_log_reads_as_already_owned(tmp):
     """Start-up names each refusal of the log by its cause, a lock call refused with no holder included; each refused start frees the identity."""
     m = _mod()
-    if m is None:
-        return
     root = Path(tmp).resolve()   # the log's sidecar is named by its resolved path
     for d in ("state", "nolck", "open", "open-locks", "absent", "file", "held", "entry/.connector.log.lock"):
         (root / d).mkdir(parents=True)
@@ -133,23 +117,17 @@ def test_only_a_held_log_reads_as_already_owned(tmp):
 def test_recycled_pid_is_not_a_connector(tmp):
     """The PID now belongs to an unrelated service."""
     m = _mod()
-    if m is None:
-        return
     assert _verdict(m, RECYCLED, "agent_dev_kimi") is False
 
 
 def test_own_connector_is_recognised(tmp):
     """The lock must still hold against a genuinely running connector."""
     m = _mod()
-    if m is None:
-        return
     assert _verdict(m, CONNECTOR, "agent_dev_kimi") is True
 
 
 def test_another_identitys_connector_does_not_hold_this_lock(tmp):
     m = _mod()
-    if m is None:
-        return
     assert _verdict(m, OTHER_IDENTITY, "agent_dev_kimi") is False
 
 
@@ -159,8 +137,6 @@ def test_identity_match_is_a_whole_argv_token(tmp):
     A substring test would have one identity silently holding another's lock —
     the same class of bug, one layer down."""
     m = _mod()
-    if m is None:
-        return
     assert _verdict(m, CONNECTOR, "agent_dev") is False
 
 
@@ -169,16 +145,12 @@ def test_unreadable_cmdline_is_unknown_not_stale(tmp):
 
     A wrong "stale" verdict starts a second connector on the same identity."""
     m = _mod()
-    if m is None:
-        return
     assert _verdict(m, None, "agent_dev_kimi") is None
 
 
 def test_pid_cmdline_reads_this_process(tmp):
     """The reader works on a real PID on this platform — not just the stub."""
     m = _mod()
-    if m is None:
-        return
     cmd = m.pid_cmdline(os.getpid())
     if cmd is None:
         return                           # unreadable here; unknown is a valid answer
@@ -188,8 +160,6 @@ def test_pid_cmdline_reads_this_process(tmp):
 def test_explicit_flavor_selects_behavior_with_shared_token(tmp):
     """Flavor selects connector behavior, while every harness shares auth."""
     m = _mod()
-    if m is None:
-        return
     shared = Path(tmp) / "discord"
     shared.mkdir()
     (shared / "worker.token").write_text("shared-token")
@@ -208,8 +178,6 @@ def test_parent_walk_parses_ppid_after_final_comm_paren(tmp):
     """Linux stat comm may contain spaces and parentheses. The PPID is field
     four after the *final* ')' delimiter, not split token 3."""
     m = _mod()
-    if m is None:
-        return
 
     files = {"/proc/100/cmdline": b"python3\0worker.py\0", "/proc/100/stat": "100 (worker (pool)) S 200 0 0 0\n", "/proc/200/cmdline": b"node\0/opt/apps/kimi-code/dist/main.mjs\0"}
 
@@ -266,3 +234,27 @@ def test_connector_lock_needs_no_writable_home(tmp):
     assert refused.returncode != 0 and "cannot establish connector lock root" in refused.stderr, refused.stderr
     placed = _child(code, home, log, DISCORD_MAILBOX_LOCK_ROOT=str(Path(tmp) / "locks"))
     assert placed.returncode == 0, placed.stderr
+
+
+def test_a_facade_reload_keeps_the_start_up_refusals(tmp):
+    """A held log and a refused lock root end the start with their message after one reload, after a second, and after one that visits each subclass before its base."""
+    root = Path(tmp).resolve()
+    code = ("import importlib, pathlib, discord_mb as m\n"
+            "sys.modules['discord'] = object()\n"
+            "log, *roots = map(pathlib.Path, sys.argv[2:])\n"
+            "for n in range(3):\n"
+            "    if n == 2:\n"
+            "        m._compatibility_class_globals = dict(reversed(m._compatibility_class_globals.items()))\n"
+            "    importlib.reload(m)\n"
+            "    held = m._ConnectorLogWriter(log)\n"
+            "    for root in roots:\n"
+            "        m._ConnectorOwnership._IDENTITY_LOCK_ROOT = root\n"
+            "        try:\n"
+            "            m.connector_main('agent', token='unused', log_path=log, flavor='claude')\n"
+            "        except SystemExit as exc:\n"
+            "            print('exit', exc.code, file=sys.stderr)\n"
+            "    held.close()")
+    run = _child(code, root / "home", root / "connector.log", root / "locks", root / "missing" / "locks", DISCORD_MAILBOX_LOCK_ROOT=str(root / "locks"))
+    want = ["Connector log for agent is already owned (", "exit 1", "Connector log for agent cannot use its lock root (", "exit 1"] * 3
+    lines = run.stderr.splitlines()
+    assert run.returncode == 0 and len(lines) == len(want) and all(map(str.startswith, lines, want)), run.stderr

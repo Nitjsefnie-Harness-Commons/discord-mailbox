@@ -395,33 +395,31 @@ def _clone_declaration_value(value):
 if _compat_builtins.isinstance(
         _previous_compatibility_class_globals, _compat_builtins.dict):
     try:
-        for _old_class, _baseline in (
-                _previous_compatibility_class_globals.items()):
+        _new_classes = {}
+        _class_queue = _compat_builtins.list(
+            _previous_compatibility_class_globals.items())
+        for _old_class, _baseline in _class_queue:
             if not _compat_inspect.isclass(_old_class):
                 continue
-            _class_spec = (
-                _previous_compatibility_class_specs.get(_old_class)
-                if _compat_builtins.isinstance(
-                    _previous_compatibility_class_specs,
-                    _compat_builtins.dict)
-                else None)
-            if _class_spec is None:
-                _class_spec = (
-                    _old_class.__name__, _old_class.__qualname__, __name__,
-                    _old_class.__bases__)
-            _new_name, _new_qualname, _new_module, _new_bases = _class_spec
-            _new_namespace = {}
-            _slot_names = _compat_builtins.set(
-                _baseline.get('__slots__', ()))
-            if _compat_builtins.isinstance(
-                    _baseline.get('__slots__'), _compat_builtins.str):
-                _slot_names = {_baseline['__slots__']}
-            for _namespace_name, _namespace_value in _baseline.items():
-                if (_namespace_name in ('__dict__', '__weakref__')
-                        or _namespace_name in _slot_names):
-                    continue
-                _new_namespace[_namespace_name] = (
-                    _clone_declaration_value(_namespace_value))
+            _new_name, _new_qualname, _new_module, _new_bases = (
+                _previous_compatibility_class_specs or {}).get(
+                    _old_class, (_old_class.__name__, _old_class.__qualname__,
+                                 __name__, _old_class.__bases__))
+            # The ledger is in export-name order, which promises no base first.
+            if _compat_builtins.any(
+                    base in _previous_compatibility_class_globals
+                    and base not in _new_classes for base in _new_bases):
+                _class_queue.append((_old_class, _baseline))
+                continue
+            _new_bases = _compat_builtins.tuple(
+                _new_classes.get(base, base) for base in _new_bases)
+            _slot_names = _baseline.get('__slots__', ())
+            if _compat_builtins.isinstance(_slot_names, _compat_builtins.str):
+                _slot_names = (_slot_names,)
+            _new_namespace = {
+                name: _clone_declaration_value(value)
+                for name, value in _baseline.items()
+                if name not in ('__dict__', '__weakref__', *_slot_names)}
             _new_namespace['__module__'] = _new_module
             _new_namespace['__qualname__'] = _new_qualname
             if _new_qualname == '_ConnectorOwnership':
@@ -440,8 +438,10 @@ if _compat_builtins.isinstance(
                     _prebuild_implementation_values.setdefault(
                         (_module, _name), (True, _old_class))
                     _compat_builtins.setattr(_module, _name, _new_class)
+            _new_classes[_old_class] = _new_class
             _build_compatibility_class_globals[_new_class] = _baseline
-            _build_compatibility_class_specs[_new_class] = _class_spec
+            _build_compatibility_class_specs[_new_class] = (
+                _new_name, _new_qualname, _new_module, _new_bases)
     except _compat_builtins.BaseException:
         _abort_facade_build()
         raise
@@ -1214,13 +1214,13 @@ _facade_reload_active = False
 _facade_mutation_versions.clear()
 _facade_mutation_depths.clear()
 for _compat_helper_name in (
-        '_baseline', '_class_namespace', '_class_spec', '_class_value',
+        '_baseline', '_class_namespace', '_class_queue', '_class_value',
         '_namespace_name', '_namespace_value', '_new_bases', '_new_class',
-        '_new_module', '_new_name', '_new_namespace', '_new_qualname',
-        '_old_class', '_slot_names', '_extension_code', '_extension_dirs',
-        '_extension_flavor', '_extension_lines', '_extension_resolver',
-        '_rebound_extension_dirs', '_facade_declaration_values',
-        'instrumentable', 'replacements'):
+        '_new_classes', '_new_module', '_new_name', '_new_namespace',
+        '_new_qualname', '_old_class', '_slot_names', '_extension_code',
+        '_extension_dirs', '_extension_flavor', '_extension_lines',
+        '_extension_resolver', '_rebound_extension_dirs',
+        '_facade_declaration_values', 'instrumentable', 'replacements'):
     _facade_globals.pop(_compat_helper_name, None)
 _facade_globals.pop('_compat_helper_name', None)
 _release_reload_lock()
