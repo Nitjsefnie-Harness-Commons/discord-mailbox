@@ -82,5 +82,6 @@ def test_the_tag_workflow_reads_the_version_off_the_built_distribution(_tmp):
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert ran.stdout.strip() == f"built {project['project']['name']}", f"{command[1]!r} does not read the built version: {ran}"
     attr = _modules_defining_version()[0].removesuffix(".py").replace("/", ".") + ".__version__"
-    assert project["project"]["dynamic"] == ["version"] and project["tool"]["setuptools"]["dynamic"]["version"] == {"attr": attr}, (
-        f"the distribution's version does not come from {attr}")
+    assert project["project"]["dynamic"] == ["version"], "pyproject.toml does not leave the version to setuptools"
+    source = project["tool"]["setuptools"]["dynamic"]["version"]
+    assert source == {"attr": attr}, f"the distribution's version comes from {source}, not from {attr}"

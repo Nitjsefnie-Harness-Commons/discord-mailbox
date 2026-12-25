@@ -7,8 +7,10 @@ survives a connector restart and a reboot.
 # pylint: disable=attribute-defined-outside-init, no-member
 # _FakeClient stands in for discord.py's client, whose event handlers
 # are attached by decorator at registration time rather than declared.
+import asyncio
 import os
 import sys
+import types
 from pathlib import Path
 from unittest import mock
 
@@ -147,8 +149,8 @@ def test_module_raising_at_import_does_not_leak_into_sys_modules(tmp):
 
 # ----------------------------------------------------------------- context
 
-def _ctx(m, tmp, emit=None, log=None):
-    return m._ExtensionContext(client=None, identity="bob", flavor="claude", log=log or (lambda s: None), emit=emit or (lambda o: None))
+def _ctx(m, tmp, emit=None, log=None, client=None, **fields):
+    return m._ExtensionContext(client=client, identity="bob", flavor="claude", log=log or (lambda s: None), emit=emit or (lambda o: None), **fields)
 
 
 def test_context_store_persists_through_registry(tmp):
@@ -437,8 +439,9 @@ def test_an_install_under_a_running_connector_is_reported_once_and_restarts_noth
     listed = client.responses["list"]
     assert listed["running_version"] == "1.0.0", f"extension-list misnames the running version: {listed}"
     assert listed["installed_version"] == "1.10.0", f"extension-list misnames the installed version: {listed}"
-    assert set(client.sleeps["version_watcher"]) == {cadence} and cadence <= 30, (
-        f"the install watch must run well under the heartbeat's 300 s: {client.sleeps['version_watcher']}")
+    slept = client.sleeps["version_watcher"]
+    assert set(slept) == {cadence}, f"the install watch must sleep PACKAGE_CHECK_SECONDS ({cadence}): {slept}"
+    assert cadence <= 30, f"PACKAGE_CHECK_SECONDS must stay well under the heartbeat's 300 s: {cadence}"
 
 
 # ------------------------------------------------------ ctx.on subscription
@@ -450,7 +453,6 @@ class _FakeClient:
 
 
 def _run(coro):
-    import asyncio
     return asyncio.run(coro)
 
 
@@ -528,8 +530,7 @@ def test_reloading_an_extension_does_not_stack_handlers(tmp):
     listeners, installed, calls = {}, set(), []
 
     def ctx_for(gen):
-        c = m._ExtensionContext(client=client, identity="bob", flavor="claude",
-                                log=lambda s: None, emit=lambda o: None, listeners=listeners, installed=installed)
+        c = _ctx(m, tmp, client=client, listeners=listeners, installed=installed)
 
         async def handler(p):
             calls.append(gen)
@@ -562,8 +563,7 @@ def test_reload_keeps_the_connectors_own_handler(tmp):
     for gen in ("gen1", "gen2"):
         for handlers in listeners.values():
             handlers.clear()
-        c = m._ExtensionContext(client=client, identity="bob", flavor="claude",
-                                log=lambda s: None, emit=lambda o: None, listeners=listeners, installed=installed)
+        c = _ctx(m, tmp, client=client, listeners=listeners, installed=installed)
 
         async def handler(msg, gen=gen):
             calls.append(gen)
@@ -577,14 +577,12 @@ def test_reload_keeps_the_connectors_own_handler(tmp):
 # --------------------------------------------------------- spawned tasks
 
 def test_spawn_tracks_the_task(tmp):
-    import asyncio
-    import types
     m = _mod(tmp)
 
     async def body():
         tasks = []
         client = types.SimpleNamespace(loop=asyncio.get_running_loop())
-        ctx = m._ExtensionContext(client=client, identity="bob", flavor="claude", log=lambda s: None, emit=lambda o: None, tasks=tasks)
+        ctx = _ctx(m, tmp, client=client, tasks=tasks)
 
         async def forever():
             await asyncio.sleep(3600)
@@ -598,14 +596,12 @@ def test_spawn_tracks_the_task(tmp):
 
 def test_reload_cancels_the_previous_generations_tasks(tmp):
     """Otherwise every reload leaves another poll loop running."""
-    import asyncio
-    import types
     m = _mod(tmp)
 
     async def body():
         tasks = []
         client = types.SimpleNamespace(loop=asyncio.get_running_loop())
-        ctx = m._ExtensionContext(client=client, identity="bob", flavor="claude", log=lambda s: None, emit=lambda o: None, tasks=tasks)
+        ctx = _ctx(m, tmp, client=client, tasks=tasks)
         ticks = []
 
         async def loop_body():
@@ -646,26 +642,15 @@ def test_deliver_hands_a_relayed_message_to_the_inbox_pipeline(tmp):
         delivered.append((msg, source))
         return Path(tmp) / "inbox" / f"{msg}.json"
 
-    ctx = m._ExtensionContext(client=None, identity="bob", flavor="claude",
-                              log=lambda s: None, emit=lambda o: None, deliver=fake_write_inbox)
-
-    async def body():
-        return await ctx.deliver("msg-42")
-
-    path = _run(body())
+    path = _run(_ctx(m, tmp, deliver=fake_write_inbox).deliver("msg-42"))
     assert delivered == [("msg-42", "extension")], f"deliver did not reach the inbox pipeline: {delivered}"
     assert path == Path(tmp) / "inbox" / "msg-42.json", "deliver did not report where the record landed"
 
 
 def test_deliver_without_a_connector_writer_fails_loudly(tmp):
     """A context with no writer must say so, not fail as a None call."""
-    ctx = _ctx(_mod(tmp), tmp)
-
-    async def body():
-        return await ctx.deliver("msg-7")
-
     try:
-        _run(body())
+        _run(_ctx(_mod(tmp), tmp).deliver("msg-7"))
     except RuntimeError as exc:
         assert "cannot deliver messages" in str(exc), exc
     else:

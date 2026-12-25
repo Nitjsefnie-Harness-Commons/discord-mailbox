@@ -477,6 +477,8 @@ def test_a_failed_recovery_is_retried_and_then_reported(tmp):
     assert down["source"] == "/plugins/discord_status_default.py"
     # No manifest to name: the event still has to fire, just without a source.
     assert "source" not in mb.status_plugin_down_event("i", "why", 4)
+    assert len(mb.STATUS_RECOVERY_BACKOFF) >= 2, (
+        "a single retry is the behaviour this issue is about")
 
     async def script(client, install):
         slot = Path(tmp) / "state" / "status-plugin"
@@ -493,11 +495,13 @@ def test_a_failed_recovery_is_retried_and_then_reported(tmp):
     assert client.log.count("rebuilt it from") == 1, "a failed restart deletes the slot its retries need"
     assert client.presences == [{"activity": None}], f"a plugin that cannot restart leaves its presence up: {client.presences}"
     assert f"cleared stale status presence after plugin recovery failed: {why}" in client.log, "the clear line names no reason"
-    assert client.sleeps.get("_retry_status_recovery") == [30, 120, 600], f"recovery is not retried on its backoff: {client.sleeps}"
-    assert client.log.count("reconnect restart failed:\nTraceback") == 4, "a failed restart, or one of its 3 retries, logs no traceback"
-    assert f"recovery abandoned after 3 retries: {why}" in client.log, "the abandonment is not logged with its reason"
+    delays = client.sleeps.get("_retry_status_recovery")
+    assert delays == list(mb.STATUS_RECOVERY_BACKOFF), f"recovery is not retried on its backoff: {delays}"
+    attempts = len(delays) + 1
+    assert client.log.count("reconnect restart failed:\nTraceback") == attempts, "a failed restart, or one of its retries, logs no traceback"
+    assert f"recovery abandoned after {len(delays)} retries: {why}" in client.log, "the abandonment is not logged with its reason"
     down = [event for event in client.events if event["event"] == "status_plugin_down"]
-    expected = mb.status_plugin_down_event("gate-test", why, 4, {"source": str(Path(tmp) / "plugin.py")})
+    expected = mb.status_plugin_down_event("gate-test", why, attempts, {"source": str(Path(tmp) / "plugin.py")})
     assert down == [expected], f"the abandonment is not reported: {down}"
 
 

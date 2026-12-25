@@ -287,22 +287,28 @@ def _boards(tmp, usage, *names, **swaps):
     channels = [_Voice(name) for name in names]
     seen = []
 
+    def fetch_usage():
+        seen.append([channel.name for channel in channels])
+        return usage
+
     async def script(client):
         client.guild.voice_channels = channels
         await client.passes("usage_status_watcher", times=12)
     with mock.patch.multiple(c, usage_period=iter(range(100)).__next__,
                              claim_usage_slot=functools.partial(c.claim_usage_slot, root=tmp),
-                             fetch_usage=lambda: seen.append([channel.name for channel in channels]) or usage, **swaps):
+                             fetch_usage=fetch_usage, **swaps):
         _gateway.run(tmp, script, keep=("usage_status_watcher",), instant=True)
+    assert len(seen) > c.USAGE_STALE_PERIODS, f"the usage watcher stopped fetching: {seen}"
     return seen
 
 
 def test_the_provider_tuple_is_the_only_board_control_point(tmp):
     """Adding a provider to the tuple must be enough to give it a channel."""
-    usage = {"claude": READING, "acme": READING}
-    _, (claude, acme), *_ = _boards(tmp, usage, "claude status", "acme status", USAGE_PROVIDERS=("acme",))
+    usage = dict.fromkeys(("claude", "kimi", "acme"), READING)
+    outside = ["claude status", "kimi status"]
+    _, (*unmatched, acme), *_ = _boards(tmp, usage, *outside, "acme status", USAGE_PROVIDERS=("acme",))
     assert acme == "acme · 7d 🔴 68%", f"a provider in the tuple gets no board: {acme}"
-    assert claude == "claude status", f"a provider outside the tuple is matched beside it: {claude}"
+    assert unmatched == outside, f"a provider outside the tuple is matched beside it: {unmatched}"
 
 
 # --------------------------------------------------------------------------

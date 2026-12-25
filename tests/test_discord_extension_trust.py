@@ -175,12 +175,13 @@ def test_a_temp_entry_another_user_could_control_is_not_ours(tmp, monkeypatch):
         os.link(marker, f"{link}{_temp_provenance.OWNER_MARKER}")   # a link's marker lies beside the link
         assert _temp_provenance.owned_temp_scope(link) is None, "a symlink is taken as ours"
         me = os.geteuid()
-        for entry_stat, marker_stat, refused in (((0o40777, me), (0o100600, me), "a directory others can write to"),
-                                                 ((0o40700, me + 1), (0o100600, me), "another user's directory"),
-                                                 ((0o40700, me), (0o100600, me + 1), "a directory another user marked")):
+        for entry_stat, marker_stat, scope, wrong in (((0o40700, me), (0o100600, me), "shared", "the stand-in stat has our own directory refused"),
+                                                      ((0o40777, me), (0o100600, me), None, "a directory others can write to is taken as ours"),
+                                                      ((0o40700, me + 1), (0o100600, me), None, "another user's directory is taken as ours"),
+                                                      ((0o40700, me), (0o100600, me + 1), None, "a directory another user marked is taken as ours")):
             with monkeypatch.context() as patch:
                 patch.setattr(Path, "lstat", _stats({entry: entry_stat, marker: marker_stat}))
-                assert _temp_provenance.owned_temp_scope(entry) is None, f"{refused} is taken as ours"
+                assert _temp_provenance.owned_temp_scope(entry) == scope, wrong
     monkeypatch.setattr(_temp_provenance.tempfile, "tempdir", _util.SCRIPTS)
     assert _temp_provenance.owned_temp_scope(entry) is None, "an entry outside the temp root is taken as ours"
 

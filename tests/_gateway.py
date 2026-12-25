@@ -150,9 +150,13 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
 
         async def settle(self, step):
             """Await `step` and every task it starts on the client's loop."""
-            async with asyncio.TaskGroup() as group:
-                self.loop.create_task = group.create_task
-                await step
+            previous = self.loop.create_task
+            try:
+                async with asyncio.TaskGroup() as group:
+                    self.loop.create_task = group.create_task
+                    await step
+            finally:
+                self.loop.create_task = previous
 
         async def passes(self, watcher, times=2):
             """Wait until a kept `watcher` of an `instant` run has gone round `times` more, or the client closed."""
