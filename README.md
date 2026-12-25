@@ -348,9 +348,10 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
    start of each message of theirs the member gate refused stays in the
    connector log, until the limits above drop them. To remove them now, stop the connector, delete its
    `events.*.jsonl` files, its `connector.log*` files and the hidden
-   `.connector.log.*.tmp` files beside them (or its `--log` file, that file's
-   `.1` to `.3` backups and its hidden `.<name>.*.tmp` files), and what a crash
-   leaves in the [lock root](#stores-and-retention): each `<digest>.rotate.json`
+   `.connector.log.*.tmp` and `..connector.log.*.tmp` files beside them (or its
+   `--log` file, that file's `.1` to `.3` backups and its hidden `.<name>.*.tmp`
+   and `..<name>.*.tmp` files), and what a crash leaves in the
+   [lock root](#stores-and-retention): each `<digest>.rotate.json`
    or `<digest>.migrate.json` journal whose first line names that log in `root`
    and `log_name`, with every file beside it named `<digest>.rotate.*` or
    `<digest>.migrate.*`, such as the `.swap` record of the log's newest lines
@@ -383,8 +384,8 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
    leech exits when its connector stops.
 3. On every host, for each user that ran a connector and each `<temp>` its
    connectors used, delete `<temp>/discord-mailbox/`, each `--log` file with
-   its `.1` to `.3` backups, its hidden `.<name>.*.tmp` files and the `.lock`
-   files beside them, `~/.discord-mailbox-log-locks/`
+   its `.1` to `.3` backups, its hidden `.<name>.*.tmp` and `..<name>.*.tmp`
+   files and the `.lock` files beside them, `~/.discord-mailbox-log-locks/`
    (or the directory `DISCORD_MAILBOX_LOCK_ROOT` names),
    each `~/.agent-bundle/discord/<identity>.token`,
    `~/.agent-bundle/discord/extensions/<identity>.json`, the product's keys in
