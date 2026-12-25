@@ -2677,7 +2677,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1).close()
     assert path.with_name("connector.log.1").read_bytes() == b"ONE\n"
 
 
-@pytest.mark.parametrize("name, symlink", [("unlink-0-0", False), ("unlink-{0.st_dev}-{0.st_ino}", True), ("unlink-" + "a" * 32, False), ("copy-{0.st_dev}-{0.st_ino}", False)],
+@pytest.mark.parametrize("name, symlink", [("unlink-{0.st_dev}-0", False), ("unlink-{0.st_dev}-{0.st_ino}", True), ("unlink-" + "a" * 32, False), ("copy-{0.st_dev}-{0.st_ino}", False)],
                          ids=["other-inode", "symlink", "random-suffix", "other-temp"])
 def test_connector_log_sweep_keeps_what_it_does_not_own(tmp, name, symlink):
     """Only a regular file at the deterministic unlink name and the inode that name records is swept."""
