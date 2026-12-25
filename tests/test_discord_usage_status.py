@@ -1,15 +1,15 @@
 """discord_mb.py usage-status board: pace colours, ETA, period bucket, leases.
 
 The board publishes Claude/Kimi/Codex rate-limit utilization into
-voice-channel names. Everything asserted here is a PURE function — no gateway, no network —
-so the suite is offline and safe to run anywhere. The live end of the feature
-(renaming a real channel) is exercised by running a connector, not by tests.
+voice-channel names. The suite calls the pure functions, then drives the
+connector's own usage watcher on a stand-in gateway: no network, safe anywhere.
 
 Stdlib only, OS-agnostic.
 """
 # pylint: disable=subprocess-run-check
 # Every subprocess.run below is a probe whose exit status is the
 # assertion; check=True would raise before the test could read it.
+import functools
 import json
 import os
 import time
@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import _gateway
 import _util
 
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
@@ -272,25 +273,36 @@ def test_codex_is_a_board_provider(_tmp):
     assert mb.render_usage_name("codex", block) == "codex · 5h 🟢 2% · 7d 🟢 12%"
 
 
-def test_the_provider_tuple_is_the_only_board_control_point(_tmp):
-    """Adding a provider to the tuple must be enough to give it a channel.
+class _Voice:
+    def __init__(self, name):
+        self.id = self.name = name
 
-    `usage_guild_targets` is a closure in the connector's run scope, so it
-    cannot be called without a live gateway. Pin instead that it matches by
-    iterating USAGE_PROVIDERS -- that is what makes the tuple the whole switch,
-    and a hardcoded provider there would silently strand the new entry.
-    """
-    source = (Path(_util.SCRIPTS) / "discord_mb_lib" / "connector.py").read_text(
-        encoding="utf-8")
-    body = source.split("def usage_guild_targets", 1)
-    assert len(body) == 2, "connector no longer resolves usage channels here"
-    matcher = body[1].split("return targets, claim", 1)[0]
-    assert "for p in USAGE_PROVIDERS" in matcher, (
-        "usage channels are not matched from USAGE_PROVIDERS, so adding a "
-        "provider to that tuple does not give it a board")
-    for hardcoded in ("'claude'", '"claude"', "'kimi'", '"kimi"'):
-        assert hardcoded not in matcher, (
-            f"usage channel matching hardcodes {hardcoded} beside the tuple")
+    async def edit(self, *, name, reason):
+        self.name = name
+
+
+def _boards(tmp, usage, *names, **swaps):
+    """Voice channels' names at each fetch by a connector whose every round is a new period reading `usage`."""
+    from discord_mb_lib import connector as c
+    channels = [_Voice(name) for name in names]
+    seen = []
+
+    async def script(client):
+        client.guild.voice_channels = channels
+        await client.passes("usage_status_watcher", times=12)
+    with mock.patch.multiple(c, usage_period=iter(range(100)).__next__,
+                             claim_usage_slot=functools.partial(c.claim_usage_slot, root=tmp),
+                             fetch_usage=lambda: seen.append([channel.name for channel in channels]) or usage, **swaps):
+        _gateway.run(tmp, script, keep=("usage_status_watcher",), instant=True)
+    return seen
+
+
+def test_the_provider_tuple_is_the_only_board_control_point(tmp):
+    """Adding a provider to the tuple must be enough to give it a channel."""
+    usage = {"claude": READING, "acme": READING}
+    _, (claude, acme), *_ = _boards(tmp, usage, "claude status", "acme status", USAGE_PROVIDERS=("acme",))
+    assert acme == "acme · 7d 🔴 68%", f"a provider in the tuple gets no board: {acme}"
+    assert claude == "claude status", f"a provider outside the tuple is matched beside it: {claude}"
 
 
 # --------------------------------------------------------------------------
@@ -398,29 +410,12 @@ def test_the_stale_name_carries_no_figure_and_stays_matchable(_tmp):
         assert len(name) <= 100, "Discord caps a channel name at 100 characters"
 
 
-def test_an_empty_fetch_no_longer_ends_the_pass(_tmp):
-    """`update_usage_status` is a closure in the connector's run scope and
-    cannot be called without a live gateway, so pin the shape instead.
-
-    It must not `return` when `fetch_usage` comes back empty: that early return
-    leaves every board holding its last figures. The empty read has to reach
-    the per-channel planning below it.
-    """
-    source = (Path(_util.SCRIPTS) / "discord_mb_lib" / "connector.py").read_text(
-        encoding="utf-8")
-    body = source.split("async def update_usage_status", 1)
-    assert len(body) == 2, "the connector no longer publishes the board here"
-    body = body[1].split("async def usage_status_watcher", 1)[0]
-    empty = body.split("if not data:", 1)
-    assert len(empty) == 2, "the empty-read branch is gone"
-    branch = empty[1].split("pending = []", 1)[0]
-    # Statements only: a comment saying the branch does not return is not the
-    # branch not returning, and the two must not be able to satisfy each other.
-    branch = "\n".join(line for line in branch.splitlines()
-                       if not line.lstrip().startswith("#"))
-    assert "return" not in branch, (
-        "an empty usage read still ends the pass, so every board keeps the "
-        "figures it was last given")
-    assert "usage_board_plan(" in body, (
-        "the connector does not consult usage_board_plan, so nothing decides "
-        "when a board has gone stale")
+def test_an_empty_fetch_no_longer_ends_the_pass(tmp):
+    """An empty read must reach every board's plan: ending the pass there leaves the last figures up."""
+    mb = _mb()
+    live = [LIVE, "codex · 7d 🟢 15%"]
+    seen = _boards(tmp, {}, *live)
+    fresh, stale = seen[:mb.USAGE_STALE_PERIODS], seen[mb.USAGE_STALE_PERIODS]
+    assert fresh == [live] * mb.USAGE_STALE_PERIODS, f"a board was blanked before it had gone stale: {fresh}"
+    assert stale == [mb.render_stale_usage_name(provider) for provider in ("claude", "codex")], (
+        f"an empty usage read ends the pass, so a board keeps its last figures: {stale}")
