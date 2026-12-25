@@ -2,6 +2,7 @@
 import asyncio
 import contextlib
 import io
+import itertools
 import json
 import os
 import threading
@@ -10,7 +11,7 @@ from unittest import mock
 
 import _gateway
 import _util
-from test_discord_log_rotation import LIMIT, _envelope, _filled, _hidden, _mod, _patched, _rebind, _refuses, _restart, _window, pytestmark  # pylint: disable=unused-import
+from test_discord_log_rotation import LIMIT, _envelope, _filled, _hidden, _killed, _mod, _patched, _rebind, _refuses, _restart, _window, pytestmark  # pylint: disable=unused-import
 from test_discord_log_stale_journal import _crashed, _edit_swap
 
 
@@ -355,50 +356,78 @@ def test_a_slot_swapped_after_the_rotation_journal_is_prepared_is_never_moved(tm
         assert [p.read_bytes() for p in _window(path)] == [b"z" * 25 + b"\n", before[0], before[1]], key
 
 
-def test_a_version_3_journal_left_by_the_previous_release_recovers_or_refuses(tmp):
-    """That release's journal, crashed at .1's replace, finishes; without the active's staged temp it refuses."""
-    m = _mod()
-    sha, nonce = m._ConnectorLogWriter._sha256_bytes, "7a" * 16
-    active, backup = b"A" * 20 + b"\n", b"B" * 10 + b"\n"
+def _version_3_rotation(m, path, slot, stage):
+    """The window and journal 0.41.0 leaves when killed as it publishes .2 (slot 0) or .1 (slot 1).
 
-    def ident(path):
-        return list(m._ConnectorOwnership._identity_for(path))
-    for drop, header in ((False, False), (False, True), (True, False)):
-        path = Path(tmp) / f"v3-{drop}-{header}" / "c.log"
-        path.parent.mkdir()
-        path.write_bytes(active)
-        path.with_name("c.log.1").write_bytes(backup)
-        writer, slots = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1), (path.with_name("c.log.1"), path)
-        temps = [path.with_name(f".c.log.rotate-{writer._identity_digest}-{nonce}-{i}.tmp") for i in (0, 1)]
-        # As that release left them: .1's payload with or already stripped of its envelope, the active's empty one with it.
-        writer._transaction_nonce = nonce
-        temps[0].write_bytes(_envelope(writer, "rotate", 0, slots[0], active) if header else active)
-        temps[1].write_bytes(_envelope(writer, "rotate", 1, path, b""))
-        journal, manifest = writer._rotation_manifest_path(), {
-            "version": 3, "kind": "rotate", "token": writer._identity_digest, "state": "prepared", "root": str(path.parent),
-            "log_name": "c.log", "backup_count": 1, "transaction_nonce": nonce,
-            "stable_paths": [{"path": str(p), "identity": ident(p)} for p in slots],
-            "destinations": [{"destination": str(p), "in_place": p == path, "present": True, "temporary": str(t),
-                              "size": len(data), "sha256": sha(data), "before_size": len(old), "before_sha256": sha(old),
-                              "before_identity": ident(p), "before_entry_identity": ident(p),
-                              "temporary_identity": ident(t), "temporary_entry_identity": ident(t)}
-                             for p, t, data, old in zip(slots, temps, (active, b""), (backup, active))]}
-        manifest["destinations"][0]["publish_state"] = "publishing"
-        journal.write_bytes(json.dumps(manifest).encode("utf-8"))
-        writer.close()
-        if drop:
-            temps[1].unlink()
+    `stage` makes that slot's staged bytes from its payload and from the payload in its envelope."""
+    path.parent.mkdir()
+    nonce, slots = "7a" * 16, (path.with_name("c.log.2"), path.with_name("c.log.1"), path)
+    old = (b"C" * 5 + b"\n", b"B" * 10 + b"\n", b"A" * 20 + b"\n")
+    new = (*old[1:], b"")
+    for name, data in zip(slots, old):
+        name.write_bytes(data)
+    writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=2)
+    writer._transaction_nonce = nonce
+    temps = [path.with_name(f".c.log.rotate-{writer._identity_digest}-{nonce}-{i}.tmp") for i in range(3)]
+    for i, data in enumerate(new):
+        enveloped = _envelope(writer, "rotate", i, slots[i], data)
+        temps[i].write_bytes(data if i < slot else stage(data, enveloped) if i == slot else enveloped)
+
+    def ident(name):
+        return list(m._ConnectorOwnership._identity_for(name))
+    sha = writer._sha256_bytes
+    manifest = {
+        "version": 3, "kind": "rotate", "token": writer._identity_digest, "state": "prepared", "root": str(path.parent),
+        "log_name": "c.log", "backup_count": 2, "transaction_nonce": nonce,
+        "stable_paths": [{"path": str(p), "identity": ident(p)} for p in slots],
+        "destinations": [{"destination": str(p), "in_place": p == path, "present": True, "temporary": str(t),
+                          "size": len(data), "sha256": sha(data), "before_size": len(was), "before_sha256": sha(was),
+                          "before_identity": ident(p), "before_entry_identity": ident(p),
+                          "temporary_identity": ident(t), "temporary_entry_identity": ident(t)}
+                         for p, t, data, was in zip(slots, temps, new, old)]}
+    for i in range(slot + 1):
+        manifest["destinations"][i]["publish_state"] = "publishing"
+    if slot:  # .2 is published already
+        os.replace(temps[0], slots[0])
+    (journal := writer._rotation_manifest_path()).write_bytes(json.dumps(manifest).encode("utf-8"))
+    writer.close()
+    return journal, temps
+
+
+def test_a_version_3_journal_left_by_the_previous_release_recovers_or_refuses(tmp, monkeypatch):
+    """That release's journal finishes, also with a temp torn while its envelope was stripped, and after a kill at any change the recovery makes.
+
+    Without a staged temp, or without the file a torn one was staged from, it refuses and changes nothing."""
+    monkeypatch.setattr(os, "fsync", lambda fd: None)  # a kill loses no unsynced byte
+    m, torn = _mod(), set()  # torn: the size of each temp left after a kill
+    stages = {"bare": lambda data, enveloped: data, "enveloped": lambda data, enveloped: enveloped,
+              "empty": lambda data, enveloped: b"", "start": lambda data, enveloped: data[:7]}
+    for (name, stage), slot in itertools.product(stages.items(), (0, 1)):
+        for at in itertools.count(1) if slot == 0 and name in ("enveloped", "empty") else (0,):  # 0: no kill
+            path = Path(tmp) / f"{name}-{slot}-{at}" / "c.log"
+            journal, temps = _version_3_rotation(m, path, slot, stage)
+            died = at and _killed(lambda path=path: m._ConnectorLogWriter(path, 32, 2).close(), at)
+            torn |= {(name, i, temp.stat().st_size) for i, temp in enumerate(temps[:2]) if temp.exists()}
+            with contextlib.closing(m._ConnectorLogWriter(path, 32, 2)) as restarted:
+                restarted.write("z")
+            assert [p.read_bytes() for p in _window(path)] == [b"z\n", b"A" * 20 + b"\n", b"B" * 10 + b"\n"], (name, slot, at)
+            assert not journal.exists() and _hidden(path.parent) == [], (name, slot, at, _hidden(path.parent))
+            if not died:
+                break
+    assert {("enveloped", *left) for left in ((0, 0), (0, 5), (1, 0), (1, 10))} <= torn, torn  # kills left each temp empty and half written
+    for name, slot, refusal in (("bare", 1, "c.log has no staged replacement"), ("empty", 1, "staging temp size mismatch"), ("start", 0, "staging temp size mismatch")):
+        path = Path(tmp) / f"refused-{name}-{slot}" / "c.log"
+        journal, temps = _version_3_rotation(m, path, slot, stages[name])
+        if name == "bare":
+            temps[2].unlink()
+        else:  # the file the torn temp was staged from has changed since
+            with _window(path)[1 - slot].open("ab") as source:
+                source.write(b"more\n")
         before = {p.name: p.read_bytes() for p in (journal, *path.parent.glob("*c.log*")) if p.is_file()}
-        try:
-            restarted = m._ConnectorLogWriter(path, max_bytes=32, backup_count=1)
-        except RuntimeError as exc:
-            assert drop and "c.log has no staged replacement" in str(exc), exc
-            assert {p.name: p.read_bytes() for p in (journal, *path.parent.glob("*c.log*")) if p.is_file()} == before
-        else:
-            restarted.write("z")
-            restarted.close()
-            assert not drop and [path.read_bytes(), slots[0].read_bytes()] == [b"z\n", active], drop
-            assert not journal.exists() and _hidden(path.parent) == [], _hidden(path.parent)
+        with _refuses(f"{name}, {slot}: a rotation without its bytes was finished") as caught:
+            m._ConnectorLogWriter(path, 32, 2)
+        assert refusal in str(caught[0]), (name, slot, caught)
+        assert {p.name: p.read_bytes() for p in (journal, *path.parent.glob("*c.log*")) if p.is_file()} == before, (name, slot)
 
 
 def test_a_record_appended_after_a_torn_journal_record_is_the_state_read_back(tmp):

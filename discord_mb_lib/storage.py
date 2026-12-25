@@ -2338,8 +2338,10 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             return False
 
     def _prepare_staged_for_replace(self, temporary, expected_size,
-                                    expected_digest, **context):
+                                    expected_digest, source=None, **context):
         """Strip a version 3 rotation's envelope without trusting a mutable staged pathname.
+
+        A temp a kill tore here is rewritten from ``source``, a file that holds its payload.
 
         The validation result is about one directory entry, not about a name
         that may be rebound immediately afterwards.  Open the validated inode
@@ -2350,18 +2352,16 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         pathname from being published.
         """
         temporary = Path(temporary)
-        expected_identity = self._owner._identity_for(temporary)
-        expected_entry_identity = self._owner._entry_identity(temporary)
-        if expected_identity is None or expected_entry_identity is None:
+        expected = expected_identity, expected_entry_identity = self._slot_identity(temporary)
+        if None in expected:
             raise RuntimeError(
                 f'connector log staging temp disappeared before preparation: '
                 f'{temporary}')
 
-        # Keep the existing validation seam, but never use its pathname reads
-        # as the bytes that are subsequently written.  The descriptor below
-        # is the only object allowed to supply or receive staged bytes.
+        # The size and digest prove the payload, whichever pathname supplies it.
+        # The descriptor below is the only object allowed to receive it.
         payload = self._read_staged_payload(
-            temporary, expected_size=expected_size,
+            source or temporary, expected_size=expected_size,
             expected_digest=expected_digest, **context)
         flags = (os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0) |
                  getattr(os, 'O_BINARY', 0))
@@ -2377,13 +2377,11 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 str(getattr(opened, 'st_dev', None)),
                 str(getattr(opened, 'st_ino', None)),
             )
-            if opened_identity != tuple(str(value) for value in expected_identity):
+            if opened_identity != expected_identity:
                 raise RuntimeError(
                     f'connector log staging temp inode changed before preparation: '
                     f'{temporary}')
-            current_entry_identity = self._owner._entry_identity(temporary)
-            if current_entry_identity != tuple(
-                    str(value) for value in expected_entry_identity):
+            if self._owner._entry_identity(temporary) != expected_entry_identity:
                 raise RuntimeError(
                     f'connector log staging temp entry changed before preparation: '
                     f'{temporary}')
@@ -2396,9 +2394,10 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 chunks.append(chunk)
             raw = b''.join(chunks)
             try:
-                self._read_staged_payload(
-                    temporary, expected_size=expected_size,
-                    expected_digest=expected_digest, raw=raw, **context)
+                if source is None:
+                    self._read_staged_payload(
+                        temporary, expected_size=expected_size,
+                        expected_digest=expected_digest, raw=raw, **context)
             except RuntimeError as exc:
                 raise RuntimeError(
                     f'connector log staging temp changed during preparation: '
@@ -2408,11 +2407,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             # opened inode.  If an attacker rebound the name to a hard link,
             # only the original staged fd can be changed and the operation
             # fails closed before publication.
-            current_identity = self._owner._identity_for(temporary)
-            current_entry_identity = self._owner._entry_identity(temporary)
-            if (current_identity != tuple(str(value) for value in expected_identity) or
-                    current_entry_identity != tuple(
-                        str(value) for value in expected_entry_identity)):
+            if self._slot_identity(temporary) != expected:
                 raise RuntimeError(
                     f'connector log staging temp entry changed before write: '
                     f'{temporary}')
@@ -2434,19 +2429,11 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 str(getattr(opened_after, 'st_dev', None)),
                 str(getattr(opened_after, 'st_ino', None)),
             )
-            final_identity = self._owner._identity_for(temporary)
-            final_entry_identity = self._owner._entry_identity(temporary)
-            if (after_identity != tuple(str(value) for value in expected_identity) or
-                    final_identity != tuple(str(value) for value in expected_identity) or
-                    final_entry_identity != tuple(
-                        str(value) for value in expected_entry_identity)):
+            if after_identity != expected_identity or self._slot_identity(temporary) != expected:
                 raise RuntimeError(
                     f'connector log staging temp entry changed after preparation: '
                     f'{temporary}')
-            self._VERIFIED_STAGED_REPLACEMENTS[
-                self._staged_path_key(temporary)] = (
-                    tuple(str(value) for value in expected_identity),
-                    tuple(str(value) for value in expected_entry_identity))
+            self._VERIFIED_STAGED_REPLACEMENTS[self._staged_path_key(temporary)] = expected
         finally:
             os.close(fd)
         return temporary
@@ -2476,10 +2463,10 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         """Return the bounded transaction paths recorded by a journal.
 
         A directory scan cannot prove that a similarly named file belongs to
-        this writer.  Recovery never scans the log directory; it considers
-        only the exact, root-confined names in the durable transaction intent
-        created before staging.  ``O_EXCL`` prevents a live collision from
-        being adopted by the current writer.
+        this writer.  Recovery lists the log directory only for cut-short
+        removals of the exact, root-confined names in the durable transaction
+        intent created before staging, and considers no others.  ``O_EXCL``
+        prevents a live collision from being adopted by the current writer.
         """
         raw_paths = manifest.get(field, [])
         if not isinstance(raw_paths, list):

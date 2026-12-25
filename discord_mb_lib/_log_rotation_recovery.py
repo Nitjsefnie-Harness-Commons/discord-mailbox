@@ -262,11 +262,19 @@ class _RotationRecovery:
                     raise RuntimeError(
                         f'connector log journal destination content changed: {destination}')
             if outcome in ('publish', 'rewrite') and temporary is not None:
-                # Authenticate the staged bytes now, so a refusal precedes every write.
+                # Authenticate now, so a refusal precedes every write.
                 if not entry['v4']:
-                    self._read_staged_payload(
-                        temporary, expected_size=entry['size'],
-                        expected_digest=entry['sha256'], **entry['context'])
+                    try:
+                        self._read_staged_payload(
+                            temporary, expected_size=entry['size'],
+                            expected_digest=entry['sha256'], **entry['context'])
+                    except RuntimeError:
+                        # Torn by a kill; the next entry's slot holds it.
+                        sources = [newer['destination'] for newer in entries[position + 1:position + 2]
+                                   if self._file_matches_state(newer['destination'], entry['size'], entry['sha256'])]
+                        if method != 'stage' or not sources:
+                            raise
+                        entry['source'] = sources[0]
                 elif not self._file_matches_state(temporary, entry['size'], entry['sha256']):
                     raise RuntimeError(
                         f'connector log staging temp digest mismatch: {temporary}')
@@ -318,7 +326,7 @@ class _RotationRecovery:
                             identity=entry['staged'][0], entry_identity=entry['staged'][1])
                     else:
                         self._prepare_staged_for_replace(
-                            temporary, entry['size'], entry['sha256'], **entry['context'])
+                            temporary, entry['size'], entry['sha256'], entry.get('source'), **entry['context'])
                     self._revalidate_destination(destination, *observed)
                     self._revalidate_staged_for_replace(temporary)
                     os.replace(temporary, destination)
@@ -344,7 +352,8 @@ class _RotationRecovery:
                 finally:
                     self._forget_verified_staged(temporary)
             else:
-                if temporary is not None and os.path.lexists(temporary):
+                # A v3 removal may be cut short.
+                if temporary is not None and (not entry['v4'] or os.path.lexists(temporary)):
                     self._unlink_if_identity(temporary, *entry['staged'])
                 continue
             self._fsync_directory(destination.parent)
