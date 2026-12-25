@@ -10,11 +10,15 @@ These pin the three things the flavor selects, and the failure direction that
 matters most: a flavor must never fall back to another provider's adapter,
 because a wrong adapter reports confidently wrong presence rather than none.
 
-Stdlib only, OS-agnostic.
+OS-agnostic; only the connector start needs discord.py.
 """
+import asyncio
 import os
+import sys
 from pathlib import Path
+from unittest import TestCase, mock
 
+import _gateway
 import _util
 
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
@@ -77,14 +81,14 @@ def test_each_flavor_gets_its_own_status_adapter(_tmp):
     assert ".codex" in mb.CODEX_STATUS_PLUGIN.as_posix()
 
 
-def test_codex_flavor_is_accepted_by_the_cli_surface(_tmp):
+def test_codex_flavor_is_accepted_by_the_cli_surface(tmp):
     """Both watcher subcommands must offer the flavor the connector accepts."""
-    package = Path(MB).with_name("discord_mb_lib")
-    source = "\n".join(
-        (package / name).read_text(encoding="utf-8")
-        for name in ("cli.py", "connector.py")
-    )
-    assert source.count("choices=('claude', 'kimi', 'codex')") == 2, (
-        "connector and leech must both accept --flavor codex")
-    assert "if flavor not in (None, 'claude', 'kimi', 'codex'):" in source, (
-        "connector_main still rejects the codex flavor")
+    from discord_mb_lib import cli
+    for command, entry in (("connector", "ConnectorApp"), ("leech", "leech_main")):
+        with mock.patch.object(cli, entry) as started, mock.patch.object(sys, "argv", [MB, command, "me", "--flavor", "codex"]):
+            code, _, err, _ = _util.run_cli(cli._cli, None)
+        assert code is None and started.call_args.kwargs["flavor"] == "codex", f"{command} refuses --flavor codex: {err}"
+    client = _gateway.run(tmp, lambda client: asyncio.sleep(0), flavor="codex")
+    assert "identity flavor: codex" in client.log, f"connector_main did not start as codex: {client.log}"
+    with TestCase().assertRaisesRegex(ValueError, "unknown connector flavor: 'gemini'"):
+        _gateway.run(tmp, lambda client: asyncio.sleep(0), flavor="gemini")
