@@ -304,12 +304,9 @@ def test_connector_log_byte_ceiling_is_utf8_bytes_and_chunks_long_lines(tmp):
     """UTF-8 records and oversized logical lines never exceed the byte cap."""
     m, path = _mod(), Path(tmp) / "utf8.log"
     limit = 17
-    writer = m._ConnectorLogWriter(path, max_bytes=limit, backup_count=3)
-    try:
+    with contextlib.closing(m._ConnectorLogWriter(path, max_bytes=limit, backup_count=3)) as writer:
         writer.write("é" * 40)
         writer.write("🙂" * 20)
-    finally:
-        writer.close()
 
     files = sorted(path.parent.glob("utf8.log*"))
     assert [p.name for p in files] == ["utf8.log", "utf8.log.1", "utf8.log.2", "utf8.log.3"], files
@@ -326,11 +323,8 @@ def test_connector_log_migrates_preexisting_oversized_active_file(tmp):
     historical = ("pré-existing status update\n" * 20).encode("utf-8")
     path.write_bytes(historical)
 
-    writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=2)
-    try:
+    with contextlib.closing(m._ConnectorLogWriter(path, max_bytes=32, backup_count=2)) as writer:
         writer.write("new status")
-    finally:
-        writer.close()
 
     files = sorted(path.parent.glob("historical.log*"))
     assert [p.name for p in files] == ["historical.log", "historical.log.1", "historical.log.2"], files
@@ -2146,14 +2140,8 @@ def test_connector_named_claim_direct_helper_rejects_forged_proof_shapes(tmp):
                 proof_before = proof.read_bytes()
                 stage_before = stage.read_bytes() if stage.exists() else None
                 destination_before = (destination.read_bytes() if destination.exists() else None)
-                try:
+                with _refuses(f"forged {kind} claim was accepted: stage={with_stage} canonical={canonical_present}", FileExistsError):
                     m._ConnectorLogWriter._recover_named_claim(destination)
-                except FileExistsError:
-                    pass
-                else:
-                    raise AssertionError(
-                        f"forged {kind} claim was accepted: "
-                        f"stage={with_stage} canonical={canonical_present}")
                 assert proof.exists()
                 assert proof.read_bytes() == proof_before
                 if with_stage:
@@ -2649,15 +2637,76 @@ def test_connector_log_unlink_identity_rejects_swap_after_final_validation(tmp):
             entry_checks["count"] += 1
         return result
 
-    m._ConnectorOwnership._entry_identity = staticmethod(entry_identity_then_swap)
-    try:
+    with _patched(m._ConnectorOwnership, _entry_identity=staticmethod(entry_identity_then_swap)):
         removed = m._ConnectorLogWriter._unlink_if_identity(path, expected_identity, expected_entry_identity)
-    finally:
-        m._ConnectorOwnership._entry_identity = staticmethod(real_entry_identity)
 
     assert entry_checks["swapped"]
     assert not removed
     assert path.read_bytes() == b"FOREIGN-KEEP"
+
+
+def _sweep_case(tmp):
+    """A connector log in its own directory: the active file and backups 1 to 3."""
+    (case := Path(tmp) / "log").mkdir()
+    (path := case / "connector.log").write_bytes(b"ACTIVE\n")
+    for n, data in enumerate((b"ONE\n", b"TWO\n", b"THREE\n"), 1):
+        path.with_name(f"connector.log.{n}").write_bytes(data)
+    return path
+
+
+def test_connector_log_count_decrease_sweeps_an_interrupted_removal(tmp):
+    """A kill between the rename and the unlink of a backup above a lowered count leaves a hidden copy; the next start removes it."""
+    case = (path := _sweep_case(tmp)).parent
+    child = r'''
+real_rename = os.rename
+def rename_then_die(src, dst, *args, **kwargs):
+    real_rename(src, dst, *args, **kwargs)
+    if os.path.basename(str(dst)).startswith(".connector.log.2.unlink-"):
+        os._exit(7)  # killed after backup 2 was moved aside, before its unlink
+os.rename = rename_then_die
+mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1).close()
+'''
+    _run_child(child, path, code=7)
+    assert not path.with_name("connector.log.2").exists()
+    assert len([name for name in _hidden(case) if ".connector.log.2.unlink-" in name]) == 1, _hidden(case)
+
+    _restart(path, 32, 1)
+    _restart(path, 32, 1)
+    assert _hidden(case) == [], _hidden(case)
+    assert not path.with_name("connector.log.2").exists() and not path.with_name("connector.log.3").exists()
+    assert path.with_name("connector.log.1").read_bytes() == b"ONE\n"
+
+
+@pytest.mark.parametrize("name, symlink", [("unlink-{0.st_dev}-0", False), ("unlink-{0.st_dev}-{0.st_ino}", True), ("unlink-" + "a" * 32, False), ("copy-{0.st_dev}-{0.st_ino}", False)],
+                         ids=["other-inode", "symlink", "random-suffix", "other-temp"])
+def test_connector_log_sweep_keeps_what_it_does_not_own(tmp, name, symlink):
+    """Only a regular file at the deterministic unlink name and the inode that name records is swept."""
+    path = _sweep_case(tmp)
+    target, planted = path.with_name("target"), path.with_name("planted")
+    target.write_bytes(b"KEEP\n")
+    _ = planted.symlink_to(target) if symlink else planted.write_bytes(b"KEEP\n")
+    kept = path.with_name(f".connector.log.2.{name.format(os.lstat(planted))}.tmp")
+    planted.rename(kept)
+    _restart(path, 32, 1)
+    assert kept.is_symlink() == symlink and kept.read_bytes() == target.read_bytes() == b"KEEP\n"
+
+
+def test_connector_log_sweep_unlink_failure_does_not_block_start(tmp, monkeypatch):
+    """A leftover copy that cannot be unlinked is not a start-up failure."""
+    path = _sweep_case(tmp)
+    st = os.stat(path.with_name("connector.log.3"))
+    leftover = path.with_name(f".connector.log.2.unlink-{st.st_dev}-{st.st_ino}.tmp")
+    leftover.write_bytes(b"STUCK\n")
+    real_unlink = Path.unlink
+
+    def refuse(self, *args, **kwargs):
+        if self == leftover:
+            raise PermissionError(13, "refused", str(self))
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    _restart(path, 32, 1)
+    assert leftover.read_bytes() == b"STUCK\n"
 
 
 def test_connector_log_alias_recovery_refuses_rebound_live_stable_path(tmp):
@@ -2696,12 +2745,8 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
     live = m._ConnectorLogWriter(target, max_bytes=16, backup_count=2)
     try:
         before = target.read_bytes()
-        try:
+        with _refuses("alias recovery acquired a rebound live path"):
             m._ConnectorLogWriter(alias, max_bytes=16, backup_count=2)
-        except RuntimeError:
-            pass
-        else:
-            raise AssertionError("alias recovery acquired a rebound live path")
         assert target.read_bytes() == before == b"LIVE-WRITER\n"
     finally:
         live.close()
@@ -2725,11 +2770,8 @@ def test_connector_log_hardlinked_backup_replacement_preserves_external_inode(tm
     external.write_bytes(b"EXTERNAL-KEEP\n")
     os.link(external, path.with_name("backup-chronology.log.2"))
 
-    writer = m._ConnectorLogWriter(path, max_bytes=32, backup_count=2)
-    try:
+    with contextlib.closing(m._ConnectorLogWriter(path, max_bytes=32, backup_count=2)) as writer:
         writer.write("x")
-    finally:
-        writer.close()
 
     assert external.read_bytes() == b"EXTERNAL-KEEP\n"
     assert path.with_name("backup-chronology.log.2").read_bytes() == b"BACKUP-ONE\n"
@@ -2897,30 +2939,11 @@ def test_connector_startup_exception_releases_ownership_and_pidfile(tmp):
             raise RuntimeError("injected connector startup failure")
 
     fake_discord = types.SimpleNamespace(Intents=types.SimpleNamespace(default=types.SimpleNamespace), Client=ExplodingClient)
-    old_discord = sys.modules.get("discord")
-    old_state_dir = m.state_dir
-    old_sweep = m.sweep_status_plugin
-    old_writer = m._ConnectorLogWriter
-    m.state_dir = lambda identity: state
-    m.sweep_status_plugin = lambda identity: None
-    m._ConnectorLogWriter = TrackingWriter
-    sys.modules["discord"] = fake_discord
-    try:
-        with contextlib.redirect_stderr(io.StringIO()):
-            try:
-                m.connector_main("identity", claude_pid=os.getpid(), token="token", log_path=path, flavor="claude")
-            except RuntimeError as exc:
-                assert "injected connector startup failure" in str(exc)
-            else:
-                raise AssertionError("injected startup failure was swallowed")
-    finally:
-        m.state_dir = old_state_dir
-        m.sweep_status_plugin = old_sweep
-        m._ConnectorLogWriter = old_writer
-        if old_discord is None:
-            sys.modules.pop("discord", None)
-        else:
-            sys.modules["discord"] = old_discord
+    with _patched(m, state_dir=lambda identity: state, sweep_status_plugin=lambda identity: None, _ConnectorLogWriter=TrackingWriter), \
+            _patched(sys.modules, discord=fake_discord), contextlib.redirect_stderr(io.StringIO()):
+        with _refuses("injected startup failure was swallowed") as failure:
+            m.connector_main("identity", claude_pid=os.getpid(), token="token", log_path=path, flavor="claude")
+    assert "injected connector startup failure" in str(failure[0])
 
     assert created and created[0].closed, "log writer was not closed on startup failure"
     assert not pidfile.exists(), "startup failure left connector.pid behind"
@@ -3077,16 +3100,9 @@ def test_connector_staging_key_rejects_transient_swap_restore_during_open(tmp):
             return fd
         return real_open(candidate, flags, *args)
 
-    m.os.open = swap_restore_open
-    try:
-        try:
-            m._ConnectorLogWriter._read_secure_staging_key(path)
-        except RuntimeError as exc:
-            assert "changed while reading" in str(exc)
-        else:
-            raise AssertionError("transient swap/restore was accepted")
-    finally:
-        m.os.open = real_open
+    with _patched(m.os, open=swap_restore_open), _refuses("transient swap/restore was accepted") as failure:
+        m._ConnectorLogWriter._read_secure_staging_key(path)
+    assert "changed while reading" in str(failure[0])
     assert path.read_bytes() == original
     assert replacement.read_bytes() == rebound
 
@@ -3392,12 +3408,9 @@ def test_connector_staging_key_bootstrap_preserves_unauthenticated_residue(tmp):
                                if case_name == "rebound-stage"
                                else 'named create proof has invalid provenance')
             for _ in range(2):
-                try:
+                with _refuses(f"{case_name} bootstrap residue was adopted", (OSError, RuntimeError)) as failure:
                     m._ConnectorLogWriter(path, max_bytes=32, backup_count=1, lock_root=lock_root)
-                except (OSError, RuntimeError) as exc:
-                    assert expected_reason in str(exc), (case_name, str(exc))
-                else:
-                    raise AssertionError(f"{case_name} bootstrap residue was adopted")
+                assert expected_reason in str(failure[0]), (case_name, str(failure[0]))
                 assert proof.read_bytes() == record, case_name
                 if stage_before is None:
                     assert not stage.exists(), case_name
@@ -3910,13 +3923,8 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=16, backup_count=2)
         finally:
             armed["value"] = False
 
-    Path.read_bytes = reject_legacy_whole_read
-    m._ConnectorLogWriter._recover_migration = recover_then_disarm
-    try:
+    with _patched(Path, read_bytes=reject_legacy_whole_read), _patched(m._ConnectorLogWriter, _recover_migration=recover_then_disarm):
         m._ConnectorLogWriter(path, max_bytes=16, backup_count=2).close()
-    finally:
-        Path.read_bytes = original_read_bytes
-        m._ConnectorLogWriter._recover_migration = original_recover
     assert not list(lock_root.glob("*.migrate.json"))
     assert not source.exists()
     assert all(item.stat().st_size <= 16 for item in path.parent.glob("prepared-streaming.log*"))
@@ -4004,8 +4012,6 @@ def test_connector_cli_preserves_custom_log_path(tmp):
     m = _mod()
     path = str(Path(tmp) / "explicit.log")
     seen = {}
-    original = m.ConnectorApp
-    old_argv = sys.argv
 
     class FakeConnectorApp:
         def __init__(self, *args, **kwargs):
@@ -4014,17 +4020,12 @@ def test_connector_cli_preserves_custom_log_path(tmp):
         def run(self):
             return None
 
-    m.ConnectorApp = FakeConnectorApp
-    try:
-        sys.argv = ["discord_mb.py", "connector", "identity", "--token", "token", "--log", path]
-        with contextlib.redirect_stderr(io.StringIO()):
-            try:
-                m._cli()
-            except SystemExit as exc:
-                assert exc.code == 0, f"connector parser rejected --log (exit {exc.code})"
-    finally:
-        sys.argv = old_argv
-        m.ConnectorApp = original
+    argv = ["discord_mb.py", "connector", "identity", "--token", "token", "--log", path]
+    with _patched(m, ConnectorApp=FakeConnectorApp), _patched(sys, argv=argv), contextlib.redirect_stderr(io.StringIO()):
+        try:
+            m._cli()
+        except SystemExit as exc:
+            assert exc.code == 0, f"connector parser rejected --log (exit {exc.code})"
 
     assert seen["args"] == ("identity",)
     assert seen["kwargs"]["log_path"] == path
@@ -4054,18 +4055,10 @@ def test_connector_ownership_never_blocks_on_its_own_sidecar(tmp):
 
         # The alias collapse must not disable exclusion: a genuine second
         # owner of the same log still has to be refused.
-        try:
-            second = m._ConnectorOwnership(real / "self-block.log")
-        except m._ConnectorOwnershipError:
-            second = None
-        else:
-            second.close()
-        assert second is None, "a second owner acquired a held connector log"
+        with _refuses("a second owner acquired a held connector log", m._ConnectorOwnershipError):
+            m._ConnectorOwnership(real / "self-block.log").close()
     finally:
         owner.close()
 
-    reacquired = m._ConnectorOwnership(real / "self-block.log")
-    try:
+    with contextlib.closing(m._ConnectorOwnership(real / "self-block.log")) as reacquired:
         assert reacquired._path_handles, "lock was not released on close"
-    finally:
-        reacquired.close()

@@ -36,9 +36,8 @@ def _posix_mode_exposed(mode):
 
     Always False on Windows, which has no POSIX permission bits: os.open with
     0o600 still reports st_mode 0o666 there, so a literal `S_IMODE & 0o077`
-    test is unsatisfiable and every guard using it rejects the very file it
-    just created. Confidentiality on Windows comes from the ACL work in
-    _best_effort_private(), not from these bits.
+    test would reject the very file a guard just created.  Confidentiality
+    there comes from the ACL work in _best_effort_private().
     """
     if os.name == 'nt':
         return False
@@ -51,16 +50,13 @@ PORTABLE_PUBLICATION_ENV = 'DISCORD_MAILBOX_DISCORD_MB_PORTABLE_PUBLICATION'
 def _anonymous_publication_available():
     """True when a crash before publication can be made invisible.
 
-    Linux hides an unfinished publication in an O_TMPFILE inode that has no
-    pathname until it is complete, so no recovery ever sees a torn one. macOS
-    has no O_TMPFILE and Windows has no equivalent, so both take the portable
-    named path, where every intermediate state is a real directory entry that
-    a crash leaves behind for the next start to reason about.
+    Linux hides an unfinished publication in a pathless O_TMPFILE inode, so no
+    recovery ever sees a torn one. macOS and Windows have no equivalent and
+    take the portable named path, where a crash leaves every intermediate
+    state as a real directory entry for the next start to reason about.
 
-    Setting DISCORD_MAILBOX_DISCORD_MB_PORTABLE_PUBLICATION=1 (CI sets it)
-    takes the portable path on a platform that does not need it, so a Linux
-    runner exercises the macOS and Windows protocol; nothing in normal
-    operation sets it.
+    DISCORD_MAILBOX_DISCORD_MB_PORTABLE_PUBLICATION=1 (CI sets it) takes that
+    path anyway, so a Linux runner exercises the macOS and Windows protocol.
     """
     if _renamed(os.environ.get, 'DISCORD_MB_PORTABLE_PUBLICATION', new=PORTABLE_PUBLICATION_ENV) == '1':
         return False
@@ -104,18 +100,15 @@ class _TornNamedClaimRecord(FileExistsError):
 class _ConnectorOwnership:
     """Hold stable-path and file-identity interlocks for one log owner.
 
-    The active log is deliberately never used as a lock file.  Windows CRT
-    byte-range locks are mandatory enough to reject the second handle used by
-    migration and rotation, and making an empty active file lockable writes a
-    leading NUL.  A retained sidecar protects each stable pathname, while a
-    second retained sidecar in a stable per-user namespace is keyed by the
-    file identity.  The latter makes hard-link aliases contend without
-    touching the active inode.
+    The active log is deliberately never used as a lock file: Windows CRT
+    byte-range locks would reject the second handle migration and rotation
+    open, and locking an empty file writes a leading NUL.  One retained
+    sidecar protects each stable pathname; another, in a stable per-user
+    namespace keyed by file identity, makes hard-link aliases contend.
 
-    Acquisition is always path interlocks first (lexicographically ordered),
-    then the identity interlock, followed by path/identity revalidation.  This
-    ordering prevents an alias from unlinking or replacing a pathname while a
-    writer is migrating it and avoids lock-order cycles between aliases.
+    Path interlocks come first (lexicographically ordered), then the identity
+    interlock, then path/identity revalidation.  This order stops an alias
+    replacing a pathname mid-migration and avoids lock-order cycles.
     """
 
     _IDENTITY_LOCK_ROOT = Path(
@@ -195,13 +188,11 @@ class _ConnectorOwnership:
     def _sidecar_already_held(self, lock_path, held):
         """True when this attempt already locked the file this name reaches.
 
-        Two candidate pathnames can name a single sidecar: a Windows 8.3 short
-        name beside the long name its realpath produces, or a symlinked parent
-        directory on POSIX.  Byte-range locks are per file and mandatory for a
-        second handle, so locking the alias contends with the lock this very
-        acquisition already holds, and the caller reports its own lock as held
-        by someone else.  One lock already covers every name that reaches the
-        file, so the alias is skipped rather than relocked.
+        Two pathnames can name one sidecar: a Windows 8.3 short name beside its
+        long realpath, or a symlinked parent directory on POSIX.  Byte-range
+        locks are per file, so locking the alias would contend with this
+        acquisition's own lock and report it as someone else's.  The one lock
+        already covers every name of the file, so the alias is skipped.
         """
         if self._sidecar_alias_key(lock_path) in held:
             return True
@@ -212,12 +203,11 @@ class _ConnectorOwnership:
     def _ensure_secure_lock_root(cls, root):
         """Create/adopt only a private, same-user regular directory.
 
-        The path is predictable by design, so plain ``mkdir(..., exist_ok=True)``
-        would be an unsafe adoption primitive: a symlink/reparse point,
-        foreign-owned directory, or permissive directory would redirect every
-        lock and journal operation.  Validate the identity after creation and
-        on every use.  The default parent is the user's home directory; a
-        configured root's parent must already exist.
+        The path is predictable, so ``mkdir(..., exist_ok=True)`` alone would be
+        unsafe to adopt: a link, or a foreign-owned or permissive directory,
+        would redirect every lock and journal operation.  Validate after
+        creation and on every use.  The default parent is the home directory;
+        a configured root's parent must already exist.
         """
         root = Path(root)
         try:
@@ -594,15 +584,13 @@ class _ConnectorOwnership:
     def reacquire_stable_paths(self, records, *, revalidate_identities=True):
         """Reacquire current and journal namespaces in one sorted pass.
 
-        Recovery can be restarted through a hard-link filename different from
-        the one that created the journal.  The current owner already holds the
-        restart filename's interlocks, while the journal names may sort before
-        them.  Holding those sets in separate acquisitions both violates the
-        global order and leaves a race while recovery is acquiring the second
-        set.  Keep the identity interlock held, release only path handles, and
-        reacquire the union as one globally sorted set.  The pre-existing
-        identities of the live current namespace are checked after the
-        handoff so another owner cannot replace it during the small gap.
+        Recovery can be restarted through a hard-link name other than the one
+        that created the journal.  The owner already holds the restart name's
+        interlocks, and journal names may sort before them, so holding the two
+        sets separately breaks the global order and races.  Keep the identity
+        interlock, release the path handles, reacquire the union sorted, and
+        check the live namespace's earlier identities so no other owner can
+        replace it during the gap.
         """
         normalized = self._normalize_stable_records(records)
 
@@ -728,17 +716,15 @@ class _ConnectorOwnership:
 class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, _MigrationRecovery, _StaleJournals):
     """Line-buffered UTF-8 writer with a strict byte-sized rotation window.
 
-    A logical line is encoded first, then written with one trailing newline.
-    Lines that do not fit in one record are split at Unicode code-point
-    boundaries into physical lines, each no larger than ``max_bytes``. Existing
-    files are migrated by retaining the newest ``backup_count + 1`` UTF-8-safe
-    byte chunks, with the newest chunk becoming the active file. This makes
-    every active and retained backup file obey the ceiling before the first
-    new write; no character-counting text handler is involved.
+    A logical line is encoded, then written with one trailing newline; one too
+    long for a record is split at code-point boundaries into physical lines of
+    at most ``max_bytes``.  Existing files are migrated to the newest
+    ``backup_count + 1`` UTF-8-safe byte chunks, newest in the active file, so
+    every active and backup file obeys the ceiling before the first new write.
 
     The ownership sidecar is acquired before the historical files are read or
-    rotated. Closing the writer releases it, and an OS process death releases
-    it automatically on both POSIX and Windows.
+    rotated.  Closing the writer releases it, and so does process death, on
+    both POSIX and Windows.
     """
 
     def __init__(self, path, max_bytes=CONNECTOR_LOG_MAX_BYTES,
@@ -1455,18 +1441,15 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
     def _discard_torn_named_proof(cls, proof, claim_stage, claim):
         """Drop a half-written proof that never reached publication.
 
-        A torn record can only exist on the portable path, where the fixed
-        proof name exists from the moment the inode is created rather than
-        from the moment its record is complete.  Linux publishes from an
-        anonymous inode, so a crash there is invisible and the next start has
-        nothing to reconcile; leaving the portable residue in place instead
-        wedges every later start of that log for good.
+        Only the portable path can tear a record, its proof name existing before
+        the record is complete (Linux publishes from an anonymous inode), and
+        left in place it wedges every later start of that log.
 
         Discarding is safe exactly when the transaction never got past that
-        first step: the proof is still the only link to its inode, and neither
-        the claim stage nor the canonical claim exists.  Anything further
-        along, any extra link, and any record that merely fails a check rather
-        than failing to parse, is somebody's real state and is preserved.
+        first step: the proof is its inode's only link, and neither the claim
+        stage nor the canonical claim exists.  Anything further along, any
+        extra link, and any record that fails a check rather than failing to
+        parse, is somebody's real state and is preserved.
         """
         if os.path.lexists(str(claim_stage)) or os.path.lexists(str(claim)):
             return False
@@ -2734,15 +2717,36 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 found[index] = candidate
         return found
 
+    def _sweep_interrupted_removals(self):
+        """Remove the hidden copy a kill left while removing a backup.
+
+        Only a regular file still at the inode its ``_unlink_if_identity``
+        name records goes, so a random-suffixed name stays; a failed unlink is
+        not a start-up error.
+        """
+        hidden = re.compile(
+            rf'\.{re.escape(self._path.name)}\.[1-9][0-9]*\.unlink-'
+            r'(?P<dev>[0-9]+)-(?P<ino>[0-9]+)\.tmp')
+        for candidate in self._path.parent.iterdir():
+            match = hidden.fullmatch(candidate.name)
+            if match is None:
+                continue
+            try:
+                info = os.lstat(candidate)
+                if stat.S_ISREG(info.st_mode) and (match['dev'], match['ino']) == (
+                        str(info.st_dev), str(info.st_ino)):
+                    candidate.unlink()
+            except OSError:
+                pass
+
     @staticmethod
     def _decodes_as_utf8(path, block=64 * 1024):
         """Validate a file's UTF-8 in bounded blocks, never as one string.
 
-        This runs on every start against files that may be a full ceiling
-        (10 MiB by default) each, so the decoded text is discarded block by
-        block instead of being materialized.  A sequence split across two
-        blocks is carried by the incremental decoder, and ``final=True``
-        rejects a file that ends mid-sequence.
+        Every start runs this on files of up to a full ceiling (10 MiB by
+        default), so decoded text is discarded block by block.  The decoder
+        carries a sequence split across blocks; ``final=True`` rejects a file
+        that ends mid-sequence.
         """
         decoder = codecs.getincrementaldecoder('utf-8')()
         try:
@@ -3203,6 +3207,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 journal_paths, revalidate_identities=True)
         self._recover_rotation()
         self._recover_migration()
+        self._sweep_interrupted_removals()
         backups = self._numeric_backups()
         obsolete_backup_states = {
             old: self._journal_file_state(old)
@@ -3550,22 +3555,19 @@ def _event_segments(directory):
 class _EventStreamWriter:
     """Append-only, generation-segmented JSON event stream for leeches.
 
-    Retention deletes whole retired segments; no file is ever renamed or
-    truncated in place.  That is what keeps a leech's ``(generation, byte
-    offset)`` cursor meaningful: renaming ``events.jsonl`` to
-    ``events.jsonl.1`` under a reader leaves its offset pointing into a
-    different file's bytes, and an in-place truncation makes "the file got
-    smaller" the only, ambiguous, reset signal.  With one immutable file per
-    generation a reader drains a retired segment to EOF and continues at
-    offset 0 of the next one, and a generation that retention removed before
-    it was drained is an explicit, reportable gap.
+    Retention deletes whole retired segments; no file is renamed or truncated
+    in place.  That keeps a leech's ``(generation, byte offset)`` cursor
+    meaningful: a rename would leave its offset in another file's bytes, and a
+    truncation would make "the file got smaller" the only, ambiguous, reset
+    signal.  With one immutable file per generation a reader drains a retired
+    segment and continues at offset 0 of the next, and a generation removed
+    before it was drained is an explicit, reportable gap.
 
-    Bound: ``retain + 1`` segments of ``max_bytes`` each.  A single record
-    larger than ``max_bytes`` is still written whole -- a partial JSON line
-    must never reach a leech -- so the true per-segment ceiling is
-    ``max(max_bytes, one record)``.  A segment a reader still holds open
-    (Windows refuses to delete those) is retried on the next rotation, which
-    bounds the overshoot at one extra segment instead of letting it grow.
+    Bound: ``retain + 1`` segments of ``max_bytes`` each.  A record larger than
+    ``max_bytes`` is still written whole -- a partial JSON line must never reach
+    a leech -- so the true ceiling is ``max(max_bytes, one record)``.  A segment
+    a reader holds open (Windows refuses to delete those) is retried at the
+    next rotation, bounding the overshoot at one extra segment.
     """
 
     def __init__(self, directory, max_bytes=EVENT_STREAM_SEGMENT_MAX_BYTES,
@@ -3879,16 +3881,14 @@ class _SharedFileLock:
 class _LeechLogWriter(_BackupSlots):
     """Bounded human log shared by every leech process of one identity.
 
-    The size check, the rotation and the append all happen under one
-    cross-process lock, so concurrent leeches can neither interleave a partial
-    line nor race two rotations of the same file.  No leech keeps the log open
-    between lines: Windows refuses to rename a file another process holds
-    open, so a persistent handle would make rotation platform-specific.
+    The size check, rotation and append share one cross-process lock, so leeches
+    never interleave a partial line or race two rotations.  None keeps the log
+    open between lines, because Windows refuses to rename a file another
+    process holds open.
 
-    Bound: ``backup_count + 1`` files of ``max_bytes`` each.  A single line
-    larger than ``max_bytes`` is written whole into a fresh file rather than
-    split.  A line is never dropped because the lock was unavailable: a
-    platform without either primitive degrades to an unsynchronised append.
+    Bound: ``backup_count + 1`` files of ``max_bytes`` each.  A line larger
+    than ``max_bytes`` goes whole into a fresh file.  A line is never dropped
+    for want of the lock: without either primitive the append is unsynchronised.
     """
 
     def __init__(self, path, max_bytes=LEECH_LOG_MAX_BYTES,
