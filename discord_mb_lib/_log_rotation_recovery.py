@@ -356,8 +356,10 @@ class _RotationRecovery:
                 finally:
                     self._forget_verified_staged(temporary)
             else:
-                # A v3 removal may be cut short.
+                # A removal may be cut short.
                 if temporary is not None and (not entry['v4'] or os.path.lexists(temporary)):
                     self._unlink_if_identity(temporary, *entry['staged'])
+                if observed == _ABSENT:
+                    self._unlink_if_identity(destination, *entry['before'])
                 continue
             self._fsync_directory(destination.parent)

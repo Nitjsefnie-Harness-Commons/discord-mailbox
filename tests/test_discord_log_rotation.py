@@ -2571,7 +2571,7 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1).write("x")
 
 
 def test_connector_log_rotation_recovers_completed_sparse_backup_deletion(tmp):
-    """A journaled deletion that already completed is safe to resume."""
+    """A journaled deletion that already completed is safe to resume, and one cut short is finished."""
     m = _mod()
     lock_root = m._ConnectorOwnership._IDENTITY_LOCK_ROOT
     del m
@@ -2605,6 +2605,28 @@ writer.write("x")
     assert not stale.exists()
     assert path.with_name("sparse.log.1").read_bytes() == b"A" * 31
     assert path.read_bytes() == b""
+
+    child = r'''
+real_unlink = os.unlink
+os.unlink = lambda name, **kwargs: os._exit(180) if ".3.unlink-" in os.fspath(name) else real_unlink(name, **kwargs)
+writer = mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=3)
+writer.write("E" * 20)
+writer.write("F" * 20)
+'''
+    for victim, kept in ((".1", "HGED"), (".2", "HGDC")):  # the second write leaves .3 without a source, or the first does
+        path = Path(tmp) / victim / "sparse.log"
+        path.parent.mkdir()
+        path.write_bytes(b"".join(letter * 20 + b"\n" for letter in (b"A", b"B", b"C", b"D")))
+        _restart(path, 32, 3)  # its migration puts one line in each slot
+        path.with_name(f"sparse.log{victim}").unlink()
+        _run_child(child, path, code=180)
+        assert [name for name in _hidden(path.parent) if name.startswith(".sparse.log.3.unlink-")], victim
+        with contextlib.closing(_mod()._ConnectorLogWriter(path, max_bytes=32, backup_count=3)) as writer:
+            assert _hidden(path.parent) == [] == list(lock_root.glob("*.json")), (victim, _hidden(path.parent))
+            for letter in "GH":
+                writer.write(letter * 20)
+        assert [slot.read_text(encoding="utf-8") for slot in _window(path)] == [letter * 20 + "\n" for letter in kept], victim
+        assert _hidden(path.parent) == [], victim
 
 
 def test_connector_log_unlink_identity_rejects_swap_after_final_validation(tmp):
