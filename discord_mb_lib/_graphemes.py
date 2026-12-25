@@ -31,7 +31,12 @@ _RIS = ''.join(map(chr, range(0x1F1E6, 0x1F200)))
 
 
 def _joins(c: str) -> bool:
-    return ord(c) in _JOINERS or (ord(c) not in _APART and unicodedata.category(c) in ('Mn', 'Mc', 'Me', 'Cn'))
+    return ord(c) in _JOINERS or (ord(c) not in _APART and unicodedata.category(c) in ('Mn', 'Mc', 'Me'))
+
+
+def _control(c: str) -> bool:
+    kind = unicodedata.category(c)
+    return kind in ('Cc', 'Zl', 'Zp') or kind == 'Cf' and ord(c) not in _JOINERS | _PREPEND
 
 
 if sys.version_info >= (3, 15):
@@ -94,9 +99,11 @@ def _boundary(s: str, i: int) -> bool:
     a, b = s[i - 1], s[i]
     if a == '\r' and b == '\n':
         return False
-    if _joins(b) or ord(a) in _PREPEND or unicodedata.category(a) == 'Cn':
+    if 'Cn' in (unicodedata.category(a), unicodedata.category(b)):
         return False
-    if (_jamo(a), _jamo(b)) in _JAMO_JOINS:
+    if _control(a) or _control(b):
+        return True
+    if _joins(b) or ord(a) in _PREPEND or (_jamo(a), _jamo(b)) in _JAMO_JOINS:
         return False
     if _incb(b) == 'Consonant':   # GB9c: Consonant, then Extend/Linker with a Linker, joins a Consonant
         j, linked = i - 1, False
