@@ -7,6 +7,7 @@ becomes an anonymous wall of bot messages and the originals are already gone.
 These pin the rendering and the chunking that carries it.
 """
 import os
+import unicodedata
 
 import _util
 
@@ -68,15 +69,14 @@ CLUSTERS = {
     'emoji modifier': (0x1F44D, 0x1F3FD),
     'regional-indicator pair': (0x1F1E8, 0x1F1FF),
     'Hangul L L V V T T': (0x1100, 0x1100, 0x1161, 0x1161, 0x11A8, 0x11A8),
-    'Hangul L LVT T': (0x1100, 0xAC01, 0x11A8),
-    'Hangul LV V T': (0xAC00, 0x1161, 0x11A8),
-    'Hangul L LV': (0x1100, 0xAC00),
-    'Hangul LV T': (0xAC00, 0x11A8),
+    'Hangul L LVT T': (0x1100, 0xAC01, 0x11A8), 'Hangul LV V T': (0xAC00, 0x1161, 0x11A8),
+    'Hangul L LV': (0x1100, 0xAC00), 'Hangul LV T': (0xAC00, 0x11A8),
     'Indic conjunct': (0x915, 0x94D, 0x937),
     'prepended concatenation mark': (0x600, 0x61),
     'Thai sara am': (0xE01, 0xE33),
     'emoji tag sequence': (0x1F3F4, 0xE0067, 0xE0062, 0xE0065, 0xE006E, 0xE0067, 0xE007F),
     'prepended Kawi sign': (0x11F02, 0x61),
+    'Zanabazar ra, Prepend before Unicode 17': (0x600, 0x11A3A) + (0x61,) * (unicodedata.unidata_version < '17'),
 }
 
 
