@@ -14,11 +14,14 @@ Stdlib only apart from discord.py itself, OS-agnostic.
 """
 import json
 import os
+import shutil
 import sys
-from types import SimpleNamespace
 import asyncio
-import inspect
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
+import _gateway
 import _util
 
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
@@ -246,12 +249,33 @@ def test_repeated_import_keeps_stdout_alive(_tmp):
     assert run.returncode == 0, run.stderr
 
 
-def test_reconnect_replays_the_complete_last_presence(_tmp):
-    """A gateway reconnect must restore the plugin's unchanged presence.
+PRESENCE = {"text": "reviewing issue 162", "kind": "streaming", "url": "https://example.invalid/live", "status": "idle"}
 
-    Removing the reconnect replay, or dropping its URL/status metadata, makes
-    this fail even though the plugin task itself remains alive.
-    """
+
+def _drive_plugin(tmp, script):
+    """Run `script(client, install)`: `install(offline)` sets `tmp/plugin.py`, which shows PRESENCE, and
+    returns its listing; `client.shown` is the presence call PRESENCE makes."""
+    _, discord = _mod()
+    from discord_mb_lib import connector as c, core
+    source = Path(tmp) / "plugin.py"
+    source.write_text(f"async def run(ctx):\n    await ctx.set_status(**{PRESENCE!r})\n", encoding="utf-8")
+
+    async def driven(client):
+        async def install(offline):
+            client.offline = offline
+            await client.settle(client.ask({"set": {"op": "status-plugin-set", "path": str(source)}}))
+            await client.ask({"list": {"op": "status-plugin-list"}})
+            client.offline = False
+            return client.responses["list"]
+        client.shown = {"activity": discord.Streaming(name=PRESENCE["text"], url=PRESENCE["url"]), "status": discord.Status.idle}
+        c.sweep_status_plugin = core.sweep_status_plugin    # run() restores it
+        await script(client, install)
+    with mock.patch.object(core, "state_dir", lambda identity: Path(tmp) / "state"):
+        return _gateway.run(tmp, driven, instant=True)
+
+
+def test_reconnect_replays_the_complete_last_presence(tmp):
+    """A gateway reconnect must restore the plugin's unchanged presence."""
     mb, discord = _mod()
 
     class Client:
@@ -262,13 +286,7 @@ def test_reconnect_replays_the_complete_last_presence(_tmp):
             self.calls.append(kwargs)
 
     client = Client()
-    state = {"status_last": {
-        "text": "reviewing issue 162",
-        "kind": "streaming",
-        "url": "https://example.invalid/live",
-        "status": "idle",
-        "set_at": "2026-08-10T12:00:00",
-    }}
+    state = {"status_last": {**PRESENCE, "set_at": "2026-08-10T12:00:00"}}
     assert asyncio.run(mb.replay_last_presence(client, state)) is True
     assert len(client.calls) == 1
     call = client.calls[0]
@@ -281,20 +299,17 @@ def test_reconnect_replays_the_complete_last_presence(_tmp):
         client, {"status_last": None})) is False
     assert client.calls == []
 
-    connector_source = inspect.getsource(inspect.unwrap(mb._run_connector))
-    assert "await replay_last_presence(client, state)" in connector_source, (
-        "connector on_ready is not wired to replay the saved presence")
-    assert "state['status_last'] = status_presence_record(" in connector_source, (
-        "status plugin does not persist all replayable presence fields")
+    async def script(client, install):
+        last = (await install(offline=False))["last_status"] or {}
+        assert {key: last.get(key) for key in PRESENCE} == PRESENCE, f"a plugin's presence is not kept whole for a replay: {last}"
+        client.presences.clear()
+        await client.handlers["on_ready"]()
+        assert client.presences == [client.shown], f"on_ready does not replay the plugin's presence: {client.presences}"
+    _drive_plugin(tmp, script)
 
 
-def test_status_plugin_transport_failure_is_retried_after_reconnect(_tmp):
-    """A gateway write failure is transport failure, not a broken plugin.
-
-    A failure such as aiohttp's ClientConnectionResetError keeps that plugin
-    installed and restarts it from on_ready; ordinary plugin bugs must retain
-    the existing auto-uninstall behavior.
-    """
+def test_status_plugin_transport_failure_is_retried_after_reconnect(tmp):
+    """A gateway write failure is transport failure, not a broken plugin: a reconnect restarts it."""
     mb, _ = _mod()
 
     ClientConnectionResetError = type(
@@ -436,20 +451,19 @@ def test_status_plugin_transport_failure_is_retried_after_reconnect(_tmp):
     outcome, events, _ = asyncio.run(exercise_recovery(False, "running"))
     assert (outcome, events) == ("replayed", ["replay"])
 
-    connector_source = inspect.getsource(inspect.unwrap(mb._run_connector))
-    assert "await run_status_plugin_task(" in connector_source
-    assert "state['status_state'] = 'retrying'" in connector_source
-    assert "async def on_resumed():" in connector_source
-    assert connector_source.count("await _recover_status_after_gateway()") == 2
-    assert "status plugin restarted after gateway reconnect" in connector_source
+    async def script(client, install):
+        for event in ("on_ready", "on_resumed"):
+            plugin = await install(offline=True)
+            assert plugin["state"] == "retrying", f"a plugin the gateway cut off is not kept for a retry: {plugin}"
+            await client.settle(client.handlers[event]())
+            assert client.presences == [client.shown], f"{event} does not restart a plugin the gateway cut off: {client.presences}"
+            client.presences.clear()
+    client = _drive_plugin(tmp, script)
+    assert client.log.count("status plugin restarted after gateway reconnect") == 2, f"a restart is not logged: {client.log}"
 
 
-def test_a_failed_recovery_is_retried_and_then_reported(_tmp):
-    """One failed attempt after a reconnect must not end the plugin for good.
-
-    A failed recovery logs its reason and traceback, is retried, and is
-    then reported.
-    """
+def test_a_failed_recovery_is_retried_and_then_reported(tmp):
+    """One failed attempt after a reconnect must not end the plugin for good."""
     mb, _ = _mod()
 
     down = mb.status_plugin_down_event(
@@ -463,34 +477,28 @@ def test_a_failed_recovery_is_retried_and_then_reported(_tmp):
     assert down["source"] == "/plugins/discord_status_default.py"
     # No manifest to name: the event still has to fire, just without a source.
     assert "source" not in mb.status_plugin_down_event("i", "why", 4)
-    assert len(mb.STATUS_RECOVERY_BACKOFF) >= 2, (
-        "a single retry is the behaviour this issue is about")
 
-    source = inspect.getsource(inspect.unwrap(mb._run_connector))
-    restart = source.split("async def _restart_status_plugin_after_reconnect",
-                           1)[1].split("def _schedule_status_recovery_retry", 1)[0]
-    assert "sweep_status_plugin" not in restart, (
-        "the reconnect restart still deletes the slot on failure, so the "
-        "retries below it have nothing left to retry")
-    assert "traceback.format_exc()" in restart, (
-        "a failed restart still logs no traceback")
-    assert "state['status_reason']" in restart, (
-        "a failed restart records no reason, so the log cannot name one")
-    assert "install_status_plugin(identity, source)" in restart, (
-        "a slot that vanished from the temp state dir is not rebuilt from "
-        "the source the connector installed")
-
-    retry = source.split("async def _retry_status_recovery", 1)[1]
-    assert "for attempt, delay in enumerate(STATUS_RECOVERY_BACKOFF" in retry, (
-        "recovery is not retried on a backoff")
-    assert "emit_event(status_plugin_down_event(" in retry, (
-        "an abandoned plugin still emits no event, so nothing outside the "
-        "log file can see it")
-    assert "recovery abandoned after" in retry
-    assert "_schedule_status_recovery_retry(reason)" in source, (
-        "the reconnect path never arms the retry")
-    assert "cleared stale status presence after plugin recovery failed: " in \
-        source, "the clear line still states no reason"
+    async def script(client, install):
+        slot = Path(tmp) / "state" / "status-plugin"
+        await install(offline=True)
+        shutil.rmtree(slot)
+        await client.settle(client.handlers["on_ready"]())
+        assert client.presences == [client.shown], f"a vanished slot is not rebuilt from the recorded source: {client.presences}"
+        client.presences.clear()
+        await install(offline=True)
+        (slot / "plugin.py").write_text("raise RuntimeError('half-written')\n", encoding="utf-8")
+        await client.settle(client.handlers["on_ready"]())
+    client = _drive_plugin(tmp, script)
+    why = "RuntimeError: half-written"
+    assert client.log.count("rebuilt it from") == 1, "a failed restart deletes the slot its retries need"
+    assert client.presences == [{"activity": None}], f"a plugin that cannot restart leaves its presence up: {client.presences}"
+    assert f"cleared stale status presence after plugin recovery failed: {why}" in client.log, "the clear line names no reason"
+    assert client.sleeps.get("_retry_status_recovery") == [30, 120, 600], f"recovery is not retried on its backoff: {client.sleeps}"
+    assert client.log.count("reconnect restart failed:\nTraceback") == 4, "a failed restart, or one of its 3 retries, logs no traceback"
+    assert f"recovery abandoned after 3 retries: {why}" in client.log, "the abandonment is not logged with its reason"
+    down = [event for event in client.events if event["event"] == "status_plugin_down"]
+    expected = mb.status_plugin_down_event("gate-test", why, 4, {"source": str(Path(tmp) / "plugin.py")})
+    assert down == [expected], f"the abandonment is not reported: {down}"
 
 
 def test_fixture_matches_the_shipped_parser(_tmp):

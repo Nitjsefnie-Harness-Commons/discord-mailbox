@@ -129,6 +129,8 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
             self.guild, self.dm, self.dms, self.responses, self.fresh = guild, DM, {}, {}, {}
             self.reactions, self.events, self.log, self.sleeps = [], [], "", {}
             self.message = functools.partial(message, reactions=self.reactions)
+            self.presences = []
+            self.offline = False
 
         def event(self, function):    # discord.Client.event binds the attribute an extension wraps
             self.handlers[function.__name__] = function
@@ -140,6 +142,17 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
 
         async def close(self):
             self.closed = True
+
+        async def change_presence(self, **kwargs):
+            if self.offline:
+                raise ConnectionResetError("closing transport")
+            self.presences.append(kwargs)
+
+        async def settle(self, step):
+            """Await `step` and every task it starts on the client's loop."""
+            async with asyncio.TaskGroup() as group:
+                self.loop.create_task = group.create_task
+                await step
 
         async def passes(self, watcher, times=2):
             """Wait until a kept `watcher` of an `instant` run has gone round `times` more, or the client closed."""
