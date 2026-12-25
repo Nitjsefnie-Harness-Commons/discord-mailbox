@@ -114,6 +114,17 @@ def test_only_a_held_log_reads_as_already_owned(tmp):
         held.close()
 
 
+def test_an_access_error_with_no_readable_owner_deletes_nothing(tmp):
+    """An unreadable PID record does not show that its owner is gone."""
+    from discord_mb_lib import connector as c
+    (pidfile := Path(tmp) / "connector.pid").write_text("not a PID\n")
+    (lock := Path(tmp) / ".connector.pid.lock").write_bytes(b"\0")
+    with mock.patch.object(c, "_ConnectorOwnership", side_effect=c._OwnershipAccessError("cannot use ownership lock: Permission denied")):
+        owner, refusal = c._claim_ownership("agent", pidfile)
+    assert owner is None and "cannot use ownership lock: Permission denied" in refusal, refusal
+    assert lock.exists() and pidfile.exists(), "a refused claim deleted files whose owner is unknown"
+
+
 def test_recycled_pid_is_not_a_connector(tmp):
     """The PID now belongs to an unrelated service."""
     m = _mod()
