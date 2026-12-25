@@ -77,6 +77,9 @@ CLUSTERS = {
     'emoji tag sequence': (0x1F3F4, 0xE0067, 0xE0062, 0xE0065, 0xE006E, 0xE0067, 0xE007F),
     'prepended Kawi sign': (0x11F02, 0x61),
     'Zanabazar ra, Prepend before Unicode 17': (0x600, 0x11A3A) + (0x61,) * (unicodedata.unidata_version < '17'),
+    **{f'mark after a boundary U+{c:04X}': (c, 0x1036) for c in (   # the spacing marks Unicode does not join
+        0x102B, 0x102C, 0x1038, *range(0x1062, 0x1065), *range(0x1067, 0x106E), 0x1083, *range(0x1087, 0x108D),
+        0x108F, *range(0x109A, 0x109D), 0x1A61, 0x1A63, 0x1A64, 0xAA7B, 0xAA7D, 0x11720, 0x11721)},
 }
 
 
@@ -96,6 +99,8 @@ def test_a_hard_split_lands_on_the_last_cluster_boundary_in_the_window(tmp):
     assert [len(c) for c in MB.chunk_body('x' + chr(0x301) * 5000, 2000)] == [2000, 2000, 1001]
     assert [len(c) for c in MB.chunk_body('x' + chr(13) + chr(10) + chr(0x301) * 3000, 2000)] == [1, 2000, 1002]
     assert [len(c) for c in MB.chunk_body(chr(9) * 2 + chr(0x301) * 3000, 2000)] == [2000, 1002]
+    assert [len(c) for c in MB.chunk_body(chr(0x1000) + chr(0x102C) * 1999 + chr(0x1036), 2000)] == [1999, 2]
+    assert [len(c) for c in MB.chunk_body('x' + ''.join(map(chr, (0x915, 0x94D, 0x102C, 0x937))), 4)] == [4, 1]   # no conjunct across U+102C
     for ws in (chr(9), chr(0x3000), ' ', chr(10)):   # a window of whitespace is no chunk: the text after it survives and a blank body has none
         assert MB.chunk_body(ws * 5000, 2000) == [] and [c.strip() for c in MB.chunk_body(ws * 2001 + 'x', 2000)] == ['x'], ws
     for limit, body in ((0, ''), (0, 'abc'), (-3, 'abc')):   # a limit that holds no character is an error, never a hang

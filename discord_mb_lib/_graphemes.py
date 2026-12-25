@@ -10,9 +10,12 @@ def _cps(*spans: tuple[int, int]) -> frozenset[int]:
     return frozenset(chain.from_iterable(range(lo, hi + 1) for lo, hi in spans))
 
 
-# Extend, ZWJ, SpacingMark not in Mn/Mc/Me.
+# _JOINERS: Extend, ZWJ, SpacingMark not in Mn/Mc/Me; _APART: Mc in neither.
 _JOINERS = _cps((0x0E33, 0x0E33), (0x0EB3, 0x0EB3), (0x200C, 0x200D), (0xFF9E, 0xFF9F),
                 (0x1F3FB, 0x1F3FF), (0xE0020, 0xE007F))
+_APART = _cps((0x102B, 0x102C), (0x1038, 0x1038), (0x1062, 0x1064), (0x1067, 0x106D), (0x1083, 0x1083),
+              (0x1087, 0x108C), (0x108F, 0x108F), (0x109A, 0x109C), (0x1A61, 0x1A61), (0x1A63, 0x1A64),
+              (0xAA7B, 0xAA7B), (0xAA7D, 0xAA7D), (0x11720, 0x11721))
 _PREPEND = _cps((0x0600, 0x0605), (0x06DD, 0x06DD), (0x070F, 0x070F), (0x0890, 0x0891),
                 (0x08E2, 0x08E2), (0x0D4E, 0x0D4E), (0x110BD, 0x110BD), (0x110CD, 0x110CD),
                 (0x111C2, 0x111C3), (0x113D1, 0x113D1), (0x1193F, 0x1193F), (0x11941, 0x11941),
@@ -27,7 +30,7 @@ _RIS = ''.join(map(chr, range(0x1F1E6, 0x1F200)))
 
 
 def _joins(c: str) -> bool:
-    return ord(c) in _JOINERS or unicodedata.category(c) in ('Mn', 'Mc', 'Me', 'Cn')
+    return ord(c) in _JOINERS or (ord(c) not in _APART and unicodedata.category(c) in ('Mn', 'Mc', 'Me', 'Cn'))
 
 
 def _jamo(c: str) -> str:
