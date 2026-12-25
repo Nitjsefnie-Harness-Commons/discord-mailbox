@@ -14,6 +14,7 @@ import stat
 import sys
 import contextlib
 import errno
+import functools
 import hashlib
 import hmac
 import inspect
@@ -3568,7 +3569,9 @@ class _Killed(BaseException):
 
 
 def _killed(act, at):
-    """Run `act` until its `at`th change to a file, a write being two: before it and halfway. No later change is made, so a kill's own files are left; False once `act` ended first."""
+    """Run `act` until its `at`th change to a file, a write being two: before it and halfway.
+
+    No later change is made, so a kill's own files are left; False once `act` ended first."""
     steps, dead = itertools.count(1), []
 
     def step(name, real):
@@ -3577,7 +3580,8 @@ def _killed(act, at):
                 return real(*args, **kwargs)
             for torn in (False, True)[:1 + (name == "write")]:
                 if dead or next(steps) == at:
-                    _ = torn and not dead and real(args[0], args[1][:len(args[1]) // 2])
+                    if torn and not dead:
+                        real(args[0], args[1][:len(args[1]) // 2])
                     dead.append(name)
                     raise _Killed
             return real(*args, **kwargs)
@@ -3589,41 +3593,60 @@ def _killed(act, at):
 
 
 def test_connector_log_named_path_survives_a_kill_at_every_change_to_a_file(tmp, monkeypatch):
-    """Killed at each, a first start that migrates, a rotating write, and a start after one killed with its first temp unrecorded lose no line; two starts then agree, and a rotation leaves no hidden name."""
+    """No kill loses a line or stops a start, and a later rotation leaves no hidden name.
+
+    Killed at each change: a first start that migrates, a rotating write, and a start after one killed with its first temp unrecorded."""
     monkeypatch.setenv("DISCORD_MAILBOX_DISCORD_MB_PORTABLE_PUBLICATION", "1")
     monkeypatch.setattr(os, "fsync", lambda fd: None)  # a kill loses no unsynced byte
-    m, lines, seen, unrecorded = _mod(), [f"record {n:04d}" for n in range(8)], set(), 0
+    m, lines = _mod(), [f"record {n:04d}" for n in range(8)]
+    seen, unrecorded = set(), 0  # the hidden names each kill left in the lock root; the first kill that leaves a temp beside the log
 
     def opened(case):
         return contextlib.closing(m._ConnectorLogWriter(case / "c.log", max_bytes=32, backup_count=3, lock_root=case / "locks"))
 
     def start(case):
         with opened(case) as writer:
-            return writer._current_staging_key(), (case / "locks" / "connector-staging.key").read_bytes(), sorted(os.listdir(case / "locks"))
+            key = (case / "locks" / "connector-staging.key").read_bytes()
+            return writer._current_staging_key(), key, sorted(os.listdir(case / "locks"))
 
     def write(case, *records):
         with opened(case) as writer:
-            _ = [writer.write(record) for record in records]
+            for record in records:
+                writer.write(record)
+
+    def generic(name):  # without the log's digest, a file's identity
+        return re.sub("[0-9a-f]{32}", "J", re.sub(r"[0-9]+-[0-9]+\.tmp$", "", name))
     for kind in ("start", "rotate", "again"):
         for at in itertools.count(1):
             (case := Path(tmp) / f"{kind}-{at}").mkdir()
             (case / "c.log").write_bytes("".join(f"{line}\n" for line in lines[:4]).encode())
-            _ = kind == "rotate" and start(case), kind == "again" and _killed(lambda case=case: start(case), unrecorded)
-            died = _killed(lambda case=case, kind=kind: write(case, lines[4]) if kind == "rotate" else start(case), at)
-            seen.add(frozenset(re.sub("[0-9a-f]{32}", "J", re.sub(r"[0-9]+-[0-9]+\.tmp$", "", name)) for name in _hidden(case / "locks")) if (case / "locks").exists() else frozenset())
-            unrecorded = unrecorded or at * bool(_hidden(case))  # the first kill that leaves a temp beside the log
+            act = functools.partial(start, case)
+            if kind == "rotate":
+                start(case)
+                act = functools.partial(write, case, lines[4])
+            elif kind == "again":
+                _killed(act, unrecorded)
+            died = _killed(act, at)
+            if (case / "locks").exists():
+                seen.add(frozenset(map(generic, _hidden(case / "locks"))))
+            if not unrecorded and _hidden(case):
+                unrecorded = at
             first, second = start(case), start(case)
             assert first == second and first[0] == first[1] and len(first[0]) == 32, (kind, at, first, second)
             write(case, *lines[5:])
             window = [slot.read_bytes() for slot in reversed(_window(case / "c.log"))]
             kept = lines if kind == "rotate" and not died else lines[:4] + lines[5:]
-            assert b"".join(window).decode().splitlines() == kept and len(window) == 4 and max(map(len, window)) <= 32, (kind, at, window)
-            assert not _hidden(case) and not _hidden(case / "locks") and not list((case / "locks").glob("*.json")), (kind, at, _hidden(case), _hidden(case / "locks"))
+            assert b"".join(window).decode().splitlines() == kept, (kind, at, window)
+            assert len(window) == 4 and max(map(len, window)) <= 32, (kind, at, window)
+            left = _hidden(case) + _hidden(case / "locks") + list((case / "locks").glob("*.json"))
+            assert not left, (kind, at, left)
             if not died:
                 break
-    for target in ("connector-staging.key", "J.migrate.json", "J.rotate.json"):  # a kill came before the stage's link and inside the removal of each name
+    # One kill left only the proof, and one came inside the removal of each name.
+    for target in ("connector-staging.key", "J.migrate.json", "J.rotate.json"):
         names = [f".{target}.create{suffix}" for suffix in ("-proof", ".claim", ".claim.tmp", ".tmp", ".payload")]
-        assert {names[0]} in seen and {f".{name}.unlink-" for name in names} <= frozenset().union(*seen), (target, seen)
+        assert {names[0]} in seen, (target, seen)
+        assert {f".{name}.unlink-" for name in names} <= frozenset().union(*seen), (target, seen)
 
 
 def test_connector_log_start_finishes_only_its_own_cut_short_removals(tmp):
@@ -3632,8 +3655,12 @@ def test_connector_log_start_finishes_only_its_own_cut_short_removals(tmp):
     root, claim, left = Path(os.environ[LOCK_ROOT_ENV]), ".connector-staging.key.create.claim", []
     for name, directory, off in ((claim, False, 0), (claim, False, 1), (claim, True, 0), (".connector-staging.key", False, 0)):
         made = root / "made"
-        _ = made.mkdir() if directory else made.write_bytes(b"KEPT")
-        left.append(made.rename(root / f".{name}.unlink-{(info := os.lstat(made)).st_dev + off}-{info.st_ino}.tmp"))
+        if directory:
+            made.mkdir()
+        else:
+            made.write_bytes(b"KEPT")
+        info = os.lstat(made)
+        left.append(made.rename(root / f".{name}.unlink-{info.st_dev + off}-{info.st_ino}.tmp"))
     _restart(path, 32, 1)
     assert [entry.exists() for entry in left] == [False, True, True, True]
 
