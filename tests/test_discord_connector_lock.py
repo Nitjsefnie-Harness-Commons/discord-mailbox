@@ -47,12 +47,12 @@ def test_only_lock_contention_reads_as_already_running(tmp):
     sys.path.insert(0, _util.SCRIPTS)
     from discord_mb_lib import connector as c
     pidfile = Path(tmp) / "connector.pid"
-    held = c._ConnectorOwnership(pidfile)
-    try:
-        owner, refusal = c._claim_ownership("agent", pidfile)
-        assert owner is None and "already running" in refusal, refusal
-    finally:
-        held.close()
+    with contextlib.closing(c._ConnectorOwnership(pidfile)) as held:
+        for record in ("", "4194000\n"):        # no readable owner, then a dead one
+            pidfile.write_text(record)
+            owner, refusal = c._claim_ownership("agent", pidfile)
+            assert owner is None and "already running" in refusal, refusal
+            assert held.path.exists() and pidfile.exists(), "a refused claim deleted the holder's files"
 
     real = c._ConnectorOwnership
     calls = []
@@ -65,27 +65,27 @@ def test_only_lock_contention_reads_as_already_running(tmp):
 
     # The recorded owner is gone: clean up its stale state, then claim.
     pidfile.write_text("4194000\n")             # above any default pid_max
-    stale_lock = Path(tmp) / ".connector.pid.lock"
-    stale_lock.write_bytes(b"\0")
-    c._ConnectorOwnership = denied_once
-    try:
+    (Path(tmp) / ".connector.pid.lock").write_bytes(b"\0")
+    with mock.patch.object(c, "_ConnectorOwnership", denied_once):
         owner, refusal = c._claim_ownership("agent", pidfile)
-    finally:
-        c._ConnectorOwnership = real
     assert owner is not None and refusal is None, refusal
     assert not pidfile.exists(), "the dead owner's PID file survived cleanup"
     owner.close()
 
-    # No readable record of an owner: report the access error, delete nothing.
-    pidfile.unlink(missing_ok=True)
-    calls.clear()
-    c._ConnectorOwnership = lambda path: (_ for _ in ()).throw(c._OwnershipAccessError("cannot use ownership lock: Permission denied"))
-    try:
+    # No record of an owner; the open fails with an errno a held lock also gives.
+    with mock.patch("os.open", side_effect=PermissionError(errno.EACCES, "Permission denied")):
         owner, refusal = c._claim_ownership("agent", pidfile)
-    finally:
-        c._ConnectorOwnership = real
     assert owner is None and "Permission denied" in refusal, refusal
-    assert "already running" not in refusal and "not another connector" in refusal
+    assert "already running" not in refusal and "cannot claim its state" in refusal and "not another connector" in refusal, refusal
+
+
+def test_a_live_process_that_is_no_connector_is_a_gone_owner(tmp):
+    """The recorded PID was recycled: alive, but no connector."""
+    from discord_mb_lib import connector as c
+    pidfile = Path(tmp) / "connector.pid"
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE) as child:
+        pidfile.write_text(f"{child.pid}\n")
+        assert c._recorded_owner(pidfile, "agent") == ("gone", child.pid)
 
 
 def test_only_a_held_log_reads_as_already_owned(tmp):
