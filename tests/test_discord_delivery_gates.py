@@ -210,8 +210,8 @@ def test_the_connector_applies_the_allow_lists_and_the_cap_to_both_writers(tmp):
         tmp, {ENV[0]: f"{ALICE},{RAW}", ENV[1]: str(GUILD), ENV[2]: "1/3600"}, script)
     assert inbox == {101, 104, 106}, inbox
     assert events == [101, 104, 106] and reactions == [101, 104, 106], (events, reactions)
-    assert [p and Path(p).name for p in client.relayed] == [None, "106.json", "106.json", None], (
-        client.relayed)
+    record = Path(tmp) / "inbox" / "106.json"
+    assert client.relayed == [None, record, record, None], client.relayed
     assert log.count("allow-list") == 2 and log.count("rate limit") == 2, log
     assert "not delivered: 106 " not in log, "a duplicate was judged by the gates"
 

@@ -7,8 +7,10 @@ survives a connector restart and a reboot.
 # pylint: disable=attribute-defined-outside-init, no-member
 # _FakeClient stands in for discord.py's client, whose event handlers
 # are attached by decorator at registration time rather than declared.
+import os
 import sys
 from pathlib import Path
+from unittest import mock
 
 import _gateway
 import _util
@@ -239,24 +241,23 @@ def test_heartbeat_goes_out_once_a_day_whether_or_not_the_registry_can_be_writte
 
 
 def test_the_heartbeat_watcher_emits_and_logs_once_when_the_registry_write_fails(tmp):
-    from asyncio import Event, sleep as real_sleep, wait_for
-    from unittest import mock
-
-    writes, reads, ticked = [], [], Event()
+    writes = []
 
     def refuse(identity, _reg, flavor):
         writes.append((identity, flavor))
         raise NotADirectoryError("home")
 
-    async def script(client):
+    async def script(client, _reads):
         from discord_mb_lib import connector as c
-        c.write_extension_registry, c.read_extension_registry = refuse, lambda *args: reads.append(args) or (len(reads) >= 2 and ticked.set()) or {}    # run() restores both
-        await wait_for(ticked.wait(), 60)    # ticks of the 300 s loop, sped up below
-        client.closed = True
-    with mock.patch("asyncio.sleep", lambda delay, *a: real_sleep(0.01 if delay == 300 else delay, *a)):
-        client = _gateway.run(tmp, script, keep=("heartbeat_watcher",))
-    assert len(reads) >= 2 and writes == [("gate-test", "claude")]    # several ticks, one write
-    assert [e["event"] for e in client.events].count("heartbeat") == 1
+        c.write_extension_registry = refuse    # run() restores it
+        _fake_pkg(tmp, "installed", "1.10.0")
+        await client.passes("heartbeat_watcher")
+    client, reads = _run_installed(tmp, script, "heartbeat_watcher")
+    assert writes == [("gate-test", "claude")]    # several ticks, one write
+    beats = [e for e in client.events if e["event"] == "heartbeat"]
+    assert len(beats) == 1, f"one heartbeat a day, not {len(beats)}"
+    assert beats[0].get("running_version") == "1.0.0", f"the heartbeat misnames the code that emitted it: {beats}"
+    assert reads == ["running", "stat"], f"the heartbeat loop checks the package: {reads}"    # start-up's own two reads
     assert client.log.count("heartbeat date not persisted: NotADirectoryError") == 1
 
 
@@ -397,72 +398,41 @@ def test_stat_signature_of_an_unreadable_root_is_unknown(tmp):
     assert _mod(tmp).package_stat_signature(Path(tmp) / "not-installed") is None
 
 
-def _connector_source():
-    return (Path(_util.SCRIPTS) / "discord_mb_lib" / "connector.py").read_text(encoding="utf-8")
+def _run_installed(tmp, script, watcher):
+    """Run `watcher` over a fake installed package 1.0.0 -> (client, the reads of that package, in order)."""
+    from discord_mb_lib import connector as c
+    pkg, reads = _fake_pkg(tmp, "installed", "1.0.0"), []
+
+    def reading(name, function):
+        return lambda: reads.append(name) or function(pkg)
+    with mock.patch.multiple(c, running_fingerprint=reading("running", c.package_fingerprint),
+                             package_fingerprint=reading("hash", c.package_fingerprint),
+                             package_stat_signature=reading("stat", c.package_stat_signature)):
+        return _gateway.run(tmp, lambda client: script(client, reads), keep=(watcher,), instant=True), reads
 
 
-def _heartbeat_watcher_source():
-    """The body of the periodic task, which is where the check belongs."""
-    parts = _connector_source().split("async def heartbeat_watcher", 1)
-    assert len(parts) == 2, "connector no longer runs a heartbeat watcher"
-    return parts[1].split("\n    async def ", 1)[0]
-
-
-def test_the_connector_captures_what_it_is_running_at_startup(_tmp):
-    """Captured once, at import time -- later reads describe the install."""
-    assert "running_fingerprint()" in _connector_source()
-
-
-def test_the_heartbeat_carries_the_running_version(_tmp):
-    body = _heartbeat_watcher_source()
-    assert "'event': 'heartbeat'" in body, "heartbeat no longer emitted here"
-    assert "running_version" in body, "the heartbeat says nothing about which code emitted it"
-
-
-def test_the_connector_does_not_restart_itself_when_the_install_moves(_tmp):
+def test_an_install_under_a_running_connector_is_reported_once_and_restarts_nothing(tmp):
     """Replacing a live gateway connection is the owning session's decision."""
-    body = _version_watcher_source()
-    for forbidden in ("os.execv", "os.execl", "sys.exit", "client.close", "os._exit"):
-        assert forbidden not in body, f"{forbidden} in the version check"
+    left, cadence = [], _mod(tmp).PACKAGE_CHECK_SECONDS
 
-
-def _version_watcher_source():
-    """The body of the task that watches the install, whatever it is called."""
-    parts = _connector_source().split("async def version_watcher", 1)
-    assert len(parts) == 2, "connector no longer runs a dedicated version watcher"
-    return parts[1].split("\n    async def ", 1)[0]
-
-
-def test_the_installed_package_is_checked_on_its_own_cadence(_tmp):
-    """A daily heartbeat and an install watch have nothing in common but a
-    loop; inheriting the heartbeat's 300s left an install undetected for up to
-    five minutes, which is not fast enough to replace an external file watch."""
-    body = _version_watcher_source()
-    assert "package_change_event" in body, "the version watcher compares nothing"
-    interval = _connector_source().split("PACKAGE_CHECK_SECONDS = ", 1)
-    assert len(interval) == 2 or "PACKAGE_CHECK_SECONDS" in body, "the cadence is not named, so it cannot be seen to differ from 300s"
-
-
-def test_the_package_check_stats_before_it_hashes(_tmp):
-    """Hashing half a megabyte every few seconds in the gateway's own loop is
-    the cost that makes a short interval unaffordable; the stat pass is not."""
-    body = _version_watcher_source()
-    assert "package_stat_signature" in body, "the watcher hashes unconditionally instead of stat-gating the hash"
-
-
-def test_the_heartbeat_loop_no_longer_carries_the_package_check(_tmp):
-    body = _heartbeat_watcher_source()
-    assert "package_change_event" not in body, "the package check is still on the daily heartbeat's cadence"
-    assert "'event': 'heartbeat'" in body, "heartbeat no longer emitted here"
-
-
-def test_extension_list_reports_the_running_and_installed_versions(_tmp):
-    """The on-demand half: one call answers "have I drifted?"."""
-    parts = _connector_source().split("async def op_extension_list", 1)
-    assert len(parts) == 2, "connector no longer serves extension-list"
-    body = parts[1].split("\n    async def ", 1)[0]
-    assert "running_version" in body, "extension list names no running version"
-    assert "installed_version" in body, "extension list cannot show a divergence without the installed version"
+    async def script(client, reads):
+        await client.passes("version_watcher")
+        assert reads.count("stat") > 2 and "hash" not in reads, f"an unchanged package was hashed: {reads}"
+        _fake_pkg(tmp, "installed", "1.10.0")
+        await client.passes("version_watcher")
+        assert not left and not client.closed, f"the connector left when the install moved: {left}"
+        assert reads.count("hash") == 1, f"one install costs one hash: {reads}"
+        await client.ask({"list": {"op": "extension-list"}})
+    with mock.patch.multiple(os, **dict.fromkeys(("execv", "execve", "_exit"), lambda *args: left.append(args))):
+        client, reads = _run_installed(tmp, script, "version_watcher")
+    assert [e for e in client.events if e["event"] == "version_changed"] == [
+        {"event": "version_changed", "identity": "gate-test", "running": "1.0.0", "installed": "1.10.0", "restart_required": True}], client.events
+    assert reads.count("running") == 1, "the running code is captured once, at startup: a later read describes the install"
+    listed = client.responses["list"]
+    assert listed["running_version"] == "1.0.0", f"extension-list misnames the running version: {listed}"
+    assert listed["installed_version"] == "1.10.0", f"extension-list misnames the installed version: {listed}"
+    assert set(client.sleeps["version_watcher"]) == {cadence} and cadence <= 30, (
+        f"the install watch must run well under the heartbeat's 300 s: {client.sleeps['version_watcher']}")
 
 
 # ------------------------------------------------------ ctx.on subscription
@@ -694,23 +664,3 @@ def test_deliver_without_a_connector_writer_fails_loudly(tmp):
         assert "cannot deliver messages" in str(exc), exc
     else:
         raise AssertionError("deliver silently accepted a missing writer")
-
-
-def test_connector_supplies_its_real_inbox_writer_to_extensions(_tmp):
-    """The context is only useful if the connector wires the real writer.
-
-    The pipeline itself cannot be exercised here -- it needs a live gateway --
-    so pin the wiring and the return value that makes `deliver` reportable.
-    """
-    source = _connector_source()
-    start = source.split("async def _extension_start", 1)
-    assert len(start) == 2, "connector no longer starts extensions here"
-    construction = start[1].split("await setup(ctx)", 1)[0]
-    assert "deliver=write_inbox" in construction, ("extensions are built without the connector's inbox writer, so "
-                                                   "ctx.deliver cannot reach the arriving-message pipeline")
-
-    writer = source.split("async def write_inbox", 1)
-    assert len(writer) == 2, "connector no longer defines write_inbox"
-    body = writer[1].split("\n    @client.event", 1)[0]
-    assert "return path" in body, ("write_inbox reports nothing, so ctx.deliver cannot say where the "
-                                   "record landed")

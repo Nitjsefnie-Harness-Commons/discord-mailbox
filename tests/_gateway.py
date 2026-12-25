@@ -64,10 +64,11 @@ def inbox(tmp, msg_id=None):
     return json.loads((root / f"{msg_id}.json").read_text(encoding="utf-8"))
 
 
-def run(tmp, script, entries=None, env=None, identity="gate-test", extension=False, outbox=False, keep=(), others=(), lock_root=None):
+def run(tmp, script, entries=None, env=None, identity="gate-test", extension=False, outbox=False, keep=(), others=(), lock_root=None, flavor="claude", instant=False):
     """Let `script(client)` drive the connector; `entries` is the directory history, newest first;
     `outbox` also runs its outbox watcher (ticks once a second, files in `tmp/state/outbox`), `keep`
-    names more watchers to run, `others` are guilds the bot is in before the main one, `lock_root` (default `tmp/locks`) holds its locks.
+    names more watchers to run, `others` are guilds the bot is in before the main one, `lock_root` (default `tmp/locks`) holds its locks,
+    `instant` ends the connector module's own sleeps at once and records them in `client.sleeps`, by coroutine name.
     -> the client (`events`, `reactions`, `log`); skipped without discord.py.
     The settings-file cache is pinned empty, so only `env` (a blank counts as unset) feeds `setting()`."""
     if not have_discord():
@@ -126,7 +127,7 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
             self.loop = types.SimpleNamespace(create_task=self.tasks.append)
             self.bridge, self.directory, self.attachments = guild.text_channels
             self.guild, self.dm, self.dms, self.responses, self.fresh = guild, DM, {}, {}, {}
-            self.reactions, self.events, self.log = [], [], ""
+            self.reactions, self.events, self.log, self.sleeps = [], [], "", {}
             self.message = functools.partial(message, reactions=self.reactions)
 
         def event(self, function):    # discord.Client.event binds the attribute an extension wraps
@@ -136,6 +137,16 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
 
         def is_closed(self):
             return self.closed
+
+        async def close(self):
+            self.closed = True
+
+        async def passes(self, watcher, times=2):
+            """Wait until a kept `watcher` of an `instant` run has gone round `times` more, or the client closed."""
+            goal = len(self.sleeps.get(watcher, ())) + times
+            async with asyncio.timeout(60):
+                while len(self.sleeps.get(watcher, ())) < goal and not self.closed:
+                    await asyncio.sleep(0)
 
         def get_user(self, user_id):
             return types.SimpleNamespace(id=user_id, dm_channel=self.dms.setdefault(user_id, DM(user_id)))
@@ -177,13 +188,18 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
                 self.closed = True
                 await asyncio.gather(*watchers)
 
+    async def sleep(delay, result=None):
+        clients[-1].sleeps.setdefault(asyncio.current_task().get_coro().__name__, []).append(delay)
+        return await asyncio.sleep(0, result)
+
     swaps = {"state_dir": lambda identity: state, "inbox_dir": lambda identity: root / "inbox",
              "sweep_status_plugin": lambda identity: None, "STATE_ROOT": root / "mailbox",
              "default_status_plugin": lambda flavor: root / "no-such-plugin",
              "read_extension_registry": lambda identity, flavor=None: {"path": str(ext)} if extension else {},
              "msg_cache_dir": lambda: root / "msgs", "pins_dir": lambda: root / "pins", "TOKEN_DIR": root / "tokens",
              "meta_in_dir": lambda identity: in_dir, "meta_out_dir": lambda identity: out_dir,
-             "outbox_dir": lambda identity: out_box, "write_extension_registry": lambda *args: None}
+             "outbox_dir": lambda identity: out_box, "write_extension_registry": lambda *args: None,
+             **({"asyncio": types.SimpleNamespace(**{**vars(asyncio), "sleep": sleep})} if instant else {})}
     for d in (in_dir, out_dir, out_box, root / "inbox", root / "msgs"):
         d.mkdir(parents=True, exist_ok=True)
     saved = {n: getattr(c, n) for n in swaps}
@@ -199,7 +215,7 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
         _directory.monotonic = lambda: clients[-1].clock[0]
         with _util.lock_root(c, lock_root or root / "locks"), contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(out):
             c.connector_main(identity, claude_pid=os.getpid(), token="unused",
-                             log_path=root / "connector.log", flavor="claude")
+                             log_path=root / "connector.log", flavor=flavor)
     finally:
         for n, v in saved.items():
             setattr(c, n, v)
