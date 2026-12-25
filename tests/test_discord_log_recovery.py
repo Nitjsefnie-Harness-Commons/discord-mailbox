@@ -372,10 +372,7 @@ def _version_3_rotation(m, path, slot, stage):
     for i, data in enumerate(new):
         enveloped = _envelope(writer, "rotate", i, slots[i], data)
         temps[i].write_bytes(data if i < slot else stage(data, enveloped) if i == slot else enveloped)
-
-    def ident(name):
-        return list(m._ConnectorOwnership._identity_for(name))
-    sha = writer._sha256_bytes
+    ident, sha = m._ConnectorOwnership._identity_for, writer._sha256_bytes
     manifest = {
         "version": 3, "kind": "rotate", "token": writer._identity_digest, "state": "prepared", "root": str(path.parent),
         "log_name": "c.log", "backup_count": 2, "transaction_nonce": nonce,
@@ -416,8 +413,7 @@ def test_a_version_3_journal_left_by_the_previous_release_recovers_or_refuses(tm
                 break
     assert {("enveloped", *left) for left in ((0, 0), (0, 5), (1, 0), (1, 10))} <= torn, torn  # kills left each temp empty and half written
     for name, slot, refusal in (("bare", 1, "c.log has no staged replacement"), ("empty", 1, "staging temp size mismatch"), ("start", 0, "staging temp size mismatch")):
-        path = Path(tmp) / f"refused-{name}-{slot}" / "c.log"
-        journal, temps = _version_3_rotation(m, path, slot, stages[name])
+        journal, temps = _version_3_rotation(m, path := Path(tmp) / f"refused-{name}-{slot}" / "c.log", slot, stages[name])
         if name == "bare":
             temps[2].unlink()
         else:  # the file the torn temp was staged from has changed since
@@ -428,6 +424,10 @@ def test_a_version_3_journal_left_by_the_previous_release_recovers_or_refuses(tm
             m._ConnectorLogWriter(path, 32, 2)
         assert refusal in str(caught[0]), (name, slot, caught)
         assert {p.name: p.read_bytes() for p in (journal, *path.parent.glob("*c.log*")) if p.is_file()} == before, (name, slot)
+    temp, real = _version_3_rotation(m, path := Path(tmp) / "swapped" / "c.log", 0, stages["empty"])[1][0], m._ConnectorLogWriter._apply_rotation
+    with _patched(m._ConnectorLogWriter, _apply_rotation=lambda *args: (_rebind(temp, b"X\n"), real(*args))), _refuses("a swapped temp was used") as caught:
+        m._ConnectorLogWriter(path, 32, 2)
+    assert "temp was rebound before preparation" in str(caught[0]) and temp.read_bytes() == b"X\n", caught
 
 
 def test_a_record_appended_after_a_torn_journal_record_is_the_state_read_back(tmp):

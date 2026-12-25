@@ -270,11 +270,12 @@ class _RotationRecovery:
                             expected_digest=entry['sha256'], **entry['context'])
                     except RuntimeError:
                         # Torn by a kill; the next entry's slot holds it.
-                        sources = [newer['destination'] for newer in entries[position + 1:position + 2]
-                                   if self._file_matches_state(newer['destination'], entry['size'], entry['sha256'])]
-                        if method != 'stage' or not sources:
+                        if method != 'stage' or position + 1 == len(entries):
                             raise
-                        entry['source'] = sources[0]
+                        newer_slot = entries[position + 1]['destination']
+                        if not self._file_matches_state(newer_slot, entry['size'], entry['sha256']):
+                            raise
+                        entry['rebuild_from'] = newer_slot
                 elif not self._file_matches_state(temporary, entry['size'], entry['sha256']):
                     raise RuntimeError(
                         f'connector log staging temp digest mismatch: {temporary}')
@@ -325,8 +326,11 @@ class _RotationRecovery:
                             temporary, expected_destination=destination,
                             identity=entry['staged'][0], entry_identity=entry['staged'][1])
                     else:
+                        if self._slot_identity(temporary) != entry['staged']:
+                            raise RuntimeError(
+                                f'connector log staging temp was rebound before preparation: {temporary}')
                         self._prepare_staged_for_replace(
-                            temporary, entry['size'], entry['sha256'], entry.get('source'), **entry['context'])
+                            temporary, entry['size'], entry['sha256'], entry.get('rebuild_from'), **entry['context'])
                     self._revalidate_destination(destination, *observed)
                     self._revalidate_staged_for_replace(temporary)
                     os.replace(temporary, destination)
