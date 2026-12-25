@@ -977,10 +977,10 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         _temporary, claim, _payload = cls._named_publish_paths(path)
         return claim.with_name(claim.name + '.tmp')
 
-    @classmethod
-    def _named_transaction_paths(cls, path):
-        return (*cls._named_publish_paths(path), cls._named_claim_staging_path(path),
-                cls._named_claim_proof_path(path))
+    def _named_transaction_paths(self):
+        for path in (self._staging_key_path(), self._rotation_manifest_path(), self._migration_manifest_path()):
+            yield from (*self._named_publish_paths(path), self._named_claim_staging_path(path),
+                        self._named_claim_proof_path(path))
 
     @staticmethod
     def _named_claim_proof_path(path):
@@ -2121,7 +2121,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             raise last_error
         try:
             if not self._staging_key_authority_seeded:
-                self._finish_cut_removals(*self._named_transaction_paths(path))
+                self._finish_cut_removals(path.parent, self._named_transaction_paths())
             try:
                 existing = self._read_secure_staging_key(path)
             except FileNotFoundError:
@@ -2596,15 +2596,18 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                     pass
 
     @staticmethod
-    def _finish_cut_removals(*paths):
+    def _finish_cut_removals(directory, paths):
         """Finish each removal a kill cut between ``_unlink_if_identity``'s rename and unlink.
 
-        ``paths`` share one directory, which is listed: for a start, never for a rotation.
+        ``paths``, all in ``directory``, are read only if one was cut.  A listing is
+        for a start, never on an ordinary rotation.
         """
-        names = '|'.join(re.escape(path.name) for path in paths)
-        for entry in paths[0].parent.iterdir():
-            cut = re.fullmatch(rf'\.(?:{names})\.unlink-(\d+)-(\d+)\.tmp', entry.name)
-            if (cut and _ConnectorOwnership._entry_identity(entry) == cut.groups() and
+        cuts = [name for name in os.listdir(directory) if '.unlink-' in name]
+        names = [path.name for path in paths] if cuts else []
+        for cut in cuts:
+            entry = Path(directory, cut)
+            identity = '-'.join(_ConnectorOwnership._entry_identity(entry) or ())
+            if (cut in [f'.{name}.unlink-{identity}.tmp' for name in names] and
                     entry.is_file(follow_symlinks=False)):
                 try:
                     entry.unlink()
@@ -2625,7 +2628,7 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         created = set(self._journal_temporary_paths(
             manifest, root, kind, log_name, field='created_temporaries'))
         if planned and root.is_dir():
-            self._finish_cut_removals(*planned)
+            self._finish_cut_removals(root, planned)
         context_by_temp = {}
         identity_by_temp = {}
         entries = manifest.get('destinations', [])
@@ -3191,8 +3194,6 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
         journal_present = False
         journals = ((self._rotation_manifest_path(), 'rotate'),
                     (self._migration_manifest_path(), 'migrate'))
-        self._finish_cut_removals(*(
-            path for journal, _kind in journals for path in self._named_transaction_paths(journal)))
         for journal, _kind in journals:
             # The journal pathname may already be published when cleanup is
             # interrupted.  Sweep its authenticated fixed proof/stage pair
