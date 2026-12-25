@@ -17,7 +17,7 @@ DOWNLOADS = (  # attachment name, the file it is saved as, why it is skipped
     ("../../escaped.txt", "escaped.txt", None), ("..\\..\\win.txt", "win.txt", None),
     ("sub/escaped.txt", None, "an earlier attachment on this message is saved as 'escaped.txt'"),
     ("dir/", None, "file name reduces to ''"), ("x/.", None, "file name reduces to '.'"), ("loop.txt", None, "'loop.txt' does not resolve"),
-    ("x\\..", None, "file name reduces to '..'"), ("old.txt", "old.txt", None),   # already there: overwritten
+    ("x\\..", None, "file name reduces to '..'"), ("nul\0", None, "'nul\\x00' does not resolve"), ("old.txt", "old.txt", None),   # already there: overwritten
     ("link.txt", None, "'link.txt' does not resolve inside dest_dir"),
     ("self", None, "'self' does not resolve inside dest_dir"), ("sub", None, "'sub' is a directory"),
     ("alias.txt", None, "'alias.txt' is the file an earlier attachment on this message is saved as"))

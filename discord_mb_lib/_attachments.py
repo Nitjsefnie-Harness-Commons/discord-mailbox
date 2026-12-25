@@ -16,7 +16,7 @@ def _target(dest: Path, filename: str, targets: list[Path]) -> Path | str:
             resolved = target.resolve(strict=True)
         except FileNotFoundError:
             resolved = target.resolve()
-    except OSError:
+    except (OSError, ValueError):
         return f'{name!r} does not resolve'
     # both sides resolved, as macOS /var is a symlink; strictly inside, as `C:` on Windows names dest itself
     if dest.resolve() not in resolved.parents:
