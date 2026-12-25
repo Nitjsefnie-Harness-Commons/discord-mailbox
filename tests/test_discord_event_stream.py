@@ -1,23 +1,28 @@
-"""Source-only tests for the bounded leech streams.
+"""Tests for the bounded leech streams.
 
 Two append-only files need a size bound like the connector log's: the JSON
 event stream leeches follow, and the human `leech.log` several leech processes
-share.  These tests drive the writers and the reader cursor directly -- no
-Discord client, no connector process -- and cover the Windows lock path by
+share.  These tests drive the writers and the reader cursor directly, then the
+connector and the leech that use them, and cover the Windows lock path by
 substituting the platform module, so one host exercises every branch.
 """
 # pylint: disable=subprocess-run-check
 # Every subprocess.run below is a probe whose exit status is the
 # assertion; check=True would raise before the test could read it.
+import contextlib
+import functools
 import importlib.util
 import json
 import os
 import subprocess
 import sys
 import threading
+import time
 import types
 from pathlib import Path
+from unittest import TestCase, mock
 
+import _gateway
 import _util
 
 MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
@@ -40,8 +45,7 @@ def _record(index):
 def test_event_stream_keeps_total_storage_within_the_documented_bound(tmp):
     """Continuous events keep one active segment plus `retain` retired ones."""
     m = _mod()
-    writer = m._EventStreamWriter(tmp, max_bytes=256, retain=2)
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=256, retain=2)) as writer:
         for index in range(400):
             writer.write(_record(index))
         segments = _segments(tmp)
@@ -51,20 +55,15 @@ def test_event_stream_keeps_total_storage_within_the_documented_bound(tmp):
         # record of overshoot per segment (records are never split).
         assert total <= 3 * (256 + 128), total
         assert writer.generation > 3, writer.generation
-    finally:
-        writer.close()
 
 
 def test_event_stream_never_splits_a_record(tmp):
     """Every surviving line is one complete JSON object, multi-byte included."""
     m = _mod()
-    writer = m._EventStreamWriter(tmp, max_bytes=200, retain=2)
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=200, retain=2)) as writer:
         for index in range(200):
             writer.write(json.dumps({"n": index, "body": "žluťoučký kůň " * 3},
                                     ensure_ascii=False))
-    finally:
-        writer.close()
     seen = 0
     for segment in _segments(tmp):
         raw = segment.read_bytes()
@@ -79,14 +78,11 @@ def test_event_stream_never_splits_a_record(tmp):
 def test_event_stream_writes_an_oversized_record_whole(tmp):
     """A record larger than a segment is never truncated to fit the bound."""
     m = _mod()
-    writer = m._EventStreamWriter(tmp, max_bytes=64, retain=2)
     big = json.dumps({"event": "message", "body": "x" * 500})
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=64, retain=2)) as writer:
         writer.write(_record(0))
         writer.write(big)
         writer.write(_record(1))
-    finally:
-        writer.close()
     lines = []
     for segment in _segments(tmp):
         lines.extend(segment.read_bytes().splitlines())
@@ -96,22 +92,16 @@ def test_event_stream_writes_an_oversized_record_whole(tmp):
 def test_event_stream_new_master_starts_a_fresh_generation(tmp):
     """A replacement master retires its predecessor's segments and legacy log."""
     m = _mod()
-    first = m._EventStreamWriter(tmp, max_bytes=256, retain=2)
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=256, retain=2)) as first:
         for index in range(40):
             first.write(_record(index))
         first_generation = first.generation
-    finally:
-        first.close()
     (Path(tmp) / "events.jsonl").write_text("legacy\n", encoding="utf-8")
 
-    second = m._EventStreamWriter(tmp, max_bytes=256, retain=2)
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=256, retain=2)) as second:
         assert second.generation > first_generation
         assert _segments(tmp) == [second.path]
         assert not (Path(tmp) / "events.jsonl").exists()
-    finally:
-        second.close()
 
 
 def test_event_stream_prune_tolerates_an_undeletable_segment(tmp):
@@ -143,40 +133,33 @@ def test_event_stream_prune_tolerates_an_undeletable_segment(tmp):
 def test_reader_attaches_at_the_live_end_without_replaying_history(tmp):
     """A leech joining mid-stream sees new events only."""
     m = _mod()
-    writer = m._EventStreamWriter(tmp, max_bytes=4096, retain=2)
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=4096, retain=2)) as writer:
         writer.write(_record(0))
         reader = m._EventStreamReader.attach(tmp)
         assert reader.read() == []
         writer.write(_record(1))
         assert [json.loads(line)["n"] for line in reader.read()] == [1]
-    finally:
-        writer.close()
 
 
 def test_reader_receives_every_event_exactly_once_across_rotations(tmp):
     """A leech attached before retention keeps receiving each new event once."""
     m = _mod()
-    writer = m._EventStreamWriter(tmp, max_bytes=200, retain=3)
-    reader = m._EventStreamReader.attach(tmp)
     seen = []
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=200, retain=3)) as writer:
+        reader = m._EventStreamReader.attach(tmp)
         for index in range(120):
             writer.write(_record(index))
             if index % 3 == 0:
                 seen.extend(json.loads(line)["n"] for line in reader.read())
         seen.extend(json.loads(line)["n"] for line in reader.read())
-    finally:
-        writer.close()
     assert seen == list(range(120)), seen[:20]
 
 
 def test_reader_drains_a_retired_segment_before_the_next_generation(tmp):
     """Events written just before a rotation are not lost to the new segment."""
     m = _mod()
-    writer = m._EventStreamWriter(tmp, max_bytes=4096, retain=3)
-    reader = m._EventStreamReader.attach(tmp)
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=4096, retain=3)) as writer:
+        reader = m._EventStreamReader.attach(tmp)
         writer.write(_record(0))
         writer._rotate()
         writer.write(_record(1))
@@ -184,24 +167,19 @@ def test_reader_drains_a_retired_segment_before_the_next_generation(tmp):
         writer.write(_record(2))
         assert [json.loads(line)["n"] for line in reader.read()] == [0, 1, 2]
         assert reader.generation == writer.generation
-    finally:
-        writer.close()
 
 
 def test_reader_reports_a_pruned_generation_as_an_explicit_gap(tmp):
     """Retention that outruns a leech is a named gap, not a silent replay."""
     m = _mod()
     gaps = []
-    writer = m._EventStreamWriter(tmp, max_bytes=4096, retain=1)
-    reader = m._EventStreamReader.attach(tmp, on_gap=gaps.append)
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=4096, retain=1)) as writer:
+        reader = m._EventStreamReader.attach(tmp, on_gap=gaps.append)
         writer.write(_record(0))
         for _ in range(3):
             writer._rotate()
         writer.write(_record(1))
         assert [json.loads(line)["n"] for line in reader.read()] == [1]
-    finally:
-        writer.close()
     assert len(gaps) == 1, gaps
     assert "pruned" in gaps[0]
     assert reader.generation == writer.generation
@@ -229,8 +207,7 @@ def test_reader_does_not_replay_when_a_generation_shrinks(tmp):
 def test_reader_never_publishes_a_partial_record(tmp):
     """A half-written line waits for its newline instead of being emitted."""
     m = _mod()
-    writer = m._EventStreamWriter(tmp, max_bytes=4096, retain=2)
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=4096, retain=2)) as writer:
         reader = m._EventStreamReader.attach(tmp)
         complete = _record(0).encode("utf-8")
         with open(writer.path, "ab") as fh:
@@ -240,24 +217,19 @@ def test_reader_never_publishes_a_partial_record(tmp):
         with open(writer.path, "ab") as fh:
             fh.write(b"}\n")
         assert [json.loads(line)["n"] for line in reader.read()] == [1]
-    finally:
-        writer.close()
 
 
 def test_reader_discards_a_partial_tail_left_in_a_retired_segment(tmp):
     """A record cut short by a crash cannot stall the cursor on a dead segment."""
     m = _mod()
     gaps = []
-    writer = m._EventStreamWriter(tmp, max_bytes=4096, retain=3)
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=4096, retain=3)) as writer:
         reader = m._EventStreamReader.attach(tmp, on_gap=gaps.append)
         with open(writer.path, "ab") as fh:
             fh.write(b'{"event": "message", "n": 0')
         writer._rotate()
         writer.write(_record(1))
         assert [json.loads(line)["n"] for line in reader.read()] == [1]
-    finally:
-        writer.close()
     assert len(gaps) == 1 and "partial" in gaps[0], gaps
 
 
@@ -280,13 +252,10 @@ def test_reader_waits_for_the_first_segment_then_reads_it_whole(tmp):
     reader = m._EventStreamReader.attach(tmp)
     assert reader.generation is None
     assert reader.read() == []
-    writer = m._EventStreamWriter(tmp, max_bytes=4096, retain=2)
-    try:
+    with contextlib.closing(m._EventStreamWriter(tmp, max_bytes=4096, retain=2)) as writer:
         writer.write(_record(0))
         writer.write(_record(1))
         assert [json.loads(line)["n"] for line in reader.read()] == [0, 1]
-    finally:
-        writer.close()
 
 
 def test_reader_honors_facade_open_monkeypatch(tmp):
@@ -476,35 +445,41 @@ def test_leech_log_write_survives_a_platform_without_either_primitive(tmp):
 
 # --- wiring ---------------------------------------------------------------
 
-def test_leech_log_records_are_single_lines(tmp):
-    """The leech's own log() must not double-terminate the writer's records."""
-    m = _mod()
-    log_path = Path(tmp) / "leech.log"
-    original = m.state_dir
-    try:
-        m.state_dir = lambda identity: Path(tmp)
-        try:
-            m.leech_main("identity", log_path=log_path)
-        except SystemExit as exit_code:
-            assert exit_code.code == 1, exit_code.code
-        else:
-            raise AssertionError("leech_main did not exit without a connector")
-    finally:
-        m.state_dir = original
-    raw = log_path.read_text(encoding="utf-8")
-    assert raw.endswith("\n") and "\n\n" not in raw, repr(raw)
-    assert len(raw.splitlines()) == 1, raw.splitlines()
+def test_the_connector_emits_into_the_bounded_event_stream(tmp):
+    """With one record to a segment, only the last two events are still on disk."""
+    from discord_mb_lib import connector as c
+
+    async def script(client):
+        for msg_id in (101, 102, 103):
+            await client.handlers["on_message"](client.message(msg_id, _gateway.ALICE, "hello", client.dm(1)))
+    with mock.patch.object(c, "_EventStreamWriter", functools.partial(c._EventStreamWriter, max_bytes=1, retain=1)):
+        client = _gateway.run(tmp, script)
+    kept = [json.loads(p.read_text(encoding="utf-8")) for p in _segments(Path(tmp) / "state")]
+    assert [e["msg_id"] for e in kept] == ["102", "103"] and kept == client.events[-2:], (kept, client.events)
+    assert not (Path(tmp) / "state" / "events.jsonl").exists(), "the unbounded event log is back"
 
 
-def test_connector_and_leech_use_the_bounded_writers(tmp):
-    """The connector and the leech are wired to the bounded implementations."""
-    source = (Path(MB).with_name("discord_mb_lib") / "connector.py").read_text(
-        encoding="utf-8")
-    assert "_events['writer'] = _EventStreamWriter(sd)" in source
-    assert "_events['writer'].write(line)" in source
-    assert "log_fh = _LeechLogWriter(log_path)" in source
-    assert "log_fh.write(line + '\\n')" not in source
-    assert "_EventStreamReader.attach(sd, on_gap=log)" in source
-    # The unbounded predecessors are gone.
-    assert "open(sd / 'events.jsonl', 'w'" not in source
-    assert "open(log_path, 'a', encoding='utf-8', buffering=1)" not in source
+def test_the_leech_follows_the_stream_and_logs_a_gap_through_the_bounded_log(tmp, capsys):
+    """No connector to follow; then one that prunes the segment the leech stands in and goes away."""
+    m, pidfile, log_path = _mod(), Path(tmp) / "connector.pid", Path(tmp) / "leech.log"
+
+    def prune():
+        for _ in range(3):
+            writer._rotate()
+        writer.write(_record(1))
+    naps = iter((prune, pidfile.unlink))
+    with contextlib.closing(m._EventStreamWriter(tmp, retain=1)) as writer, mock.patch.multiple(
+            m, state_dir=lambda identity: Path(tmp), is_connector_process=lambda pid, identity: True,
+            time=types.SimpleNamespace(**{**vars(time), "sleep": lambda _seconds: next(naps)()}),
+            _LeechLogWriter=functools.partial(m._LeechLogWriter, max_bytes=1, backup_count=1)):
+        with TestCase().assertRaises(SystemExit) as refused:
+            m.leech_main("me")
+        assert refused.exception.code == 1 and log_path.read_text(encoding="utf-8").count("\n") == 1, "one refusal, one line"
+        pidfile.write_text(str(os.getpid()), encoding="utf-8")
+        m.leech_main("me", claude_pid=os.getpid(), flavor="claude")
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [e.get("n") for e in events] == [None, 1], f"the leech lost the event after the gap: {events}"
+    gap, last = (p.read_text(encoding="utf-8") for p in (log_path.with_name("leech.log.1"), log_path))
+    assert "was pruned before it drained" in gap, f"the gap never reached the leech's bounded log: {gap}"
+    assert "leech exiting: master connector" in last, last
+    assert all(log.endswith("\n") and log.count("\n") == 1 for log in (gap, last)), f"one line, one terminator: {gap, last}"
