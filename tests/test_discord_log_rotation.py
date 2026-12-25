@@ -2053,71 +2053,36 @@ def test_connector_named_fallback_reconciles_interrupted_fixed_claim_cleanup(tmp
     unrelated exact-name bytes remain a collision.
     """
     m = _mod()
+    W = m._ConnectorLogWriter
     with _patched(m.os, O_TMPFILE=None):
-        scenarios = (("key", 32), ("migrate", 16), ("rotate", 32))
-        for kind, max_bytes in scenarios:
-            case = Path(tmp) / f"interrupted-fixed-claim-{kind}"
-            case.mkdir()
-            path = case / f"{kind}.log"
-            lock_root = case / "lock-root"
-            seed = m._ConnectorLogWriter(path, max_bytes=max_bytes, backup_count=1, lock_root=lock_root)
-            auth_key = seed._staging_key_bytes
-            if kind == "key":
-                destination = seed._staging_key_path()
-                payload = b"K" * 32
-            elif kind == "migrate":
-                destination = seed._migration_manifest_path()
-                payload = b"migration-journal"
-            else:
-                destination = seed._rotation_manifest_path()
-                payload = b"rotation-journal"
-            seed.close()
-
-            _temporary, _claim, _payload = m._ConnectorLogWriter._named_publish_paths(destination)
-            stage = m._ConnectorLogWriter._named_claim_staging_path(destination)
-            proof = m._ConnectorLogWriter._named_claim_proof_path(destination)
-
-            # A complete pair is what the writer has immediately before its
-            # cleanup sequence.  Remove each half in turn to model an exit
-            # between the two unlink operations.
-            if destination.exists():
-                destination.unlink()
-            claim_bytes = m._ConnectorLogWriter._named_claim_record(destination, payload, 0o600, auth_key=auth_key)
-            m._ConnectorLogWriter._create_named_claim_proof(proof, claim_bytes)
-            os.link(proof, stage)
-            stage.unlink()
-            assert proof.exists()
-            m._ConnectorLogWriter._publish_named_bytes(destination, payload, auth_key=auth_key)
-            assert destination.read_bytes() == payload
-            assert not proof.exists() and not stage.exists()
-
-            destination.unlink()
-            m._ConnectorLogWriter._create_named_claim_proof(proof, claim_bytes)
-            os.link(proof, stage)
-            proof.unlink()
-            assert stage.exists()
-            m._ConnectorLogWriter._publish_named_bytes(destination, payload, auth_key=auth_key)
-            assert destination.read_bytes() == payload
-            assert not proof.exists() and not stage.exists()
-
-            # A third hard link invalidates the proof; recovery must leave all
-            # exact names untouched instead of deleting an unrelated alias.
-            destination.unlink()
-            m._ConnectorLogWriter._create_named_claim_proof(proof, claim_bytes)
-            os.link(proof, stage)
-            extra = proof.with_name(proof.name + ".extra")
-            os.link(proof, extra)
-            before_stage = stage.read_bytes()
-            before_proof = proof.read_bytes()
-            try:
-                m._ConnectorLogWriter._publish_named_bytes(destination, payload, auth_key=auth_key)
-            except FileExistsError:
-                pass
-            else:
-                raise AssertionError(f"unexpected {kind} proof link count accepted")
-            assert stage.read_bytes() == before_stage
-            assert proof.read_bytes() == before_proof
-            assert extra.exists()
+        for kind, max_bytes in (("key", 32), ("migrate", 16), ("rotate", 32)):
+            (case := Path(tmp) / f"interrupted-fixed-claim-{kind}").mkdir()
+            with contextlib.closing(W(case / f"{kind}.log", max_bytes=max_bytes, backup_count=1, lock_root=case / "lock-root")) as seed:
+                auth_key = seed._staging_key_bytes
+                destination, payload = {
+                    "key": (seed._staging_key_path(), b"K" * 32),
+                    "migrate": (seed._migration_manifest_path(), b"migration-journal"),
+                    "rotate": (seed._rotation_manifest_path(), b"rotation-journal")}[kind]
+            stage, proof = W._named_claim_staging_path(destination), W._named_claim_proof_path(destination)
+            for removed, kept in ((stage, proof), (proof, stage), (None, proof)):
+                # A complete pair is what the writer has immediately before its cleanup sequence.
+                destination.unlink(missing_ok=True)
+                claim_bytes = W._named_claim_record(destination, payload, 0o600, auth_key=auth_key)
+                W._create_named_claim_proof(proof, claim_bytes)
+                os.link(proof, stage)
+                if removed is not None:  # an exit between the two unlink operations
+                    removed.unlink()
+                    assert kept.exists()
+                    W._publish_named_bytes(destination, payload, auth_key=auth_key)
+                    assert destination.read_bytes() == payload
+                    assert not proof.exists() and not stage.exists()
+                    continue
+                # A third hard link invalidates the proof; recovery must leave all
+                # exact names untouched instead of deleting an unrelated alias.
+                os.link(proof, extra := proof.with_name(proof.name + ".extra"))
+                with _refuses(f"unexpected {kind} proof link count accepted", FileExistsError):
+                    W._publish_named_bytes(destination, payload, auth_key=auth_key)
+                assert stage.read_bytes() == proof.read_bytes() == claim_bytes and extra.exists()
 
 
 def _foreign_named_claim_residue(mod, case, kind, with_stage, canonical_present):
