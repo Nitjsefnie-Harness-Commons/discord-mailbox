@@ -1,4 +1,4 @@
-"""UAX #29 grapheme cluster boundaries from unicodedata, and tables where it has no function (Unicode 16.0 and 17.0).
+"""UAX #29 grapheme cluster boundaries from unicodedata and tables (Unicode 16.0 and 17.0).
 
 A pair with an unassigned code point is no boundary; the cut moves earlier.
 """
@@ -36,7 +36,7 @@ def _joins(c: str) -> bool:
 
 def _control(c: str) -> bool:
     kind = unicodedata.category(c)
-    return kind in ('Cc', 'Zl', 'Zp') or kind == 'Cf' and ord(c) not in _JOINERS | _PREPEND
+    return kind in ('Cc', 'Zl', 'Zp') or kind == 'Cf' and ord(c) not in _JOINERS and ord(c) not in _PREPEND
 
 
 if sys.version_info >= (3, 15):
