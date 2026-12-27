@@ -74,7 +74,8 @@
         73.55,
         86.99,
         98.61,
-        113.93
+        113.93,
+        110.73
       ],
       "tests/test_discord_member_gate.py": [
         2.09
@@ -110,7 +111,8 @@
       "tests/test_discord_usage_status.py": [
         2.85,
         4.31,
-        2.11
+        2.11,
+        4.11
       ],
       "tests/test_release_version_source.py": [
         0.28
@@ -302,7 +304,8 @@
         258.8,
         193.15,
         338.61,
-        336.97
+        336.97,
+        220.27
       ],
       "tests/test_discord_log_stale_journal.py": [
         47.33,
@@ -412,7 +415,8 @@
         3.66,
         7.45,
         10.39,
-        10.0
+        10.0,
+        5.94
       ],
       "tests/test_discord_log_rotation.py": [
         274.75,
@@ -493,7 +497,8 @@
         0.8,
         2.51,
         2.91,
-        3.88
+        3.88,
+        1.69
       ],
       "tests/test_discord_directory.py": [
         11.3
@@ -519,23 +524,27 @@
         1.88
       ],
       "tests/test_discord_gateway_state.py": [
-        1.25
+        1.25,
+        2.9
       ],
       "tests/test_discord_linked_messages.py": [
-        0.09
+        0.09,
+        4.42
       ],
       "tests/test_discord_log_recovery.py": [
         9.94,
         15.7,
         21.29,
-        20.8
+        20.8,
+        23.51
       ],
       "tests/test_discord_log_rotation.py": [
         276.61,
         369.06,
         410.06,
         516.48,
-        574.22
+        574.22,
+        542.64
       ],
       "tests/test_discord_log_stale_journal.py": [
         116.57,
@@ -549,7 +558,8 @@
       "tests/test_discord_meta_claim.py": [
         4.6,
         6.54,
-        3.99
+        3.99,
+        9.86
       ],
       "tests/test_discord_move.py": [
         0.07
@@ -641,7 +651,8 @@
       ],
       "tests/test_discord_forum_tags.py": [
         2.06,
-        6.58
+        6.58,
+        1.92
       ],
       "tests/test_discord_gateway_state.py": [
         1.49
@@ -669,7 +680,8 @@
       ],
       "tests/test_discord_member_gate.py": [
         2.07,
-        6.73
+        6.73,
+        2.2
       ],
       "tests/test_discord_meta_claim.py": [
         4.22,
