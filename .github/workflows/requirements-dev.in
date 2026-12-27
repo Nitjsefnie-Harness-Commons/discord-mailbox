@@ -26,8 +26,8 @@
 # the suite and the coverage run among them.
 -r requirements-test.in
 pycodestyle==2.15.0
-pylint==4.2.0
+pylint==4.2.1
 pyright==1.1.414
-coverage==7.18.0
+coverage==7.18.1
 zizmor==1.33.1
 pip-audit==2.10.1
