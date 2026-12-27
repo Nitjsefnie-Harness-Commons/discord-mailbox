@@ -2717,20 +2717,20 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 found[index] = candidate
         return found
 
+    _UNLINK_TEMP_SUFFIX_RE = re.compile(r'[1-9][0-9]*\.unlink-(?P<dev>[0-9]+)-(?P<ino>[0-9]+)\.tmp')
+
     def _sweep_interrupted_removals(self):
         """Remove the hidden copy a kill left while removing a backup.
 
-        Only a regular file still at the inode its ``_unlink_if_identity``
-        name records goes, so a random-suffixed name stays; a failed unlink is
-        not a start-up error.
+        Only a regular file still at the inode its ``_unlink_if_identity`` name
+        records goes; a random-suffixed name stays, and a failed unlink is no start-up error.
         """
-        hidden = re.compile(
-            rf'\.{re.escape(self._path.name)}\.[1-9][0-9]*\.unlink-'
-            r'(?P<dev>[0-9]+)-(?P<ino>[0-9]+)\.tmp')
-        for candidate in self._path.parent.iterdir():
-            match = hidden.fullmatch(candidate.name)
-            if match is None:
+        directory, prefix = self._path.parent, f'.{self._path.name}.'
+        for name in os.listdir(directory):
+            match = name.startswith(prefix) and self._UNLINK_TEMP_SUFFIX_RE.fullmatch(name, len(prefix))
+            if not match:
                 continue
+            candidate = directory / name
             try:
                 info = os.lstat(candidate)
                 if stat.S_ISREG(info.st_mode) and (match['dev'], match['ino']) == (
