@@ -2717,13 +2717,13 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
                 found[index] = candidate
         return found
 
-    _UNLINK_TEMP_SUFFIX_RE = re.compile(r'[1-9][0-9]*\.unlink-(?P<dev>[0-9]+)-(?P<ino>[0-9]+)\.tmp')
+    _UNLINK_TEMP_SUFFIX_RE = re.compile(r'([1-9][0-9]*)\.unlink-(?:([0-9]+-[0-9]+)|[0-9a-f]{32})\.tmp')
 
     def _sweep_interrupted_removals(self):
         """Remove the hidden copy a kill left while removing a backup.
 
-        Only a regular file still at the inode its ``_unlink_if_identity`` name
-        records goes; a random-suffixed name stays, and a failed unlink is no start-up error.
+        Only a regular file goes, at the inode its name records or, under a random name, above
+        the count, where a start removes any file.  A failed unlink is no start-up error.
         """
         directory, prefix = self._path.parent, f'.{self._path.name}.'
         for name in os.listdir(directory):
@@ -2733,8 +2733,8 @@ class _ConnectorLogWriter(_RotationWorker, _RotationJournal, _RotationRecovery, 
             candidate = directory / name
             try:
                 info = os.lstat(candidate)
-                if stat.S_ISREG(info.st_mode) and (match['dev'], match['ino']) == (
-                        str(info.st_dev), str(info.st_ino)):
+                if stat.S_ISREG(info.st_mode) and (match[2] == f'{info.st_dev}-{info.st_ino}'
+                                                   if match[2] else int(match[1]) > self._backup_count):
                     candidate.unlink()
             except OSError:
                 pass
