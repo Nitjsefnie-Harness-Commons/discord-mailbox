@@ -130,7 +130,7 @@ other type on such a scope.
 
 ## Licence
 
-A contribution is made under the repository's MIT licence (`LICENSE`), as
+A contribution is made under the repository's licence (`LICENSE`), as
 section D.6 of GitHub's Terms of Service provides for content added to a
 repository that carries a licence. The project asks for no DCO sign-off and no
 contributor licence agreement.
