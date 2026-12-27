@@ -8,7 +8,8 @@ dynamic = ["version"]
 description = "File-backed Discord mailbox and connector for autonomous agents"
 readme = "README.md"
 requires-python = ">=3.14"
-license = "MIT"
+license = "LicenseRef-MITNC-1.1"
+license-files = ["LICENSE", "LICENSES/*"]
 authors = [{ name = "Nitjsefnie" }]
 keywords = ["discord", "mailbox", "agents", "connector"]
 classifiers = [
