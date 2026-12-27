@@ -2677,15 +2677,19 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1).close()
     assert path.with_name("connector.log.1").read_bytes() == b"ONE\n"
 
 
-@pytest.mark.parametrize("name, symlink", [("unlink-{0.st_dev}-0", False), ("unlink-{0.st_dev}-{0.st_ino}", True), ("unlink-" + "a" * 32, False), ("copy-{0.st_dev}-{0.st_ino}", False)],
-                         ids=["other-inode", "symlink", "random-suffix", "other-temp"])
+@pytest.mark.parametrize("name, symlink", [
+    ("connector.log.2.unlink-{0.st_dev}-0.tmp", False), ("connector.log.2.unlink-0-{0.st_ino}.tmp", False),
+    ("connector.log.2.unlink-{0.st_dev}-{0.st_ino}.tmp", True), ("connector.log.2.unlink-{1.st_dev}-{1.st_ino}.tmp", True),
+    ("connector.log.2.unlink-" + "a" * 32 + ".tmp", False), ("connector.log.2.copy-{0.st_dev}-{0.st_ino}.tmp", False),
+    ("connectors.lo.2.unlink-{0.st_dev}-{0.st_ino}.tmp", False), ("connector.log.2.unlink-{0.st_dev}-{0.st_ino}.tmp.old", False),
+], ids=["other-inode", "other-device", "symlink", "symlink-target", "random-suffix", "other-temp", "other-log", "longer-name"])
 def test_connector_log_sweep_keeps_what_it_does_not_own(tmp, name, symlink):
     """Only a regular file at the deterministic unlink name and the inode that name records is swept."""
     path = _sweep_case(tmp)
     target, planted = path.with_name("target"), path.with_name("planted")
     target.write_bytes(b"KEEP\n")
     _ = planted.symlink_to(target) if symlink else planted.write_bytes(b"KEEP\n")
-    kept = path.with_name(f".connector.log.2.{name.format(os.lstat(planted))}.tmp")
+    kept = path.with_name("." + name.format(os.lstat(planted), os.stat(planted)))
     planted.rename(kept)
     _restart(path, 32, 1)
     assert kept.is_symlink() == symlink and kept.read_bytes() == target.read_bytes() == b"KEEP\n"
@@ -2695,8 +2699,7 @@ def test_connector_log_sweep_unlink_failure_does_not_block_start(tmp, monkeypatc
     """A leftover copy that cannot be unlinked is not a start-up failure."""
     path = _sweep_case(tmp)
     st = os.stat(path.with_name("connector.log.3"))
-    leftover = path.with_name(f".connector.log.2.unlink-{st.st_dev}-{st.st_ino}.tmp")
-    leftover.write_bytes(b"STUCK\n")
+    leftover = path.with_name("connector.log.3").rename(path.with_name(f".connector.log.2.unlink-{st.st_dev}-{st.st_ino}.tmp"))
     real_unlink = Path.unlink
 
     def refuse(self, *args, **kwargs):
@@ -2706,7 +2709,7 @@ def test_connector_log_sweep_unlink_failure_does_not_block_start(tmp, monkeypatc
 
     monkeypatch.setattr(Path, "unlink", refuse)
     _restart(path, 32, 1)
-    assert leftover.read_bytes() == b"STUCK\n"
+    assert leftover.read_bytes() == b"THREE\n"
 
 
 def test_connector_log_alias_recovery_refuses_rebound_live_stable_path(tmp):
