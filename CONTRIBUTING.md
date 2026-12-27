@@ -67,6 +67,13 @@ other type on such a scope.
 - `lint.yml` keeps the jobs `pycodestyle` and `pylint`, and `types.yml` the
   job `pyright`: main's required checks go by these names, and one job per
   tool names the tool that failed.
+- `types.yml` runs pyright itself, not `Nitjsefnie-Actions/type-ratchet`: the
+  package has no type error, so any error fails the job and there is no count
+  to lower. The action also installs `requirements-lint.txt` and
+  `requirements-test.txt` from the repository's root, where Dependabot would
+  compile the locks on the lowest Python `requires-python` admits.
+- `ratchet-push.yml` declares its `concurrency` on the job, not the workflow,
+  so that only the runs the job admits wait in the group.
 - `audit.yml` passes `require-hashes: 'true'` because pip-audit is installed
   from a hash-pinned lock, and `--disable-pip` because every manifest it
   audits is a lock of the full transitive tree with hashes, so pip-audit
