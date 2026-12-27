@@ -2654,23 +2654,22 @@ def _sweep_case(tmp):
     return path
 
 
-def test_connector_log_count_decrease_sweeps_an_interrupted_removal(tmp):
+@pytest.mark.parametrize("cut", ["", ".connector.log.2.unlink-" + "0a" * 16 + ".tmp"], ids=["identity", "random"])
+def test_connector_log_count_decrease_sweeps_an_interrupted_removal(tmp, cut):
     """A kill between the rename and the unlink of a backup above a lowered count leaves a hidden copy; the next start removes it."""
     case = (path := _sweep_case(tmp)).parent
     child = r'''
 real_rename = os.rename
 def rename_then_die(src, dst, *args, **kwargs):
-    real_rename(src, dst, *args, **kwargs)
-    if os.path.basename(str(dst)).startswith(".connector.log.2.unlink-"):
+    removal = os.path.basename(str(dst)).startswith(".connector.log.2.unlink-")
+    real_rename(src, os.path.join(os.path.dirname(src), sys.argv[3]) if removal and sys.argv[3] else dst, *args, **kwargs)
+    if removal:
         os._exit(7)  # killed after backup 2 was moved aside, before its unlink
 os.rename = rename_then_die
 mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1).close()
 '''
-    _run_child(child, path, code=7)
-    assert not path.with_name("connector.log.2").exists()
-    assert len([name for name in _hidden(case) if ".connector.log.2.unlink-" in name]) == 1, _hidden(case)
-
-    _restart(path, 32, 1)
+    _run_child(child, path, cut, code=7)
+    assert len([name for name in _hidden(case) if name.startswith(cut or ".connector.log.2.unlink-")]) == 1, _hidden(case)
     _restart(path, 32, 1)
     assert _hidden(case) == [], _hidden(case)
     assert not path.with_name("connector.log.2").exists() and not path.with_name("connector.log.3").exists()
@@ -2680,11 +2679,12 @@ mod._ConnectorLogWriter(sys.argv[2], max_bytes=32, backup_count=1).close()
 @pytest.mark.parametrize("name, symlink", [
     ("connector.log.2.unlink-{0.st_dev}-0.tmp", False), ("connector.log.2.unlink-0-{0.st_ino}.tmp", False),
     ("connector.log.2.unlink-{0.st_dev}-{0.st_ino}.tmp", True), ("connector.log.2.unlink-{1.st_dev}-{1.st_ino}.tmp", True),
-    ("connector.log.2.unlink-" + "a" * 32 + ".tmp", False), ("connector.log.2.copy-{0.st_dev}-{0.st_ino}.tmp", False),
+    ("connector.log.1.unlink-" + "0a" * 16 + ".tmp", False), ("connector.log.2.unlink-" + "0a" * 16 + ".tmp", True),
+    ("connector.log.2.unlink-" + "0a" * 15 + ".tmp", False), ("connector.log.2.copy-{0.st_dev}-{0.st_ino}.tmp", False),
     ("connectors.lo.2.unlink-{0.st_dev}-{0.st_ino}.tmp", False), ("connector.log.2.unlink-{0.st_dev}-{0.st_ino}.tmp.old", False),
-], ids=["other-inode", "other-device", "symlink", "symlink-target", "random-suffix", "other-temp", "other-log", "longer-name"])
+], ids=["other-inode", "other-device", "symlink", "symlink-target", "random-kept-slot", "random-symlink", "short-random", "other-temp", "other-log", "longer-name"])
 def test_connector_log_sweep_keeps_what_it_does_not_own(tmp, name, symlink):
-    """Only a regular file at the deterministic unlink name and the inode that name records is swept."""
+    """Only a regular file is swept: at the inode its name records, or under a random name above the count."""
     path = _sweep_case(tmp)
     target, planted = path.with_name("target"), path.with_name("planted")
     target.write_bytes(b"KEEP\n")
