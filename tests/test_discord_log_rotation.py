@@ -828,7 +828,7 @@ print(calls[0], flush=True) if mode == "count" else None
 def test_connector_log_background_rotation_recovers_at_every_step(tmp):
     """A background rotation killed at each step restarts to one ordered window holding every completed write."""
     child = r'''
-import threading
+import threading, time
 step, on_worker, W, real_replace, real_write, real_fsync, active, synced = sys.argv[3], sys.argv[4].endswith(("worker", "repeat")), mod._ConnectorLogWriter, os.replace, os.write, os.fsync, None, []
 W._BACKGROUND_ROTATION_MIN_BYTES, W._BACKGROUND_ROTATION_HEADROOM = 0, 1024
 real_manifest, real_stage, real_adopt, real_finish = W._write_migration_manifest, W._stage_rotation_copy, W._adopt_rotated_identities, W._finish_rotation
@@ -842,7 +842,7 @@ def settled():  # 193 otherwise: "swapped" was journaled before the active and (
     return active in synced and (os.name == "nt" or os.stat(os.path.dirname(sys.argv[2])).st_ino in synced) or os._exit(193)
 W._write_migration_manifest = lambda self, m, kind="migrate", create=False: (m.get("state") != "swapped" or settled()) and at(
     "after-create" if kind == "rotate" and create else "after-swapped" if m.get("state") == "swapped" else "", real_manifest(self, m, kind, create=create))
-W._prepare_rotation_sidecar = lambda self, cut: synced.clear() or at("after-prealloc", real_sidecar(self, cut))
+W._prepare_rotation_sidecar = lambda self, cut: synced.clear() or any(time.sleep(.001) for _ in iter(lambda: self._active_bytes > cut + 50, True)) or at("after-prealloc", real_sidecar(self, cut))  # no swap before a second line: 24 bytes of a one-line tail over a line spell it whole
 W._write_rotation_record = lambda self, context: durable(self, context["sidecar"]) and not synced.clear() and at("after-prepared", real_record(self, context))
 W._finish_rotation = lambda self, context: (released.set(), on_worker and appended.wait(60), at("after-release"), real_finish(self, context))[-1]
 W._drop_rotation_journal = lambda self, journal: at("after-journal-unlink", real_drop(self, journal))
