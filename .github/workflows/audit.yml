@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Audit dependencies
-        uses: Nitjsefnie-Actions/dependency-audit@afd328c7470f02cf263f735066b78982739f24dd # v1.1.2
+        uses: Nitjsefnie-Actions/dependency-audit@54d815b169d478d117ef80f57be2f0b5d92bb542 # v1.1.3
         with:
           manifests: '.github/workflows/requirements-*.txt .github/floors/requirements-floors.txt'
           pip-audit-requirements: '.github/workflows/requirements-dev.txt'
