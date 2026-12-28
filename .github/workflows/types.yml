@@ -64,9 +64,9 @@ jobs:
         # One command per manifest: each lock is compiled on its own, so a
         # pin they share can differ, and one command refuses two pins.
         run: |
-          python -m pip install --require-hashes -r .github/workflows/requirements-dev.txt
-          python -m pip install --require-hashes -r .github/workflows/requirements-runtime.txt
-          python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
+          .github/scripts/retry.sh python -m pip install --require-hashes -r .github/workflows/requirements-dev.txt
+          .github/scripts/retry.sh python -m pip install --require-hashes -r .github/workflows/requirements-runtime.txt
+          .github/scripts/retry.sh python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
 
       - name: Install the project
         # A step of its own: hash-checking mode refuses a local directory.

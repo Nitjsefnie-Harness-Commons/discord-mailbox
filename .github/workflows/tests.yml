@@ -100,7 +100,8 @@ jobs:
       - name: Install the runtime dependencies
         # The action below installs its own hashed pytest, pytest-cov and
         # pytest-xdist pins.
-        run: python -m pip install --require-hashes -r .github/workflows/requirements-runtime.txt
+        shell: bash
+        run: .github/scripts/retry.sh python -m pip install --require-hashes -r .github/workflows/requirements-runtime.txt
 
       - name: Run this shard of every mailbox suite with coverage
         uses: Nitjsefnie-Actions/test-ratchet/run@2f597ef7ce2a66f28095434d7642ccf8a2bf1025 # v2.7.0
@@ -177,14 +178,14 @@ jobs:
 
       - name: Build the wheel
         run: |
-          python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
+          .github/scripts/retry.sh python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
           python -m build --wheel --no-isolation
 
       - name: Install it with no checkout in reach and run it
         # pip check stands in for the resolution --no-deps skips.
         run: |
           python -m venv "$RUNNER_TEMP/probe"
-          "$RUNNER_TEMP/probe/bin/pip" install --require-hashes \
+          .github/scripts/retry.sh "$RUNNER_TEMP/probe/bin/pip" install --require-hashes \
             -r .github/workflows/requirements-runtime.txt
           "$RUNNER_TEMP/probe/bin/pip" install --no-deps dist/*.whl
           "$RUNNER_TEMP/probe/bin/pip" check
@@ -218,8 +219,8 @@ jobs:
 
       - name: Install the runtime dependencies and pytest
         run: |
-          python -m pip install --require-hashes -r .github/workflows/requirements-runtime.txt
-          python -m pip install --require-hashes -r .github/workflows/requirements-test.txt
+          .github/scripts/retry.sh python -m pip install --require-hashes -r .github/workflows/requirements-runtime.txt
+          .github/scripts/retry.sh python -m pip install --require-hashes -r .github/workflows/requirements-test.txt
 
       - name: Run every mailbox suite on the portable publication path
         env:
@@ -255,9 +256,9 @@ jobs:
         # psutil 5.9.0 builds from its sdist here; isolation would fetch an
         # unhashed setuptools, so it builds with the build lock's.
         run: |
-          python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
-          python -m pip install --require-hashes --no-build-isolation -r .github/floors/requirements-floors.txt
-          python -m pip install --require-hashes -r .github/workflows/requirements-test.txt
+          .github/scripts/retry.sh python -m pip install --require-hashes -r .github/workflows/requirements-build.txt
+          .github/scripts/retry.sh python -m pip install --require-hashes --no-build-isolation -r .github/floors/requirements-floors.txt
+          .github/scripts/retry.sh python -m pip install --require-hashes -r .github/workflows/requirements-test.txt
 
       - name: Run every mailbox suite on the floors
         env:
