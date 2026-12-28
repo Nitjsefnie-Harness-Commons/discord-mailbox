@@ -23,6 +23,7 @@
 
 
 # ─── root ───
+!/.gitattributes
 !/.gitignore
 !/.gitleaks.toml
 !/.pylintrc
@@ -41,6 +42,7 @@
 !/.github/
 !/.github/ISSUE_TEMPLATE/
 !/.github/floors/
+!/.github/scripts/
 !/.github/workflows/
 !/.github/ISSUE_TEMPLATE/issue.md
 !/.github/PULL_REQUEST_TEMPLATE.md
@@ -51,6 +53,7 @@
 !/.github/floors/requirements-floors.txt
 !/.github/perf-budget.json
 !/.github/size-baseline.json
+!/.github/scripts/retry.sh
 !/.github/test-times.json
 !/.github/zizmor.yml
 !/.github/workflows/actionlint.yml

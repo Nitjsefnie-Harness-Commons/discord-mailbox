@@ -94,7 +94,7 @@ jobs:
 
       - name: Install the dev toolchain
         id: install_zizmor
-        run: python -m pip install --require-hashes -r .github/workflows/requirements-dev.txt
+        run: .github/scripts/retry.sh python -m pip install --require-hashes -r .github/workflows/requirements-dev.txt
 
       - name: actionlint
         id: actionlint

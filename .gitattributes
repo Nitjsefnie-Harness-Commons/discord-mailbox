@@ -1,0 +1,2 @@
+# retry.sh runs under bash on the Windows runners, which check text out with CRLF by default.
+*.sh text eol=lf
