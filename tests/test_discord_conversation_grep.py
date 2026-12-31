@@ -1,9 +1,10 @@
 """`conversation --grep`: the CLI filters, the connector never runs the pattern."""
 import functools
 import json
+import types
 
 import _util
-from test_discord_conversation_dm import _ask, _connector, _conv
+from test_discord_conversation_dm import _ask, _conv
 
 MESSAGES = [
     {"msg_id": "1", "from": "alpha", "created": "2026-01-01T12:00:00+00:00", "content": "plain needle"},
@@ -33,10 +34,7 @@ def test_the_connector_refuses_a_request_that_still_carries_grep(tmp):
     assert world.alice_dm.calls == [] and world.bridge.calls == [], "no history was read"
 
 
-def test_the_cli_filters_content_and_content_rendered_and_sends_no_grep(tmp):
-    del tmp
-    if _connector()[0] is None:
-        _util.skip("discord.py is not installed")
+def test_the_cli_filters_content_and_content_rendered_and_sends_no_grep():
     for grep, expected in (("needle", ["1", "2"]), ("embed$", ["3"]), ("^plain", ["1"]), ("absent", []),
                            ("NEEDLE", [])):     # no flags: the match is case-sensitive
         code, out, _, sent = _cli(grep=grep, as_json=True)
@@ -46,14 +44,18 @@ def test_the_cli_filters_content_and_content_rendered_and_sends_no_grep(tmp):
     assert text == "(no messages matched)\n", text
     _, text, _, _ = _cli(grep="needle")
     assert text.count("msg_id=") == 2 and "msg_id=3" not in text, text
-    _, text, _, _ = _cli()
-    assert text.count("msg_id=") == 3, "no --grep keeps every message"
 
 
-def test_an_invalid_pattern_fails_in_the_cli_before_any_request(tmp):
-    del tmp
-    if _connector()[0] is None:
-        _util.skip("discord.py is not installed")
+def test_the_printed_lines_carry_the_rendered_text():
+    """An embed, a poll or a forward has empty content: printed alone it reads as a blank message."""
+    from discord_mb_lib import core
+    args = types.SimpleNamespace(identity="me", timeout=1.0, channel=None, limit=5, json=False, pins_action="list")
+    _, pins, _, _ = _util.run_cli(functools.partial(core.pins_cli, args), {"ok": True, "entries": MESSAGES})
+    for text in (_cli()[1], pins):
+        assert [line.rpartition("] ")[2] for line in text.splitlines()] == ["plain needle", "embed-only needle", "other embed"], text
+
+
+def test_an_invalid_pattern_fails_in_the_cli_before_any_request():
     code, out, err, sent = _cli(grep="(")
     assert code == 2 and out == "" and sent == [], (code, out, sent)
     assert "invalid --grep pattern '('" in err, err
