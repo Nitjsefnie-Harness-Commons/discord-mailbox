@@ -5,7 +5,7 @@
   "schema_version": 1,
   "baseline": {
     "discord_mb.py": 1232,
-    "discord_mb_lib/connector.py": 2785,
+    "discord_mb_lib/connector.py": 2784,
     "discord_mb_lib/core.py": 2695,
     "discord_mb_lib/storage.py": 3993,
     "tests/test_discord_extensions.py": 657,
