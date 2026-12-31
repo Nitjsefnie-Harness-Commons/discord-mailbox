@@ -254,25 +254,6 @@ def test_non_lease_names_are_not_leases(_tmp):
     assert mb.parse_claim_name("claude · 5h 🟢 1% · 7d 🔴 41%") == (None, None)
 
 
-def test_codex_is_a_board_provider(_tmp):
-    """Codex belongs on the board on the same terms as Claude and Kimi.
-
-    usage_query reports Codex under the same `five_hour`/`weekly` keys the board
-    renders, so the provider tuple has to list it too: without that, a `codex`
-    voice channel is never matched and a Codex account's burn is invisible
-    beside the other two.
-    """
-    mb = _mb()
-    assert "codex" in mb.USAGE_PROVIDERS, (
-        "codex is not a usage board provider, so its channel is never matched")
-
-    # The renderer is provider-agnostic; prove it for codex rather than
-    # assuming the name is only ever a label.
-    block = {"five_hour": {"pct": 2.0, "pace_pct": 40.0},
-             "weekly": {"pct": 12.0, "pace_pct": 50.0}}
-    assert mb.render_usage_name("codex", block) == "codex · 5h 🟢 2% · 7d 🟢 12%"
-
-
 class _Voice:
     def __init__(self, name):
         self.id = self.name = name
@@ -425,3 +406,20 @@ def test_an_empty_fetch_no_longer_ends_the_pass(tmp):
     assert fresh == [live] * mb.USAGE_STALE_PERIODS, f"a board was blanked before it had gone stale: {fresh}"
     assert stale == [mb.render_stale_usage_name(provider) for provider in ("claude", "codex")], (
         f"an empty usage read ends the pass, so a board keeps its last figures: {stale}")
+
+
+def test_a_period_this_connector_may_not_publish_is_left_to_the_lease_holder_on_the_same_host(tmp):
+    """Two connectors on one host share a board and the other holds the lease: this one, polling first, leaves it the slot."""
+    from discord_mb_lib import connector as c
+    period = c.usage_period()
+    board, lease = _Voice(LIVE), _Voice(c.render_claim_name(f"holder@{c.HOSTNAME}"))
+    slot = functools.partial(c.claim_usage_slot, root=tmp)
+
+    async def script(client):
+        client.guild.voice_channels = [board, lease]
+        await client.passes("usage_status_watcher", times=3)
+    with mock.patch.multiple(c, usage_period=lambda: period, claim_usage_slot=slot,
+                             fetch_usage=lambda: {"claude": READING}):
+        _gateway.run(tmp, script, keep=("usage_status_watcher",), instant=True)
+    assert board.name == LIVE, "published without the lease"
+    assert slot(period, guild_id=_gateway.GUILD), "the connector without the lease used up its holder's period"

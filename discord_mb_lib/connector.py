@@ -2495,19 +2495,21 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                     targets[p] = c
         return targets, claim
 
+    def usage_leased_elsewhere(chan):
+        owner, age = parse_claim_name(getattr(chan, 'name', ''))
+        return owner != f'{identity}@{HOSTNAME}' and age is not None and age < USAGE_CLAIM_TTL
+
     async def acquire_usage_claim(chan):
         """True when this connector may publish TO THIS GUILD's board.
 
-        The lease is per guild for the same reason the local gate is: an
-        identity holding the lease on the main server must not gate a server it
-        is not a member of. No claim channel in that guild -> always True.
+        Per guild like the local gate: the lease on the main server must not
+        gate a server its holder is not in. No claim channel -> always True.
 
         The lease is advisory and deliberately cheap: it is re-stamped every
         USAGE_CLAIM_REFRESH, not every period, so it costs one rename per 10
         minutes rather than one per update. A lease that has gone quiet for
-        USAGE_CLAIM_TTL is taken over, which bounds how long a dead owner can
-        freeze the display — the tradeoff being that a crashed owner leaves the
-        numbers stale for up to that long, so TTL is minutes, not hours.
+        USAGE_CLAIM_TTL is taken over: a crashed owner leaves the numbers
+        stale for up to that long, so TTL is minutes, not hours.
         """
         if chan is None:
             return True                  # no lease channel -> name-equality only
@@ -2515,14 +2517,11 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         owner, age = parse_claim_name(getattr(chan, 'name', ''))
         if owner == me and age is not None and age < USAGE_CLAIM_REFRESH:
             return True                  # ours and fresh — nothing to write
-        if owner and owner != me and age is not None and age < USAGE_CLAIM_TTL:
-            return False                 # someone else is alive and publishing
         # Free, expired, or ours-but-stale. Jitter, then re-read: another host
         # deciding the same thing at the same second will have written by now,
         # and last-writer-wins is settled by what the gateway shows afterwards.
         await asyncio.sleep(random.uniform(0, USAGE_STATUS_JITTER))
-        owner, age = parse_claim_name(getattr(chan, 'name', ''))
-        if owner and owner != me and age is not None and age < USAGE_CLAIM_TTL:
+        if usage_leased_elsewhere(chan):
             return False
         try:
             await chan.edit(name=render_claim_name(me), reason='usage status lease')
@@ -2553,7 +2552,8 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
           1. period bucket — the same integer on every host right now, and this
              process handles each one at most once (in-memory guard).
           2. local claim file — stops the OTHER identities on this box from
-             each spawning a usage_query subprocess for the same period.
+             each spawning a usage_query subprocess for the same period. Taken
+             only when no other connector's lease is live: its holder needs it.
           3. jitter — spreads hosts that woke on the same boundary, so the
              winner is settled by the gateway instead of a photo finish.
           4. name equality, re-read immediately before the edit — the actual
@@ -2575,10 +2575,10 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             targets, claim_chan = usage_guild_targets(guild)
             if not targets:
                 continue                 # no board here -> feature is off
-            if not claim_usage_slot(period, guild_id=guild.id):
-                continue                 # another identity on this box has it
-            if not await acquire_usage_claim(claim_chan):
-                continue                 # another HOST holds this guild's lease
+            if (usage_leased_elsewhere(claim_chan)
+                    or not claim_usage_slot(period, guild_id=guild.id)
+                    or not await acquire_usage_claim(claim_chan)):
+                continue
             if data is None:
                 data = await asyncio.to_thread(fetch_usage)
                 if not data:
