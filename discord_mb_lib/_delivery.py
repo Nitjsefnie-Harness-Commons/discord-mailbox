@@ -1,11 +1,15 @@
 """Who may put a message in the inbox, and how often: the connector's delivery gates."""
 import asyncio
 import collections
+import contextlib
+import json
 import math
 import re
 import time
-from typing import Any, Callable
+from pathlib import Path
+from typing import Any, AsyncIterator, Callable
 
+from ._control_files import write_record
 from ._directory import _Directory, parse_ids
 from ._settings import setting
 
@@ -17,6 +21,7 @@ TRAIN_MEMORY = 256
 MEMBER_TTL = 300
 LOOKUP_TIMEOUT = 10
 EXCERPT = 60
+STORE_RETRY = 5.0
 REFUSED_EMOJI = '\u274e'  # ❎
 
 # perform_send frames chunk 1 as `<mentions> **[sender→to]** subject` and chunk k
@@ -64,6 +69,36 @@ def parse_gated(name: str, raw: str | None) -> dict[int, frozenset[int]]:
     return gated
 
 
+class _Turns(dict[int, list[Any]]):
+    """One holder per key at a time, in the order they asked."""
+
+    @contextlib.asynccontextmanager
+    async def take(self, key: int) -> AsyncIterator[None]:
+        turn = self.setdefault(key, [asyncio.Lock(), 0])
+        turn[1] += 1
+        try:
+            async with turn[0]:
+                yield
+        finally:
+            turn[1] -= 1
+            if not turn[1]:
+                del self[key]
+
+
+async def store(path: Path, record: dict[str, Any], failed: Callable[[OSError], None]) -> None:
+    """Try until `record` is stored; `failed` hears of the first error."""
+    told = False
+    while True:
+        try:
+            return write_record(path, json.dumps(record, indent=2))
+        except OSError as e:
+            if not told:
+                told = True
+                with contextlib.suppress(OSError):      # stdout can be on the same full disk
+                    failed(e)
+        await asyncio.sleep(STORE_RETRY)
+
+
 class _DeliveryGates:
     def __init__(self, users: frozenset[int], guilds: frozenset[int], rate: tuple[int, int] | None,
                  log: Callable[[str], None], gated: dict[int, frozenset[int]] | None = None):
@@ -73,7 +108,7 @@ class _DeliveryGates:
         self._warned: dict[int, float] = {}
         self._swept = self._members_swept = -math.inf
         self._members: dict[tuple[int, int], tuple[bool, float]] = {}
-        self._turns: dict[int, list[Any]] = {}
+        self._turns = _Turns()
 
     @classmethod
     def from_settings(cls, log: Callable[[str], None]) -> '_DeliveryGates':
@@ -88,15 +123,8 @@ class _DeliveryGates:
                     now: float | None = None) -> bool:
         """`refuses` plus the member gate, judged before the cap; only its refusals get ❎."""
         # One author's messages are judged in arrival order, so chunk 2 sees chunk 1's train.
-        turn = self._turns.setdefault(msg.author.id, [asyncio.Lock(), 0])
-        turn[1] += 1
-        try:
-            async with turn[0]:
-                return await self._judged(msg, continuation, identity_map, client, now)
-        finally:
-            turn[1] -= 1
-            if not turn[1]:
-                del self._turns[msg.author.id]
+        async with self._turns.take(msg.author.id):
+            return await self._judged(msg, continuation, identity_map, client, now)
 
     async def _judged(self, msg: Any, continuation: bool, identity_map: dict[str, int], client: Any,
                       now: float | None) -> bool:

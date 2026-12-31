@@ -177,17 +177,25 @@ connector left.
 A connector delivers a DM to the bot, a message that mentions the bot, a role
 the bot has or the broadcast role, a reply to one of the bot's messages (with its reply ping on or
 off), and a continuation frame (`**[sender→recipients]** subject
-(k/n)`, k ≥ 2) addressed to its identity or to `all`. Delivering means an inbox
+(k/n)`, k ≥ 2) addressed to its identity, to the bot's user id or to `all`. Delivering means an inbox
 file, a `message` event and a ✅ reaction. A message a gate below refuses gets
 none of the three and is logged in the connector log (a capped sender at most
 once per window); one the member gate refuses gets a ❎ reaction instead. When more than one gate refuses it, the log line names the
 first.
 
+A channel's messages are delivered one at a time, in the order they arrive.
+After a start they wait until the directory is read, so that a known sender is
+recognized. When the inbox file cannot be written, on a full disk for example,
+the connector emits one `message_not_stored` event with the message's `msg_id`,
+`from` and the `error`, tries again every 5 seconds and delivers the message
+once it is stored; the channel's later messages wait for it.
+
 Discord replays nothing sent while the connector had no session: while it was
 stopped, or before a reconnect that started a new session. Once connected
 again, the connector reads each DM channel it holds an inbox record of, from
 the last of those records on, and delivers every message without its own ✅ or
-❎; the gates judge each as it is read. It reads no other channel: a mention or
+❎; the gates judge each as it is read. DMs that arrive meanwhile are delivered
+after them. It reads no other channel: a mention or
 a reply in a server, or a first DM from a user, sent meanwhile is found only
 with `conversation`.
 

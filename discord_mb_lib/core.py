@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 'File-backed Discord mailbox and connector for autonomous agents.'
 
-__version__ = "0.48.1"
+__version__ = "0.48.2"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls without a
 # Windows fallback. Bump __version__ (SemVer) on every substantive change.
 
@@ -458,13 +458,13 @@ def parse_message_header(content, default_to):
     """Extract (to_label, subject) for a compact inbox notification.
 
     Mailbox sends are framed as ``<@uid> **[sender→recipients]** subject\\nbody``
-    (see dispatch_outbox_file). When that frame is present, return its recipients
+    (see dispatch_outbox_file). When the message starts with that frame, return its recipients
     and subject line. For unframed messages (a human typing in Discord, a DM with
     no framing), return ``default_to`` and the first non-empty line as the topic.
     Both returned values are caller-capped before they go into an event — this
     function does not truncate.
     """
-    m = re.search(r'\*\*\[[^\]\n]*?→([^\]\n]+)\]\*\*[ \t]*([^\n]*)', content or '')
+    m = re.match(r'\s*(?:<@[!&]?\d+>\s*)*\*\*\[[^\]\n]*?→([^\]\n]+)\]\*\*[ \t]*([^\n]*)', content or '')
     if m:
         return m.group(1).strip(), m.group(2).strip()
     for line in (content or '').splitlines():
@@ -483,9 +483,9 @@ _CHUNK_FRAME_RE = re.compile(
     r'^\*\*\[[^\]\n]*→([^\]\n]*)\]\*\*[^\n]*\((\d+)/(\d+)\)[ \t]*(?:\n|$)')
 
 
-def continuation_chunk_for(content, identity):
+def continuation_chunk_for(content, *names):
     """True when `content` is a chunk-2+ frame of a mailbox send addressed to
-    `identity` (comma list ok, or 'all'). Chunk 1 frames (no (k/n) suffix, or
+    one of `names` (comma list ok, or 'all'). Chunk 1 frames (no (k/n) suffix, or
     (1/n)) return False — those route by their mention, not here."""
     m = _CHUNK_FRAME_RE.match(content or '')
     if not m:
@@ -493,8 +493,7 @@ def continuation_chunk_for(content, identity):
     k, n = int(m.group(2)), int(m.group(3))
     if k < 2 or n < k:
         return False
-    to = m.group(1).strip()
-    return to == 'all' or identity in (t.strip() for t in to.split(','))
+    return any(t.strip() in ('all', *names) for t in m.group(1).split(','))
 
 
 # --- Non-content message payloads (embeds, Components V2, polls, forwards) ---

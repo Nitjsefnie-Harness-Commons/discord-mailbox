@@ -21,11 +21,11 @@ from .storage import *
 from .core import _ExtensionContext
 from .storage import (_ConnectorLogWriter, _ConnectorOwnership, _ConnectorOwnershipError, _EventStreamReader,
                       _EventStreamWriter, _LeechLogWriter, _OwnershipAccessError, _OwnershipContendedError, _OwnershipLockRootError)
-from ._delivery import _DeliveryGates
+from ._delivery import _DeliveryGates, _Turns
 from ._directory import _Directory
 from ._dm import _open_dm_channel, _resolve_dm_user_id
 from ._send_errors import _send_failure, _send_nonce
-from . import (_attachments, _control_files, _ext_trust, _gateway_state, _guild,
+from . import (_attachments, _control_files, _delivery, _ext_trust, _gateway_state, _guild,
                _linked, _meta_claim, _missed, _move, _pins, _prog, _retention, _secrets)
 
 
@@ -2090,7 +2090,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             return True
         # Continuation chunks of a train addressed to us carry no mention (it
         # rides chunk 1 for the one-ping property) — route on the frame instead.
-        return 'continuation' if continuation_chunk_for(msg.content, identity) else False
+        return 'continuation' if continuation_chunk_for(msg.content, identity, str(client.user.id)) else False
 
     async def resolve_pins(chobj):
         '''Pinned messages for a channel, TTL-cached 60s per channel id.
@@ -2106,40 +2106,23 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         hit = cache.get(cid)
         if hit and now - hit[0] < 60:
             return hit[1]
-        pdir = pins_dir() / str(cid)
-        pdir.mkdir(parents=True, exist_ok=True)
         entries = []
         try:
             async for p in chobj.pins(limit=50):
-                pfrom = _Directory.label_of(state['identity_map'], p.author)
-                created = p.created_at.isoformat()
-                pin_payload = attach_extras({
-                    'msg_id': str(p.id),
-                    'from': pfrom,
-                    'from_user_id': str(p.author.id),
-                    'created': created,
-                    'body': p.content,
-                    'channel_id': str(p.channel.id),
-                    'attachments': [{'filename': a.filename, 'url': a.url, 'size': a.size,
-                                     'content_type': a.content_type} for a in p.attachments],
-                }, p)
-                ppath = pdir / f'{p.id}.json'
-                ptmp = ppath.with_suffix('.json.tmp')
-                ptmp.write_text(json.dumps(pin_payload, indent=2), encoding='utf-8')
-                ptmp.replace(ppath)
-                if settle_record(ppath, p):
-                    entries.append({'msg_id': str(p.id), 'from': pfrom, 'created': created, 'path': str(ppath)})
+                saved = save_message(p, pins_dir())
+                if saved['path']:
+                    entries.append({k: saved[k] for k in ('msg_id', 'from', 'created', 'path')})
         except Exception as e:
             log(f'pins() failed for channel {cid}: {type(e).__name__}: {e}')
             entries = hit[1] if hit else []
         cache[cid] = (now, entries)
         return entries
 
-    def save_message(m):
-        '''Persist a fetched message (reply-target / linked) to
-        messages/<channel_id>/<msg_id>.json; return a summary with its path.
+    def save_message(m, root=None):
+        '''Persist a fetched message (reply-target / linked / pinned) to
+        <root, default messages>/<channel_id>/<msg_id>.json; return a summary with its path.
         Pure file write, no network.'''
-        if not (mdir := msg_cache_dir() / str(m.channel.id)).is_dir():
+        if not (mdir := (root or msg_cache_dir()) / str(m.channel.id)).is_dir():
             mdir.mkdir(parents=True, exist_ok=True)
         payload = attach_extras({
             'msg_id': str(m.id),
@@ -2152,9 +2135,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                              'content_type': a.content_type} for a in getattr(m, 'attachments', [])],
         }, m)
         mpath = mdir / f'{m.id}.json'
-        mtmp = mpath.with_suffix('.json.tmp')
-        mtmp.write_text(json.dumps(payload, indent=2), encoding='utf-8')
-        mtmp.replace(mpath)
+        _control_files.write_record(mpath, json.dumps(payload, indent=2))
         kept = settle_record(mpath, m)
         return {'msg_id': str(m.id), 'channel_id': str(m.channel.id),
                 'from': payload['from'], 'created': payload['created'], 'path': kept and str(kept)}
@@ -2333,7 +2314,13 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                               if extras['rendered'] != (msg.content or '').strip() else None),
         }
 
+    channel_turns, directory_read = _Turns(), asyncio.Event()
+
     async def write_inbox(msg, source='live', continuation=False):
+        async with channel_turns.take(msg.channel.id):      # in the order they were written
+            return await _write_inbox(msg, source, continuation)
+
+    async def _write_inbox(msg, source, continuation):
         names = _Directory.names_held(state['identity_map'], msg.author.id)
         frm = _Directory.label_for(names, msg.author)
         body = msg.content
@@ -2357,7 +2344,8 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         # its subject is '' too, and the notification announces nothing at all.
         # Fall back to the rendered payload, which is the actual message.
         if not subject and context.get('body_rendered'):
-            _, subject = parse_message_header(context['body_rendered'], identity)
+            _, subject = parse_message_header(context['body_rendered'].removeprefix('[forwarded]\n'), identity)
+        subject = subject or ', '.join(a.filename for a in msg.attachments)
         payload = {
             'from': frm,
             'from_user_id': str(msg.author.id),
@@ -2372,9 +2360,11 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             **context,
             'author_identities': names, 'author_has_multiple_identities': len(names) > 1,
         }
-        tmp = path.with_suffix('.json.tmp')
-        tmp.write_text(json.dumps(payload, indent=2), encoding='utf-8')
-        tmp.replace(path)
+
+        def not_stored(e):
+            log(f'{msg.id} not stored yet: {e}')
+            emit_event({'event': 'message_not_stored', 'msg_id': str(msg.id), 'from': frm, 'error': str(e)[:200]})
+        await _delivery.store(path, payload, not_stored)
         # Compact event: the event carries only time, header (from→to + subject)
         # and the path; the body AND all resolved context live in the inbox file
         # at `path`. Subject trimmed to the Monitor cap by cap_event_subject.
@@ -2405,22 +2395,22 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                         'emoji': RECEIPT_EMOJI, 'error': receipt['error'],
                         'path': str(path)})
         payload['receipt'] = receipt
-        tmp.write_text(json.dumps(payload, indent=2), encoding='utf-8')
-        tmp.replace(path)
+        try:
+            _control_files.write_record(path, json.dumps(payload, indent=2))
+        except OSError as e:
+            log(f'receipt of {msg.id} not recorded: {e}')
         return settle_record(path, msg)
 
-    @client.event
-    @_missed.once
-    async def on_message(msg):
+    async def deliver(msg):
         if not (route := routing_match(msg)):
             return
         try:
             await write_inbox(msg, continuation=route == 'continuation')
         except Exception as e:
-            log(f'on_message error: {e}')
+            log(f'on_message error: {type(e).__name__}: {e}')
 
     settle_record = _retention.watch(client, STATE_ROOT, log)
-    deliver_missed = _missed.watch(client, inbox_dir(identity), on_message, log)
+    deliver_missed = _missed.watch(client, inbox_dir(identity), deliver, log, directory_read)
 
     async def refresh_directory(force=False):
         channel = ch('directory')
@@ -2633,8 +2623,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                 log(f'usage_status_watcher: {type(e).__name__}: {e}')
             await asyncio.sleep(USAGE_STATUS_POLL)
 
-    @client.event
-    async def on_ready():
+    async def start_up():
         if client.user is None:
             log('on_ready fired but client.user is None — unexpected')
             return
@@ -2644,6 +2633,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             await self_register()
         except Exception as e:
             log(f'startup tasks failed: {e}')
+        directory_read.set()
         await _recover_status_after_gateway()
         # discord.py fires on_ready on every reconnect, but the watcher tasks
         # from the previous connection keep running (they only check
@@ -2677,7 +2667,13 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             except Exception as e:
                 state['extension_error'] = f'{type(e).__name__}: {e}'
                 log(f'extension load failed: {state["extension_error"]}')
-        await deliver_missed()
+
+    @client.event
+    async def on_ready():
+        try:
+            await start_up()
+        finally:
+            await deliver_missed()
 
     @client.event
     async def on_resumed():
@@ -2762,8 +2758,10 @@ __all__ = [
     'ConnectorApp',
     '_DeliveryGates',
     '_Directory',
+    '_Turns',
     '_attachments',
     '_claim_ownership',
+    '_delivery',
     '_ext_trust',
     '_gateway_state',
     '_guild',

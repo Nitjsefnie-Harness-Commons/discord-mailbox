@@ -1,4 +1,4 @@
-"""A stand-in Discord gateway: `run` drives the REAL connector closures.
+"""A stand-in Discord gateway: `run` drives the real connector.
 
 Not a suite itself -- pytest's test-file patterns do not match its name.
 """
@@ -64,11 +64,11 @@ def inbox(tmp, msg_id=None):
     return json.loads((root / f"{msg_id}.json").read_text(encoding="utf-8"))
 
 
-def run(tmp, script, entries=None, env=None, identity="gate-test", extension=False, outbox=False, keep=(), others=(), lock_root=None, flavor="claude", instant=False):
+def run(tmp, script, entries=None, env=None, identity="gate-test", extension=False, outbox=False, keep=(), others=(), lock_root=None, flavor="claude", instant=False, early=lambda client: ()):
     """Let `script(client)` drive the connector; `entries` is the directory history, newest first;
     `outbox` also runs its outbox watcher (ticks once a second, files in `tmp/state/outbox`), `keep`
     names more watchers to run, `others` are guilds the bot is in before the main one, `lock_root` (default `tmp/locks`) holds its locks,
-    `instant` ends the connector module's own sleeps at once and records them in `client.sleeps`, by coroutine name.
+    `early(client)` lists coroutines to start before `on_ready`, `instant` ends the connector module's own sleeps at once and records them in `client.sleeps`, by coroutine name.
     -> the client (`events`, `reactions`, `log`); skipped without discord.py.
     The settings-file cache is pinned empty, so only `env` (a blank counts as unset) feeds `setting()`."""
     if not have_discord():
@@ -193,7 +193,10 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
             asyncio.run(self.drive())
 
         async def drive(self):
+            before = [asyncio.ensure_future(coro) for coro in early(self)]
+            await asyncio.sleep(0)
             await self.handlers["on_ready"]()
+            await asyncio.gather(*before)
             kept, watchers = ("meta_watcher", *keep) + (("outbox_watcher",) if outbox else ()), []
             for coro in self.tasks:
                 if coro.cr_code.co_name in kept:

@@ -27,6 +27,17 @@ def write_private(path: Path, text: str) -> None:
         raise
 
 
+def write_record(path: Path, text: str) -> None:
+    # Every connector on a host writes the shared caches.
+    tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+    try:
+        tmp.write_text(text, encoding='utf-8')
+        tmp.replace(path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def sweep_stale_responses(directory: Path) -> None:
     cutoff = time.time() - RESPONSE_MAX_AGE
     for path in sorted(directory.glob('*')):
