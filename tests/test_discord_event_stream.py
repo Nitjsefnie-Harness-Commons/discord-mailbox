@@ -1,11 +1,4 @@
-"""Tests for the bounded leech streams.
-
-Two append-only files need a size bound like the connector log's: the JSON
-event stream leeches follow, and the human `leech.log` several leech processes
-share.  These tests drive the writers and the reader cursor directly, then the
-connector and the leech that use them, and cover the Windows lock path by
-substituting the platform module, so one host exercises every branch.
-"""
+"""The bounded leech streams: the event stream leeches follow and `leech.log`, with both platforms' lock paths."""
 # pylint: disable=subprocess-run-check
 # Every subprocess.run below is a probe whose exit status is the
 # assertion; check=True would raise before the test could read it.
@@ -39,8 +32,6 @@ def _segments(directory):
 def _record(index):
     return json.dumps({"event": "message", "n": index}, ensure_ascii=False)
 
-
-# --- writer: bounded retention -------------------------------------------
 
 def test_event_stream_keeps_total_storage_within_the_documented_bound(tmp):
     """Continuous events keep one active segment plus `retain` retired ones."""
@@ -127,8 +118,6 @@ def test_event_stream_prune_tolerates_an_undeletable_segment(tmp):
     assert refused["n"] == 1, "the refusal never fired"
     assert len(_segments(tmp)) == 2, [p.name for p in _segments(tmp)]
 
-
-# --- reader: cursor semantics --------------------------------------------
 
 def test_reader_attaches_at_the_live_end_without_replaying_history(tmp):
     """A leech joining mid-stream sees new events only."""
@@ -309,8 +298,6 @@ def test_class_override_sync_is_independent_across_threads(tmp):
     assert not thread.is_alive()
 
 
-# --- leech.log: bounded across processes ---------------------------------
-
 def test_leech_log_rotates_within_a_bounded_window(tmp):
     """The shared human log keeps one active file plus the backups no directory holds, the newest lines in order."""
     m, lines = _mod(), [f"[leech 1234] tail error {index:03d}" for index in range(200)]
@@ -373,8 +360,6 @@ def test_leech_log_survives_concurrent_leech_processes(tmp):
         assert line.startswith("[leech "), line
         assert line.endswith("z" * 40), line
 
-
-# --- lock: both platform primitives, and neither -------------------------
 
 def test_shared_lock_uses_flock_on_posix(tmp):
     """The POSIX branch takes a real exclusive flock and releases it."""
@@ -442,8 +427,6 @@ def test_leech_log_write_survives_a_platform_without_either_primitive(tmp):
         m._SharedFileLock._lock_handle = original
     assert path.read_text(encoding="utf-8") == "[leech 1234] unlockable platform\n"
 
-
-# --- wiring ---------------------------------------------------------------
 
 def test_the_connector_emits_into_the_bounded_event_stream(tmp):
     """With one record to a segment, only the last two events are still on disk."""

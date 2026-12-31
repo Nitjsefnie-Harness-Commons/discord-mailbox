@@ -1,11 +1,4 @@
-"""discord_mb.py usage-status board: pace colours, ETA, period bucket, leases.
-
-The board publishes Claude/Kimi/Codex rate-limit utilization into
-voice-channel names. The suite calls the pure functions, then drives the
-connector's own usage watcher on a stand-in gateway: no network, safe anywhere.
-
-Stdlib only, OS-agnostic.
-"""
+"""The usage board in voice-channel names: pace colours, ETA, period bucket, leases, and the connector's own watcher."""
 # pylint: disable=subprocess-run-check
 # Every subprocess.run below is a probe whose exit status is the
 # assertion; check=True would raise before the test could read it.

@@ -29,8 +29,6 @@ def _gates(users=(), guilds=(), rate=None):
     return D._DeliveryGates(frozenset(users), frozenset(guilds), rate, logs.append), logs
 
 
-# --- settings ---------------------------------------------------------------
-
 def test_settings_parse_and_an_invalid_value_names_its_setting(tmp):
     assert D.parse_ids("X", None) == frozenset()
     assert D.parse_ids("X", " 11, 22 ,33,") == {11, 22, 33}
@@ -65,8 +63,6 @@ def test_an_empty_value_in_a_settings_file_falls_through_to_the_next_source(tmp)
         assert got == want, (values, got)
 
 
-# --- allow-lists ------------------------------------------------------------
-
 def test_the_allow_lists_combine_by_or_and_a_dm_passes_only_by_user(tmp):
     rows = [  # users, guilds, author, guild, delivered
         ((), (), RAW, None, True),
@@ -85,8 +81,6 @@ def test_the_allow_lists_combine_by_or_and_a_dm_passes_only_by_user(tmp):
         assert len(logs) == (0 if delivered else 1), logs
         assert delivered or ("allow-list" in logs[0] and str(author) in logs[0]), logs
 
-
-# --- continuation frames ----------------------------------------------------
 
 def _train(steps):
     """Run (author, content, continuation[, channel]) steps -> delivered flags."""
@@ -152,8 +146,6 @@ def test_the_remembered_chunk_one_authors_are_bounded_oldest_first(tmp):
     assert not gates.refuses(chunk(2, 2), True, DIRECTORY)
 
 
-# --- per-sender cap ---------------------------------------------------------
-
 def test_the_cap_counts_deliveries_per_sender_in_a_trailing_window(tmp):
     gates, logs = _gates(rate=(2, 60))
 
@@ -186,8 +178,6 @@ def test_the_cap_forgets_senders_once_their_window_has_passed(tmp):
     assert list(gates._delivered) == [RAW] and gates._warned == {}, (
         len(gates._delivered), len(gates._warned))
 
-
-# --- the real connector -----------------------------------------------------
 
 def _run(tmp, env, script):
     """-> (inbox ids, message-event msg_ids, reacted msg_ids, log), client; the settings come from `env` alone."""

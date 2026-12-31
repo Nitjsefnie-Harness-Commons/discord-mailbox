@@ -60,8 +60,6 @@ def _gates(gated, users=(), rate=None):
     return D._DeliveryGates(frozenset(users), frozenset(), rate, logs.append, gated), logs
 
 
-# --- the setting --------------------------------------------------------------
-
 def test_the_setting_parses_and_an_invalid_value_names_it(tmp):
     assert D.parse_gated(GATED, None) == {}
     assert D.parse_gated(GATED, f"{GUILD}:{ALICE},{RAW}") == {GUILD: {ALICE, RAW}}
@@ -74,8 +72,6 @@ def test_the_setting_parses_and_an_invalid_value_names_it(tmp):
         else:
             raise AssertionError(f"{raw!r} was accepted")
 
-
-# --- the gate -------------------------------------------------------------------
 
 def test_the_gate_judges_every_place_and_every_lookup_answer(tmp):
     one, two = {GUILD: frozenset({ALICE})}, {GUILD: frozenset({ALICE}), G2: frozenset()}
@@ -175,8 +171,6 @@ def test_without_the_setting_nothing_is_looked_up_or_refused(tmp):
             assert not _judge(gates, _msg(author, place, reactions=reactions), _client(lookups))
         assert lookups == [] and reactions == [], (lookups, reactions)
 
-
-# --- the real connector -------------------------------------------------------
 
 def _run(tmp, env, script, members=(RAW, MALLORY, ALICE, BOT)):
     lookups, other = [], types.SimpleNamespace(id=OTHER, name="other", text_channels=[])
