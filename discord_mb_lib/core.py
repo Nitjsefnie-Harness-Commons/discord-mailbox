@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 'File-backed Discord mailbox and connector for autonomous agents.'
 
-__version__ = "0.46.0"
+__version__ = "0.47.0"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls without a
 # Windows fallback. Bump __version__ (SemVer) on every substantive change.
 
@@ -1385,7 +1385,7 @@ def conversation_cli(identity, n, channel_id=None, before_id=None, after_id=None
         att = ''
         if m.get('attachments'):
             att = '  [+' + ','.join(a['filename'] for a in m['attachments']) + ']'
-        print(f'[{ts} from {m["from"]} msg_id={m["msg_id"]}]{att} {m["content"]}')
+        print(f'[{ts} from {m["from"]} msg_id={m["msg_id"]}]{att} {m.get("content_rendered") or m["content"]}')
 
 
 def register_cli(identity, body, timeout=15.0):
@@ -1491,7 +1491,7 @@ def pins_cli(args):
         for e in entries:
             ts = e.get('created', '').replace('T', ' ')[:19]
             att = '  [+' + ','.join(a['filename'] for a in e['attachments']) + ']' if e.get('attachments') else ''
-            body = (e.get('content') or '').replace('\n', ' ')
+            body = (e.get('content_rendered') or e.get('content') or '').replace('\n', ' ')
             if len(body) > 120:
                 body = body[:117] + '...'
             print(f'[{ts} from {e["from"]} msg_id={e["msg_id"]}]{att} {body}')
