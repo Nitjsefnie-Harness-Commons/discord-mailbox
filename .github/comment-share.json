@@ -87,10 +87,6 @@
     2520,
     16482
   ],
-  "tests/test_discord_move.py": [
-    538,
-    1934
-  ],
   "tests/test_discord_usage_status.py": [
     3326,
     14837
