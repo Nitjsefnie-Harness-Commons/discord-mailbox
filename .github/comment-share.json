@@ -67,13 +67,9 @@
     1812,
     5831
   ],
-  "tests/test_discord_extras.py": [
-    2520,
-    16482
-  ],
   "tests/test_discord_usage_status.py": [
-    3145,
-    14656
+    2739,
+    14250
   ],
   "tests/test_release_version_source.py": [
     895,
