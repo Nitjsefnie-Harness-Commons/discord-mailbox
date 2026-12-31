@@ -2236,17 +2236,9 @@ def test_portable_publication_env_forces_the_named_path(tmp):
 
 
 def test_connector_named_fallback_partial_first_claim_is_bounded_and_reclaimed(tmp):
-    """A torn bootstrap claim is bounded and does not wedge the next start.
+    """A torn bootstrap claim is never adopted, and does not wedge the next start.
 
-    The torn record is never adopted -- its bytes cannot even be parsed, let
-    alone authenticated -- but it must not survive as a permanent barrier
-    either.  On Linux this residue cannot exist at all: publication happens
-    from an anonymous inode, so a crash leaves no name behind.  The portable
-    path names the proof from the moment it is created, and a proof that no
-    start can get past would brick that log on macOS and Windows for good.
-
-    The complete-but-unauthenticated case, which IS preserved and fails
-    closed, is covered by the forged-proof tests below.
+    Only the portable path leaves one: on Linux publication starts from an anonymous inode.
     """
     scenarios = (("key", 190), ("migrate", 191), ("rotate", 192))
     for kind, code in scenarios:
@@ -3310,12 +3302,7 @@ def _legacy_key_lock_root(case, legacy):
 def test_connector_staging_key_authority_seeds_from_raw_key_after_torn_creation(tmp):
     """A half-created authority still adopts the raw key it must agree with.
 
-    ``_open_staging_key_authority`` creates the database file before the
-    seeding transaction commits, so a crash in that window leaves an authority
-    that exists but holds no row.  Existence is therefore not evidence of
-    seeding: the next start has to ask the authority itself, adopt the raw key
-    into it, and every later writer has to keep using that one key — including
-    after the raw file is gone.
+    The database file exists before the seeding transaction commits, so existence is no evidence of seeding.
     """
     import sqlite3
 
@@ -4037,11 +4024,7 @@ def test_connector_cli_preserves_custom_log_path(tmp):
 def test_connector_ownership_never_blocks_on_its_own_sidecar(tmp):
     """One acquisition must not report its own lock as another owner's.
 
-    Two candidate pathnames can reach a single sidecar file -- on Windows the
-    8.3 short name of %TEMP% beside the long name realpath returns, and on
-    POSIX a symlinked parent directory.  Byte-range locks are per file, so the
-    second name contended with the lock the same call had just taken and the
-    connector refused to start at all, permanently (issue #217).
+    Two pathnames can reach one sidecar file: an 8.3 short name on Windows, a symlinked parent on POSIX.
     """
     m, real = _mod(), Path(tmp) / "real"
     real.mkdir()

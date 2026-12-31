@@ -453,7 +453,7 @@ def test_the_leech_follows_the_stream_and_logs_a_gap_through_the_bounded_log(tmp
         for _ in range(3):
             writer._rotate()
         writer.write(_record(1))
-    naps = iter((prune, pidfile.unlink))
+    naps = iter((prune, lambda: (writer.write(_record(2)), pidfile.unlink())))
     with contextlib.closing(m._EventStreamWriter(tmp, retain=1)) as writer, mock.patch.multiple(
             m, state_dir=lambda identity: Path(tmp), is_connector_process=lambda pid, identity: True,
             time=types.SimpleNamespace(**{**vars(time), "sleep": lambda _seconds: next(naps)()}),
@@ -466,8 +466,26 @@ def test_the_leech_follows_the_stream_and_logs_a_gap_through_the_bounded_log(tmp
         pidfile.write_text(str(os.getpid()), encoding="utf-8")
         m.leech_main("me", claude_pid=os.getpid(), flavor="claude")
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert [e.get("n") for e in events] == [None, 1], f"the leech lost the event after the gap: {events}"
+    assert [e.get("n") for e in events] == [None, 1, 2], f"the leech lost the event after the gap or the one written just before its connector stopped: {events}"
     gap, last = (p.read_text(encoding="utf-8") for p in (log_path.with_name("leech.log.1"), log_path))
     assert "was pruned before it drained" in gap, f"the gap never reached the leech's bounded log: {gap}"
     assert "leech exiting: master connector" in last, f"the leech did not log that its connector went away: {last}"
     assert all(log.endswith("\n") and log.count("\n") == 1 for log in (gap, last)), f"one line, one terminator: {gap, last}"
+
+
+def test_a_record_the_disk_has_no_room_for_leaves_no_part_behind(tmp):
+    """A raw write to a nearly full disk stores what fits and says how much; the next one fails."""
+    m = _mod()
+    with contextlib.closing(m._EventStreamWriter(tmp)) as writer:
+        reader, handle, room = m._EventStreamReader.attach(tmp), writer._fh, [10, 5]
+
+        def write(data):
+            if not room:
+                raise OSError(28, "No space left on device")
+            return handle.write(data[:room.pop()])
+        writer._fh = types.SimpleNamespace(write=write, seek=handle.seek, truncate=handle.truncate)
+        with TestCase().assertRaises(OSError):
+            writer.write(_record(1))
+        writer._fh = handle
+        writer.write(_record(2))
+        assert [line.decode() for line in reader.read()] == [_record(2)]

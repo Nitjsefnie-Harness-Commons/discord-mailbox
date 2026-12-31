@@ -265,13 +265,7 @@ READING = {"weekly": {"pct": 68.0, "pace_pct": 65.0}}
 
 
 def test_a_board_with_no_reading_stops_asserting_a_figure(_tmp):
-    """A reading that has gone stale must say so in the board's name.
-
-    Otherwise `7d 🟢 43%` can stay up for twelve hours or more while the account
-    is actually at 68%, and nothing in the name says the reading is old. One
-    usage_query timeout must not blank a board that will be right again in five
-    minutes, so each dataless period before the threshold only counts.
-    """
+    """A stale reading must say so in the board's name, but not after a single timeout."""
     mb = _mb()
     # the defaults are no misses yet and nothing announced
     assert mb.usage_board_plan("claude", None, LIVE) == (None, 1, False)
@@ -288,13 +282,7 @@ def test_a_board_with_no_reading_stops_asserting_a_figure(_tmp):
 
 
 def test_the_stale_name_is_published_once_per_episode(_tmp):
-    """The bound on a disagreement between hosts.
-
-    A host whose fetch is broken while another host's still works would blank a
-    board the working host immediately republishes. Announcing once per episode
-    caps that at a single exchange instead of two renames every period, which
-    would sit outside Discord's 2-per-10-minutes budget.
-    """
+    """Once per episode: a host whose fetch is broken must not rename a board back and forth with one whose fetch works."""
     mb = _mb()
     stale = mb.render_stale_usage_name("claude")
     # already announced, and another host has since put a figure back up

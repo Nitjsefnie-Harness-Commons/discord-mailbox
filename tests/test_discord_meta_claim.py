@@ -14,7 +14,7 @@ import time
 import types
 import uuid
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock
 
 import _gateway
 import _util
@@ -25,12 +25,12 @@ from discord_mb_lib._meta_claim import MetaRequestPending, _claim, _withdraw
 
 @contextlib.contextmanager
 def _cli_side(tmp, step):
-    """core with its meta dirs under tmp; each sleep runs step(in, out), then jumps the clock."""
+    """core with its meta dirs under tmp; each sleep runs step(in, out), then jumps the monotonic clock; the wall clock is set back by as much."""
     in_dir, out_dir = Path(tmp) / "in", Path(tmp) / "out"
     for d in (in_dir, out_dir):
         d.mkdir(parents=True)
-    clock = types.SimpleNamespace(now=time.time())  # _overdue reads it too: a first-step claim is aged 0 however long real work took
-    clock.time = lambda: clock.now
+    clock, wall = types.SimpleNamespace(now=50.0), time.time()  # _overdue reads the wall: a claim is aged 0 however long real work took
+    clock.time, clock.monotonic = lambda: wall, lambda: clock.now
 
     def sleep(delay):
         step(in_dir, out_dir)
@@ -327,3 +327,9 @@ def test_a_request_older_than_its_callers_wait_is_answered_with_an_expiry_and_no
     assert {name: resp["ok"] for name, resp in client.responses.items()} == {n: n not in ("stale", "just-over", "at-wait") for n in fields}, client.responses
     assert "expired" in client.responses["stale"]["error"], client.responses
     assert len(client.bridge.reads) == 6 and not any((Path(tmp) / "state" / "in").iterdir()), client.bridge.reads
+
+
+def test_a_clock_set_back_does_not_lengthen_the_wait_for_an_answer(tmp):
+    naps = []
+    with _cli_side(tmp, lambda _in, _out: naps.append(1) or len(naps) < 99 or _raise(AssertionError("still waiting"))), TestCase().assertRaises(TimeoutError):
+        core._meta_request("me", {"op": "list-agents"}, 5)

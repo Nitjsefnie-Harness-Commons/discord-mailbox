@@ -161,11 +161,7 @@ def leech_main(identity, claude_pid=None, log_path=None, flavor=None):
     tick = 0
     try:
         while True:
-            cur = master_pid()
-            if cur != master:
-                reason = (f'master connector PID {master} gone' if cur is None
-                          else f'master connector replaced (PID {master} -> {cur})')
-                break
+            cur = master_pid()      # before the read, which then reaches the end of what a gone one wrote
             tick += 1
             if claude_pid is not None and tick % 5 == 0 and not pid_alive(claude_pid):
                 reason = f'parent PID {claude_pid} gone'
@@ -178,6 +174,10 @@ def leech_main(identity, claude_pid=None, log_path=None, flavor=None):
                     sys.stdout.buffer.flush()
             except Exception as e:
                 log(f'leech tail error: {type(e).__name__}: {e}')
+            if cur != master:
+                reason = (f'master connector PID {master} gone' if cur is None
+                          else f'master connector replaced (PID {master} -> {cur})')
+                break
             time.sleep(1.0)
     except KeyboardInterrupt:
         reason = 'interrupted'
@@ -1939,15 +1939,15 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             allowed = discord.AllowedMentions(everyone=bool(data.get('everyone')), roles=roles, users=list(users.values()))
         prefix = f'{mention} ' if mention else ''
 
-        # --- attachments (first chunk only; rebuilt per attempt — a failed
-        # send exhausts discord.File handles) ---
+        # --- attachments (first chunk only; rebuilt per attempt: a failed send exhausts discord.File handles) ---
         for a in attach:
             p = Path(a)
             if not p.is_file():
                 raise SendError(f'attachment not found: {a}')
             if p.stat().st_size > 9_500_000:
-                raise SendError(f'attachment over the 9,500,000-byte cap: {a} '
-                                '(use `attachments upload`)')
+                raise SendError(f'attachment over the 9,500,000-byte cap: {a} (use `attachments upload`)')
+        if sum(Path(a).stat().st_size for a in attach) > 25_000_000:     # a request holds 25 MiB
+            raise SendError('attachments over the 25,000,000-byte cap for one message (split them over several sends)')
 
         def make_files():
             return [discord.File(str(Path(a))) for a in attach] or None
@@ -2002,7 +2002,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                 elif sent_ids:
                     raise SendError(f'chunk {i + 1}/{n} failed: {e} (already sent: {sent_ids})') from e
                 else:
-                    raise _send_failure(e, 'send failed', (400, 403)) from e
+                    raise _send_failure(e, 'send failed', (400, 403, 413)) from e
             except (SendError, SendRetry):
                 raise
             except Exception as e:
@@ -2102,7 +2102,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         hammering. Discord caps pins at 50 per channel.'''
         cache = state['pins_cache']
         cid = chobj.id
-        now = time.time()
+        now = time.monotonic()
         hit = cache.get(cid)
         if hit and now - hit[0] < 60:
             return hit[1]
@@ -2153,7 +2153,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         forum's cached active threads (a pinned forum post is never archived).'''
         cache = state['forum_pins_cache']
         fid = forum.id
-        now = time.time()
+        now = time.monotonic()
         hit = cache.get(fid)
         if hit and now - hit[0] < 60:
             return hit[1]

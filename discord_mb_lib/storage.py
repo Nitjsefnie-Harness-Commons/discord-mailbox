@@ -3555,19 +3555,15 @@ def _event_segments(directory):
 class _EventStreamWriter:
     """Append-only, generation-segmented JSON event stream for leeches.
 
-    Retention deletes whole retired segments; no file is renamed or truncated
-    in place.  That keeps a leech's ``(generation, byte offset)`` cursor
-    meaningful: a rename would leave its offset in another file's bytes, and a
-    truncation would make "the file got smaller" the only, ambiguous, reset
-    signal.  With one immutable file per generation a reader drains a retired
-    segment and continues at offset 0 of the next, and a generation removed
-    before it was drained is an explicit, reportable gap.
+    Retention deletes whole retired segments; no file is renamed, and only an
+    unfinished record is ever cut off.  That keeps a leech's ``(generation,
+    byte offset)`` cursor meaningful: a reader drains a retired segment and
+    continues at offset 0 of the next, and a generation removed before it was
+    drained is an explicit, reportable gap.
 
-    Bound: ``retain + 1`` segments of ``max_bytes`` each.  A record larger than
-    ``max_bytes`` is still written whole -- a partial JSON line must never reach
-    a leech -- so the true ceiling is ``max(max_bytes, one record)``.  A segment
-    a reader holds open (Windows refuses to delete those) is retried at the
-    next rotation, bounding the overshoot at one extra segment.
+    Bound: ``retain + 1`` segments of ``max_bytes`` each, or of one record larger
+    than that.  A segment a reader holds open (Windows refuses to delete those)
+    is retried at the next rotation.
     """
 
     def __init__(self, directory, max_bytes=EVENT_STREAM_SEGMENT_MAX_BYTES,
@@ -3647,9 +3643,7 @@ class _EventStreamWriter:
     def write(self, record):
         """Append one complete JSON record, without its trailing newline."""
         data = record.encode('utf-8', 'replace')
-        # One record is one line.  0x0A cannot occur inside a multi-byte UTF-8
-        # sequence, so this substitution can never split a character (and
-        # json.dumps never emits a raw newline in the first place).
+        # One record is one line; 0x0A never occurs inside a multi-byte character.
         data = data.replace(b'\n', b' ') + b'\n'
         with self._thread_lock:
             if self._fh is None:
@@ -3659,7 +3653,13 @@ class _EventStreamWriter:
             handle = self._fh
             if handle is None:
                 raise OSError('connector event segment is not open')
-            handle.write(data)
+            try:
+                done = 0
+                while done < len(data):     # a nearly full disk takes a part
+                    done += handle.write(data[done:])
+            except OSError:
+                handle.truncate(handle.seek(self._size))
+                raise
             self._size += len(data)
 
     def close(self):
