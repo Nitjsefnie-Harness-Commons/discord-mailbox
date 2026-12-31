@@ -11,7 +11,6 @@ import types
 from pathlib import Path
 from unittest import mock
 
-import _gateway
 import _util
 from discord_mb_lib import _secrets, cli, core
 
@@ -68,8 +67,6 @@ def _only_prefixed(text):
 
 
 def test_the_cli_takes_the_flag_then_the_file_and_only_the_flag_warns(tmp):
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
     flag, held, env = (_value() for _ in range(3))
     good, blank, binary, missing = (str(Path(tmp) / f"{n}.token") for n in ("good", "blank", "binary", "missing"))
     Path(good).write_text(f" \t{held} \n", encoding="utf-8-sig")       # a leading byte-order mark
@@ -120,8 +117,6 @@ def test_a_given_token_beats_discord_token_which_beats_the_directory(tmp):
 
 def test_setup_reads_the_prefixed_token_first_and_refuses_without_one(tmp):
     del tmp
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
     new, old = _value(), _value()
     for env, want in (({"DISCORD_MAILBOX_DISCORD_TOKEN": new}, new), ({"DISCORD_TOKEN": old}, old),
                       ({"DISCORD_MAILBOX_DISCORD_TOKEN": new, "DISCORD_TOKEN": old}, new), ({"DISCORD_MAILBOX_DISCORD_TOKEN": "", "DISCORD_TOKEN": old}, old)):
@@ -135,8 +130,6 @@ def test_setup_reads_the_prefixed_token_first_and_refuses_without_one(tmp):
 
 def test_the_real_connector_reads_a_patched_token_directory_with_its_flavor(tmp):
     """discord_mb.py keeps module patches reaching the connector; TOKEN_DIR is one of them."""
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
     m, root = _util.load(os.path.join(_util.SCRIPTS, "discord_mb.py"), "secrets_facade"), Path(tmp)
     (root / "agent.token").write_text(_value(), encoding="utf-8")
 
@@ -160,8 +153,6 @@ def test_the_real_connector_reads_a_patched_token_directory_with_its_flavor(tmp)
 
 def test_creds_is_refused_like_any_unknown_command(tmp):
     del tmp
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
     for command in ("creds", "no-such-command"):
         seen, out, err = _cli([command, "me", "list"])
         assert (seen, out) == ({"exit": 2}, "") and f"invalid choice: '{command}'" in err, (command, seen, out, err)
