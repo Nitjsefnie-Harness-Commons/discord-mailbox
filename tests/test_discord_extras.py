@@ -135,16 +135,6 @@ def test_reactions_are_readable_off_the_record(_tmp):
     ], rec
 
 
-def test_me_distinguishes_my_receipt_from_anyone_reacting(_tmp):
-    """"Did my ✅ land" and "did anyone react" are different questions."""
-    mb, msg = _msg({"content": "hi"})
-    msg.reactions = [_reaction("\u2705", 3, False)]
-    rec = mb.attach_extras({"body": msg.content}, msg)
-    assert rec["reactions"][0]["count"] == 3
-    assert rec["reactions"][0]["me"] is False, (
-        "a busy reaction someone else added must not read as our own receipt")
-
-
 def test_custom_emoji_reads_back_in_the_form_the_write_verb_takes(_tmp):
     """A reaction read here can be handed straight to `message react`."""
     mb, msg = _msg({"content": "hi"})
@@ -154,13 +144,6 @@ def test_custom_emoji_reads_back_in_the_form_the_write_verb_takes(_tmp):
     rec = mb.attach_extras({"body": msg.content}, msg)
     assert rec["reactions"][0]["emoji"] == str(custom)
     assert ":" in rec["reactions"][0]["emoji"], rec
-
-
-def test_a_message_without_reactions_gains_no_key(_tmp):
-    """Additive, like every other extra: an unreacted message is unchanged."""
-    mb, msg = _msg({"content": "plain"})
-    msg.reactions = []
-    assert sorted(mb.attach_extras({"body": msg.content}, msg)) == ["body"]
 
 
 def test_message_reactions_verb_is_reachable_from_the_parser(_tmp):

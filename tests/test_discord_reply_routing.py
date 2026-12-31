@@ -1,5 +1,10 @@
-"""Replies to the bot with their ping switched off, and role mentions, reach the connector."""
+"""Replies to the bot with their ping switched off, and role mentions, reach the connector; `send` queues the body it is given."""
+import json
+import os
+import subprocess
+import sys
 import types
+from pathlib import Path
 
 import _gateway
 import _util
@@ -48,3 +53,13 @@ def test_a_mention_of_a_role_the_bot_has_or_the_broadcast_role_is_delivered(tmp)
 
     client = _gateway.run(tmp, script)
     assert _gateway.inbox(tmp) == {601, 602}, (_gateway.inbox(tmp), client.log)
+
+
+def test_send_takes_its_body_from_the_command_line_a_file_or_stdin(tmp):
+    text, source = "řádek 1\n\n„řádek“ $(2)", Path(tmp) / "body.md"
+    source.write_text(text, encoding="utf-8")
+    for i, argv in enumerate((["--dm", text], ["--body-file", str(source)], ["--dm", "--body-file", "-"])):
+        subprocess.run([sys.executable, _util.script("discord_mb.py"), "send", f"me{i}", "you", "subject", *argv],
+                       input=text.encode(), env={**os.environ, "TMPDIR": tmp, "TEMP": tmp, "TMP": tmp, "LC_ALL": "C"}, check=True)
+        queued, = (Path(tmp) / "discord-mailbox" / f"me{i}" / "outbox").glob("*.json")
+        assert json.loads(queued.read_text(encoding="utf-8"))["body"] == text, argv

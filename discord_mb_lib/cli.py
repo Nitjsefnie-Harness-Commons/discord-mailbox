@@ -41,7 +41,9 @@ def _cli():
     s.add_argument('identity', help='Sending identity (used to pick outbox dir)')
     s.add_argument('to', help='Recipient identity, comma-separated list ("a,b,c"), "all" for broadcast, or "nobody" for a user-less send (posts with no mention)')
     s.add_argument('subject', help='Subject line')
-    s.add_argument('body', help=f'Body (<= {MAX_BODY_TOTAL} chars; over {MAX_BODY} auto-chunks into a numbered train)')
+    s_body = s.add_mutually_exclusive_group(required=True)
+    s_body.add_argument('body', nargs='?', help=f'Body (<= {MAX_BODY_TOTAL} chars; over {MAX_BODY} auto-chunks into a numbered train)')
+    s_body.add_argument('--body-file', help='Read body from file (use - for stdin)')
     s.add_argument('--reply-to', dest='reply_to', default=None,
                    help='Discord message ID to reply to. The reply is posted in the '
                         'channel the original message lives in (resolved from the '
@@ -371,6 +373,9 @@ def _cli():
 # few return a command's exit code straight to SystemExit.
 # pylint: disable-next=inconsistent-return-statements
 def _run_command(args):
+    if getattr(args, 'body_file', None) is not None:
+        with open(0 if args.body_file == '-' else args.body_file, encoding='utf-8') as fh:
+            args.body = fh.read()
     if args.command == 'send':
         send(args.identity, args.to, args.subject, args.body,
              reply_to=args.reply_to, pin=args.pin, channel=args.channel,
@@ -388,13 +393,7 @@ def _run_command(args):
                          timeout=args.timeout,
                          as_json=args.json)
     elif args.command == 'register':
-        if args.body_file == '-':
-            body = sys.stdin.read()
-        elif args.body_file:
-            body = open(args.body_file, 'r', encoding='utf-8').read()
-        else:
-            body = args.body
-        register_cli(args.identity, body, timeout=args.timeout)
+        register_cli(args.identity, args.body, timeout=args.timeout)
     elif args.command == 'topic':
         topic_cli(args)
     elif args.command == 'pins':
