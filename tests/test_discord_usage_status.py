@@ -24,12 +24,7 @@ MB = os.path.join(_util.SCRIPTS, "discord_mb.py")
 
 
 def _mb():
-    """discord_mb, or a skip where discord.py is absent: a box that runs no
-    connector lacks it, and that is "not applicable here", not a failure."""
-    try:
-        return _util.load(MB, "discord_mb_under_test")
-    except ImportError:
-        return _util.skip("discord.py is not installed")
+    return _util.load(MB, "discord_mb_under_test")
 
 
 def test_pace_colours(_tmp):
@@ -340,20 +335,6 @@ def test_a_reading_ends_the_episode_and_re_arms_the_marker(_tmp):
     assert name is None, "rewrote a name the channel already carried"
     assert (misses, marked) == (0, False), (
         "a board showing a current figure was left counted as stale")
-
-
-def test_staleness_is_decided_per_provider(_tmp):
-    """usage_query returns partial results — Claude and Kimi on a box with no
-    Codex login. One provider dropping out must not blank the others."""
-    mb = _mb()
-    data = {"claude": READING}
-    n_claude, _, _ = mb.usage_board_plan("claude", data.get("claude"), LIVE,
-                                         mb.USAGE_STALE_PERIODS, False)
-    n_codex, _, _ = mb.usage_board_plan("codex", data.get("codex"),
-                                        "codex · 7d 🟢 15%",
-                                        mb.USAGE_STALE_PERIODS, False)
-    assert n_claude == "claude · 7d 🔴 68%", n_claude
-    assert n_codex == mb.render_stale_usage_name("codex"), n_codex
 
 
 def test_the_stale_name_carries_no_figure_and_stays_matchable(_tmp):

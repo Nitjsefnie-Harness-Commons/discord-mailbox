@@ -1,4 +1,5 @@
-"""Replies to the bot with their ping switched off, and role mentions, reach the connector; `send` queues the body it is given."""
+"""Replies to the bot with their ping switched off, and role mentions, and DMs sent while it was away, reach the connector; `send` queues the body it is given."""
+import asyncio
 import json
 import os
 import subprocess
@@ -21,9 +22,6 @@ def _reply(client, msg_id, to_author, mentions=()):
 
 
 def test_an_unpinged_reply_to_the_bot_is_delivered_and_other_replies_are_not(tmp):
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
-
     async def script(client):
         on_message = client.handlers["on_message"]
         await on_message(_reply(client, 501, BOT))                    # reply to us, ping off
@@ -38,8 +36,6 @@ def test_an_unpinged_reply_to_the_bot_is_delivered_and_other_replies_are_not(tmp
 
 
 def test_a_mention_of_a_role_the_bot_has_or_the_broadcast_role_is_delivered(tmp):
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
     held, broadcast, other = 960000000000000001, 960000000000000002, 960000000000000003
 
     async def script(client):
@@ -53,6 +49,25 @@ def test_a_mention_of_a_role_the_bot_has_or_the_broadcast_role_is_delivered(tmp)
 
     client = _gateway.run(tmp, script)
     assert _gateway.inbox(tmp) == {601, 602}, (_gateway.inbox(tmp), client.log)
+
+
+def test_dms_sent_while_the_connector_had_no_session_are_delivered_once_it_is_back(tmp):
+    """Discord replays nothing from before a new session: the connector reads what follows its last record in each DM."""
+    async def script(client):
+        dm, (connect, ready, on_message) = client.get_user(ALICE).dm_channel, (client.handlers[f"on_{n}"] for n in ("connect", "ready", "message"))
+        first, missed, handled, live = (client.message(n, ALICE, f"dm {n}", dm) for n in (701, 702, 703, 704))
+        handled.reactions = [types.SimpleNamespace(emoji="✅", me=True)]    # delivered, its record gone since
+        await asyncio.gather(on_message(first), on_message(first))    # the gateway and a history read bring it at once
+        dm.msgs, dm.fail = [live, handled, missed, first], True
+        await connect()
+        await on_message(live)    # before the gap is read
+        await ready()
+        dm.fail = False
+        await connect()
+        await ready()
+
+    client = _gateway.run(tmp, script)
+    assert [int(e["msg_id"]) for e in client.events if e.get("event") == "message"] == [701, 704, 702], (client.events, client.log)
 
 
 def test_send_takes_its_body_from_the_command_line_a_file_or_stdin(tmp):
