@@ -9,7 +9,7 @@
   },
   "workloads": {
     "log-rotation": 559233556,
-    "outbox-dispatch": 100771664,
+    "outbox-dispatch": 99730938,
     "usage-parse": 116492779
   }
 }
