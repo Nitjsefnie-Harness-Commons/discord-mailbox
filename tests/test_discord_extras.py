@@ -1,16 +1,7 @@
-"""discord_mb.py message ingest: embeds, Components V2, polls, forwards.
+"""Message ingest: embeds, Components V2, polls and forwards reach the record as text.
 
-`Message.content` is only one of the ways Discord carries text, and for
-bot/webhook/app posts it is usually the EMPTY one. These pin the flattening
-that makes those messages legible to an agent, so a message whose text lives
-outside `content` never reaches it as an empty body with nothing to indicate
-any content existed.
-
-The Components-V2 fixture below is a verbatim payload of a forwarded status
-post. Objects are built with discord.py's own factories, so this exercises the
-real parsing path rather than a hand-made stand-in, and needs no network.
-
-Stdlib only apart from discord.py itself, OS-agnostic.
+The Components-V2 fixture is a verbatim forwarded status post. discord.py's own factories build
+the objects, so the real parsing path runs, with no network.
 """
 import json
 import os
@@ -52,11 +43,8 @@ _CACHE = {}
 
 
 def _mod():
-    """(discord_mb, discord); skips the test when discord.py is absent here.
-
-    Loaded once and cached — not for speed, but because each load re-runs the
-    module's stdout UTF-8 wrap. That is idempotent (a marker on `sys`), and
-    test_repeated_import_keeps_stdout_alive below is what keeps it that way."""
+    """(discord_mb, discord), or a skip without discord.py. Loaded once: each load re-runs the
+    module's stdout UTF-8 wrap, which test_repeated_import_keeps_stdout_alive keeps harmless."""
     if not _CACHE:
         try:
             import discord

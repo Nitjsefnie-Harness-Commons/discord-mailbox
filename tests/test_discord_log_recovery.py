@@ -447,8 +447,6 @@ def test_a_record_appended_after_a_torn_journal_record_is_the_state_read_back(tm
 
 def test_the_watchdog_closes_first_and_a_failed_log_write_falls_back_to_stderr(tmp):
     """A dead parent closes the client even when the connector log write raises."""
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
     from discord_mb_lib import connector as c
     order, err = [], io.StringIO()
     real_write, real_alive = c._ConnectorLogWriter.write, c.pid_alive

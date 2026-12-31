@@ -6,6 +6,7 @@ import asyncio
 import functools
 import json
 import types
+import uuid
 from pathlib import Path
 
 import _gateway
@@ -190,3 +191,18 @@ def test_a_send_pings_its_recipients_only_and_everyone_only_when_asked(tmp, monk
     monkeypatch.setattr("sys.argv", ["discord_mb.py", "send", "me", "all", "subject", "body", "--mention-everyone"])
     cli._cli()
     assert [json.loads(p.read_text(encoding="utf-8"))["everyone"] for p in Path(tmp, "queued").iterdir()] == [True]
+
+
+def test_sends_queued_one_after_another_are_posted_in_that_order(tmp, monkeypatch):
+    """Sends made within one watcher tick, or while the connector is down, wait in the outbox together."""
+    box, queued = Path(tmp) / "state" / "outbox", ["first", "second", "third"]
+    names = iter(uuid.UUID(int=n) for n in (3, 1, 2))    # random names sort in any order
+
+    async def script(client):
+        for subject in queued:
+            core.send("gate-test", "nobody", subject, "b")
+        await _until(lambda: any(box.iterdir()))
+        assert [content.splitlines()[0].split("** ")[1] for content in client.bridge.sent] == queued
+    monkeypatch.setattr(core, "outbox_dir", lambda identity: box)
+    monkeypatch.setattr(core.uuid, "uuid4", lambda: next(names))
+    _gateway.run(tmp, script, outbox=True)
