@@ -83,15 +83,16 @@ def test_the_connector_logs_discord_records_and_keeps_their_warnings_on_stderr(t
     assert "discord.client WARNING: Attempting a reconnect in 3.00s" in err.getvalue(), err.getvalue()
 
 
-def test_only_a_live_connector_is_reported_and_a_timeout_names_its_state(tmp):
+def test_only_a_live_connector_is_reported_by_a_timeout_and_a_queued_send(tmp):
     sleep, root = [sys.executable, "-c", "import time; time.sleep(60)"], Path(tmp)
     live, recycled = subprocess.Popen([*sleep, "discord_mb", IDENTITY]), subprocess.Popen(sleep)
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait(timeout=60)
-    for name in ("inbox-metadata", "outbox-metadata"):
+    for name in ("inbox-metadata", "outbox-metadata", "outbox"):
         (root / name).mkdir()
-    saved, not_running = (core.meta_in_dir, core.meta_out_dir), "connector did not respond within 0.2s (is it running for 'gw-test'?)"
+    saved, not_running = (core.meta_in_dir, core.meta_out_dir, core.outbox_dir), "connector did not respond within 0.2s (is it running for 'gw-test'?)"
     core.meta_in_dir, core.meta_out_dir = lambda _: root / "inbox-metadata", lambda _: root / "outbox-metadata"
+    core.outbox_dir = lambda _: root / "outbox"
 
     def timeout_for(pid, text=None):
         (root / _gateway_state.STATE_FILE).write_text(text or json.dumps({"pid": pid, "state": "reconnecting"}), encoding="utf-8")
@@ -100,14 +101,21 @@ def test_only_a_live_connector_is_reported_and_a_timeout_names_its_state(tmp):
         except TimeoutError as e:
             return str(e)
 
+    def queued_line():
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            core.send(IDENTITY, "nobody", "subject", "body")
+        return out.getvalue().partition("] ")[2]
+
     try:
         assert timeout_for(live.pid) == "connector did not respond within 0.2s (it is running for 'gw-test', gateway state 'reconnecting')"
+        assert queued_line() == "Queued for nobody: subject\n"
         assert _gateway_state.current(root, IDENTITY, core.pid_alive, lambda *_: None) == "reconnecting", "unknown counts as a connector"
         assert timeout_for(dead.pid) == not_running, "a connector killed without cleanup is not running"
         assert timeout_for(recycled.pid) == not_running, "a recycled PID is not this identity's connector"
         assert timeout_for(live.pid, "{") == not_running
+        assert queued_line() == "Queued for nobody: subject (not sent yet: it waits until a connector for 'gw-test' runs)\n"
     finally:
-        core.meta_in_dir, core.meta_out_dir = saved
+        core.meta_in_dir, core.meta_out_dir, core.outbox_dir = saved
         for child in (live, recycled):
             child.kill()
             child.wait(timeout=60)

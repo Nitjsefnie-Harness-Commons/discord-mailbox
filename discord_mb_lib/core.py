@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 'File-backed Discord mailbox and connector for autonomous agents.'
 
-__version__ = "0.48.3"
+__version__ = "0.48.4"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls without a
 # Windows fallback. Bump __version__ (SemVer) on every substantive change.
 
@@ -28,7 +28,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import _control_files, _prog, _retention, _setup, _usage_windows
+from . import _control_files, _gateway_state, _prog, _retention, _setup, _usage_windows
 from ._chunking import chunk_body
 
 # Declared for readers and static analysis only; never executed, because
@@ -1207,13 +1207,11 @@ def send(identity, to, subject, body, reply_to=None, pin=False, channel=None,
         'subject': subject,
         'body': body,
         'created': time.strftime('%Y-%m-%dT%H:%M:%S'),
-        **({'everyone': True} if everyone else {})}
-    if pin:
-        msg['pin'] = True
+        **({'everyone': True} if everyone else {}),
+        **({'pin': True} if pin else {}),
+        **({'dm': True} if dm else {})}
     if channel:
         msg['channel'] = channel
-    if dm:
-        msg['dm'] = True
     if attach:
         paths = [str(Path(a).resolve()) for a in attach]
         missing = [a for a in paths if not Path(a).is_file()]
@@ -1256,7 +1254,8 @@ def send(identity, to, subject, body, reply_to=None, pin=False, channel=None,
     tmp = path.with_suffix('.json.tmp')
     tmp.write_text(json.dumps(msg, indent=2), encoding='utf-8')
     tmp.replace(path)  # atomic on POSIX; best-effort on Windows
-    print(f'[{time.strftime("%H:%M:%S")}] Queued for {canonical_to}: {subject}', flush=True)
+    print(f'[{time.strftime("%H:%M:%S")}] Queued for {canonical_to}: {subject}'
+          + _gateway_state.waiting(path.parent.parent, identity, pid_alive, is_connector_process), flush=True)
     return str(path)
 
 
@@ -2595,6 +2594,7 @@ __all__ = [
     '_control_files',
     '_ensure_state_root',
     '_flat_component',
+    '_gateway_state',
     '_linklike',
     '_meta_request',
     '_prog',
