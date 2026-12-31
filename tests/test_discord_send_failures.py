@@ -10,7 +10,7 @@ from pathlib import Path
 
 import _gateway
 import _util
-from discord_mb_lib import core
+from discord_mb_lib import cli, core
 from discord_mb_lib._send_errors import _send_nonce
 
 
@@ -166,3 +166,27 @@ def test_a_refused_pin_names_the_pin_messages_permission_and_any_other_failure_d
     assert shown["full"][0].endswith(", PIN FAILED)\n") and not any("Pin Messages" in out for out in shown["full"]), shown["full"]
     assert all("Maximum number of pins reached" in out for out in shown["full"][1:]), shown["full"]
     assert all("fetch_message(7) failed: Unknown Message" in out and "Pin Messages" not in out for out in shown["lost"]), shown["lost"]
+
+
+def test_a_send_pings_its_recipients_only_and_everyone_only_when_asked(tmp, monkeypatch):
+    role, pinged = 960000000000000099, []
+    cases = [("alice", False, {"users": [_gateway.ALICE], "roles": []}), (f"alice,{_gateway.ALICE}", True, {"users": [_gateway.ALICE], "roles": []}),
+             ("all", False, {"users": [], "roles": [role]}), ("nobody", False, {"users": [], "roles": []})]
+
+    async def script(client):
+        client.guild.roles.append(types.SimpleNamespace(id=role, name=core.BROADCAST_ROLE_NAME))
+        await client.handlers["on_ready"]()    # looks the broadcast role up again
+        real = client.bridge.send
+
+        async def send(content, *, allowed_mentions, **kwargs):
+            pinged.append(allowed_mentions.to_dict())
+            return await real(content, **kwargs)
+        client.bridge.send = send
+        await client.ask({f"r{i}": {"op": "send", "to": to, "body": "@everyone <@5> <@&6>", "everyone": everyone} for i, (to, everyone, _) in enumerate(cases)})
+    _gateway.run(tmp, script)
+    assert [{k: p[k] for k in ("parse", "users", "roles")} for p in pinged] == [{"parse": ["everyone"] * everyone, **only} for _, everyone, only in cases], pinged
+    monkeypatch.setattr(core, "outbox_dir", lambda identity: Path(tmp, "queued"))
+    Path(tmp, "queued").mkdir()
+    monkeypatch.setattr("sys.argv", ["discord_mb.py", "send", "me", "all", "subject", "body", "--mention-everyone"])
+    cli._cli()
+    assert [json.loads(p.read_text(encoding="utf-8"))["everyone"] for p in Path(tmp, "queued").iterdir()] == [True]

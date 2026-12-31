@@ -32,10 +32,6 @@ def _mb():
         return _util.skip("discord.py is not installed")
 
 
-# --------------------------------------------------------------------------
-# colours: pace, not level
-# --------------------------------------------------------------------------
-
 def test_pace_colours(_tmp):
     mb = _mb()
     assert mb.pace_dot(40.0, 35.9) == "🔴", "over pace must be red"
@@ -46,10 +42,6 @@ def test_pace_colours(_tmp):
     assert mb.pace_dot(40.0, None) == "⚪", "unknown pace must not read as bad"
     assert mb.pace_dot(None, 1.0) == "⚪"
 
-
-# --------------------------------------------------------------------------
-# the ETA on a red window
-# --------------------------------------------------------------------------
 
 def test_duration_parsing(_tmp):
     mb = _mb()
@@ -88,10 +80,6 @@ def test_recovery_picks_the_nearer_clock(_tmp):
     assert mb.recovery_label({"recover_in": None, "resets_in": "40m"}) == "40m"
     assert mb.recovery_label({}) is None
 
-
-# --------------------------------------------------------------------------
-# rendering
-# --------------------------------------------------------------------------
 
 def test_render_usage_name(_tmp):
     mb = _mb()
@@ -169,10 +157,6 @@ def test_usage_fetch_keeps_partial_results_on_provider_failure(tmp):
     assert got == {"claude": {"weekly": {"pct": 12}}}
 
 
-# --------------------------------------------------------------------------
-# cadence: the period bucket and the per-guild claim
-# --------------------------------------------------------------------------
-
 def test_period_bucket_is_absolute_time(_tmp):
     """The same integer on every machine — this is what syncs hosts."""
     mb = _mb()
@@ -210,10 +194,6 @@ def test_orphaned_claim_lock_is_stolen(tmp):
     os.utime(lock, (old, old))
     assert mb.claim_usage_slot(mb.usage_period(now), guild_id=333, root=tmp, now=now) is True
 
-
-# --------------------------------------------------------------------------
-# the cross-host lease
-# --------------------------------------------------------------------------
 
 def test_lease_round_trip_and_expiry(_tmp):
     mb = _mb()
@@ -291,10 +271,6 @@ def test_the_provider_tuple_is_the_only_board_control_point(tmp):
     assert acme == "acme · 7d 🔴 68%", f"a provider in the tuple gets no board: {acme}"
     assert unmatched == outside, f"a provider outside the tuple is matched beside it: {unmatched}"
 
-
-# --------------------------------------------------------------------------
-# staleness: a board that cannot be refreshed must stop asserting
-# --------------------------------------------------------------------------
 
 LIVE = "claude · 5h 🟢 1% · 7d 🟢 43%"
 READING = {"weekly": {"pct": 68.0, "pace_pct": 65.0}}

@@ -47,7 +47,6 @@ Each permission, by its discord.py name, with every operation that needs it:
 | `send_messages_in_threads` | `send`, `attachments upload` and `move` into a thread or forum post, including the post a `move` into a forum creates |
 | `attach_files` | `send --attach`, `attachments upload`, and `move` of a message with attachments |
 | `add_reactions` | the ✅ receipt and `message react`, when nobody has reacted to the message with that emoji yet |
-| `mention_everyone` | a `send` to `all`, unless the broadcast role is mentionable |
 | `pin_messages` | `pins pin`, `pins unpin` and `send --pin` |
 | `manage_messages` | `message delete` and `move` of a message another account wrote |
 | `manage_channels` | `setup`, `channels create`, `channels delete` and `edit` of a channel or category, `topic set`, `forum tag-create` of a tag the forum does not have yet, and renaming the usage-board and lease voice channels |
@@ -67,8 +66,11 @@ server has it, the connector takes the first server discord.py lists and logs
 a `WARN` line. It logs a `WARN` line naming each channel or role it does not
 find, and what needs one does not work until the connector looks again: at
 each new gateway session (a restart, or a reconnect that cannot resume).
-A `send` to `all` notifies the role's members only when the role is
-mentionable or the bot has `mention_everyone`.
+Make the broadcast role mentionable, so that a `send` to `all` notifies its
+members. A `send` pings its recipients and nobody else its text mentions.
+`send --mention-everyone` lets `@everyone` and `@here` ping too; it is the
+only command that needs the `mention_everyone` permission, so give the bot
+that permission only if you use it.
 
 | What | Default name | Setting | `setup` creates it |
 | --- | --- | --- | --- |

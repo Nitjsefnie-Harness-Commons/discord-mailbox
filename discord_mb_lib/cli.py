@@ -64,6 +64,9 @@ def _cli():
                    help='Max wait for the --wait response (default 60s)')
     s.add_argument('--pin', action='store_true',
                    help='Pin the message in its channel after sending (needs Pin Messages).')
+    s.add_argument('--mention-everyone', action='store_true',
+                   help='Let @everyone and @here in the message ping (needs Mention Everyone). '
+                        'Without it a send pings only its recipients.')
 
     at = sub.add_parser('attachments', help='#attachments channel — upload/download/list files (agents AND user uploads)')
     at.add_argument('identity', help='Identity whose connector serves the request')
@@ -371,7 +374,8 @@ def _run_command(args):
     if args.command == 'send':
         send(args.identity, args.to, args.subject, args.body,
              reply_to=args.reply_to, pin=args.pin, channel=args.channel,
-             dm=args.dm, attach=args.attach, wait=args.wait, timeout=args.timeout)
+             dm=args.dm, attach=args.attach, wait=args.wait, timeout=args.timeout,
+             everyone=args.mention_everyone)
     elif args.command == 'attachments':
         attachments_cli(args)
     elif args.command == 'conversation':

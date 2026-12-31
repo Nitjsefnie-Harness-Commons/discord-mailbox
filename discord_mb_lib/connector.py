@@ -1919,27 +1919,26 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             frame = f'**[{identity}]** {subject}'.rstrip() if subject else f'**[{identity}]**'
             allowed = discord.AllowedMentions.none()
         else:
-            if to == 'nobody':
-                mention = ''  # user-less send: post with no mention
-            elif to == 'all':
+            mention, users, roles = '', {}, []  # `nobody`: post with no mention
+            if to == 'all':
                 rid = role_id('broadcast')
                 if rid is None:
                     raise SendRetry(f'broadcast role {BROADCAST_ROLE_NAME!r} not resolved')
-                mention = f'<@&{rid}>'
-            else:
+                mention, roles = f'<@&{rid}>', [discord.Object(rid)]
+            elif to != 'nobody':
                 tos = [t.strip() for t in to.split(',') if t.strip()]
-                mentions, unknown = [], []
+                unknown = []
                 for t in tos:
                     uid = await _resolve_dm_user_id(state, t, refresh_directory)
                     if uid is None:
                         unknown.append(t)
                     else:
-                        mentions.append(f'<@{uid}>')
+                        users[uid] = discord.Object(uid)  # Discord refuses a repeated id
                 if unknown:
                     raise unknown_name(f'unknown recipient identities {unknown!r}')
-                mention = ' '.join(mentions)
+                mention = ' '.join(f'<@{uid}>' for uid in users)
             frame = f'**[{identity}→{to}]** {subject}'.rstrip() if subject else f'**[{identity}→{to}]**'
-            allowed = discord.AllowedMentions(roles=True, users=True)
+            allowed = discord.AllowedMentions(everyone=bool(data.get('everyone')), roles=roles, users=list(users.values()))
         prefix = f'{mention} ' if mention else ''
 
         # --- attachments (first chunk only; rebuilt per attempt — a failed
