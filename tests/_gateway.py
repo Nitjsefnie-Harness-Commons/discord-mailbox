@@ -28,10 +28,10 @@ def message(msg_id, author, content, channel=None, guild=_OWN_GUILD, mentions=()
     msg = types.SimpleNamespace(
         id=msg_id, content=content, pinned=False,
         guild=getattr(channel, "home", None) if guild is _OWN_GUILD else guild, channel=channel,
-        author=types.SimpleNamespace(id=author, name=username or f"user{author}"),
+        author=types.SimpleNamespace(id=author, name=username or f"user{author}", bot=False),
         created_at=datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
         attachments=[], mentions=[types.SimpleNamespace(id=u) for u in mentions],
-        role_mentions=[], embeds=[], components=[], poll=None, reactions=[],
+        role_mentions=[], embeds=[], components=[], stickers=[], poll=None, reactions=[],
         message_snapshots=[])
 
     async def add_reaction(emoji):
