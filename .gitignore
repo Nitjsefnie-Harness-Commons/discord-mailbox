@@ -115,6 +115,7 @@
 !/discord_mb_lib/_log_rotation_worker.py
 !/discord_mb_lib/_log_stale_journal.py
 !/discord_mb_lib/_meta_claim.py
+!/discord_mb_lib/_missed.py
 !/discord_mb_lib/_pins.py
 !/discord_mb_lib/_prog.py
 !/discord_mb_lib/_retention.py

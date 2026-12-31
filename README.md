@@ -183,6 +183,14 @@ none of the three and is logged in the connector log (a capped sender at most
 once per window); one the member gate refuses gets a ❎ reaction instead. When more than one gate refuses it, the log line names the
 first.
 
+Discord replays nothing sent while the connector had no session: while it was
+stopped, or before a reconnect that started a new session. Once connected
+again, the connector reads each DM channel it holds an inbox record of, from
+the last of those records on, and delivers every message without its own ✅ or
+❎; the gates judge each as it is read. It reads no other channel: a mention or
+a reply in a server, or a first DM from a user, sent meanwhile is found only
+with `conversation`.
+
 A continuation frame is delivered only when its author is registered (it
 holds a directory name, below) or is the author of chunk 1 of the same train as
 this connector delivered it. A train is the channel plus chunk 1's

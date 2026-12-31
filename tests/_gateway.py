@@ -86,14 +86,15 @@ def run(tmp, script, entries=None, env=None, identity="gate-test", extension=Fal
             self.id, self.name, self.msgs, self.home = channel_id, name, list(history), home
             self.reads, self.sent, self.edits, self.fail, self.pinned = [], [], [], False, []
 
-        async def history(self, *, limit=100):    # discord.py's default; None is every message
+        async def history(self, *, limit=100, after=None):    # discord.py's default; None is every message
             self.reads.append(limit)
             if self.fail:
                 raise RuntimeError("gateway down")
-            for m in self.msgs[:limit]:
+            for m in self.msgs[:limit] if after is None else [m for m in self.msgs[::-1] if m.id > after.id][:limit]:
                 yield m
 
         async def pins(self, *, limit=50):
+            await asyncio.sleep(0)    # a real read yields the loop
             for m in self.pinned[:limit]:
                 yield m
 

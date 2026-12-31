@@ -26,7 +26,7 @@ from ._directory import _Directory
 from ._dm import _open_dm_channel, _resolve_dm_user_id
 from ._send_errors import _send_failure, _send_nonce
 from . import (_attachments, _control_files, _ext_trust, _gateway_state, _guild,
-               _linked, _meta_claim, _pins, _prog, _retention, _secrets)
+               _linked, _meta_claim, _missed, _pins, _prog, _retention, _secrets)
 
 
 def _recorded_owner(pidfile, identity):
@@ -1149,8 +1149,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                     'source_name': getattr(src, 'name', None),
                     'count': len(plan), 'messages': plan}
         if not msgs:
-            return {'source_id': str(src.id), 'count': 0, 'moved': 0,
-                    'deleted': 0, 'messages': [], 'failures': []}
+            return {'source_id': str(src.id), 'count': 0, 'moved': 0, 'deleted': 0, 'messages': [], 'failures': []}
 
         # --- destination ---
         created_thread = None
@@ -2412,6 +2411,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         return settle_record(path, msg)
 
     @client.event
+    @_missed.once
     async def on_message(msg):
         if not (route := routing_match(msg)):
             return
@@ -2421,6 +2421,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             log(f'on_message error: {e}')
 
     settle_record = _retention.watch(client, STATE_ROOT, log)
+    deliver_missed = _missed.watch(client, inbox_dir(identity), on_message, log)
 
     async def refresh_directory(force=False):
         channel = ch('directory')
@@ -2659,9 +2660,8 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             client.loop.create_task(usage_status_watcher())
             client.loop.create_task(heartbeat_watcher())
             client.loop.create_task(version_watcher())
-            # Default status plugin: load it once at startup if its file exists and
-            # the user hasn't installed one. A later `status-plugin set` replaces it (single
-            # slot). Best-effort — a failure here must never break the connector.
+            # Default status plugin, unless the user installed one; `status-plugin set` replaces it.
+            # Best-effort — a failure here must never break the connector.
             try:
                 _default_plugin = default_status_plugin(flavor)
                 if state.get('status_task') is None and _default_plugin.is_file():
@@ -2669,10 +2669,8 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                     log(f'default status plugin loaded ({_default_plugin.name}, flavor={flavor})')
             except Exception as e:
                 log(f'default status plugin load failed: {type(e).__name__}: {e}')
-            # A registered extension is reloaded on EVERY connector start: its
-            # registration is durable by design, unlike a status plugin, which
-            # is swept at startup. Best-effort — a broken extension must not
-            # stop the connector coming up.
+            # A registered extension is reloaded on EVERY start: its registration is durable,
+            # unlike a status plugin. Best-effort — a broken one must not stop the connector.
             try:
                 _ext_path = read_extension_registry(identity, flavor).get('path')
                 if _ext_path:
@@ -2680,6 +2678,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             except Exception as e:
                 state['extension_error'] = f'{type(e).__name__}: {e}'
                 log(f'extension load failed: {state["extension_error"]}')
+        await deliver_missed()
 
     @client.event
     async def on_resumed():
@@ -2771,6 +2770,7 @@ __all__ = [
     '_guild',
     '_linked',
     '_meta_claim',
+    '_missed',
     '_open_dm_channel',
     '_pins',
     '_recorded_owner',
