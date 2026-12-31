@@ -104,8 +104,6 @@ def test_help_and_version_name_the_invoked_command(tmp):
 
 
 def test_setup_hints_name_the_invoked_command(tmp):
-    if not _gateway.have_discord():
-        return _util.skip("discord.py is not installed")
     import discord
     from discord_mb_lib import connector
     get = discord.utils.get
@@ -162,8 +160,6 @@ def _guild(name, *channels, refuse=None):
 
 
 def test_setup_works_in_the_guild_the_connector_does(tmp):
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
     from discord_mb_lib import core
     bridge, att = core.BRIDGE_CHANNEL_NAME, core.ATTACHMENTS_CHANNEL_NAME
     rows = [  # each guild's channels, what setup creates in each guild (None: it refuses)
@@ -182,8 +178,6 @@ def test_setup_works_in_the_guild_the_connector_does(tmp):
 
 
 def test_setup_exits_nonzero_unless_it_finds_or_creates_the_channel(tmp):
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
     import discord
     from discord_mb_lib import core
     att = core.ATTACHMENTS_CHANNEL_NAME
@@ -198,8 +192,6 @@ def test_setup_exits_nonzero_unless_it_finds_or_creates_the_channel(tmp):
 
 
 def test_setup_succeeds_once_the_channel_exists_even_if_reporting_it_fails(tmp):
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
     from discord_mb_lib import core
 
     class Closed(io.StringIO):

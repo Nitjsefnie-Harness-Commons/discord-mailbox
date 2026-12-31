@@ -51,8 +51,6 @@ def raw_thread(thread_id, parent_id):
 
 
 def test_a_deletion_on_discord_removes_exactly_its_local_records(tmp):
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
     import discord
     rows = [  # handler, its payload, the records left behind, a removed and a surviving reply target, a removed
         # channel, the connector log line
