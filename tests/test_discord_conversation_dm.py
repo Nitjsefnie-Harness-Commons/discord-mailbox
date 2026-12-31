@@ -1,13 +1,4 @@
-"""discord_mb.py `conversation --dm`: read a DM by user, not by channel id.
-
-The DM channel id of a user is not something a caller knows, and opening the
-DM must not send anything. These drive the REAL `conversation` meta op: the
-connector runs on a stand-in gateway client whose `on_ready` and `meta_watcher`
-are the production closures, a request file is dropped in the connector's
-metadata inbox and the response file is read back.
-
-Stdlib only apart from discord.py itself, OS-agnostic.
-"""
+"""`conversation --dm` reads a DM by user, not by channel id, and sends nothing: the real meta op on a stand-in gateway."""
 import asyncio
 import contextlib
 import datetime

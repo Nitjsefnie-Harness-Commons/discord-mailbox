@@ -34,8 +34,6 @@ def _write(tmp, name, body):
     return str(p)
 
 
-# ---------------------------------------------------------------- registry
-
 def test_registry_round_trips(tmp):
     m = _mod(tmp)
     assert m.read_extension_registry("bob", "claude") == {}
@@ -88,8 +86,6 @@ def test_unknown_flavor_falls_back_to_claude_dir(tmp):
     m = _mod(tmp)
     assert str(m.TOKEN_DIR) in str(m.extension_registry_path("bob", "martian"))
 
-
-# ------------------------------------------------------------------ loader
 
 def test_loader_accepts_async_setup(tmp):
     src = _write(tmp, "ok_ext.py", "async def setup(ctx):\n    return 1\nasync def command(ctx, argv):\n    return {'ok': True}\n")
@@ -147,8 +143,6 @@ def test_module_raising_at_import_does_not_leak_into_sys_modules(tmp):
     _assert_no_leak(before)
 
 
-# ----------------------------------------------------------------- context
-
 def _ctx(m, tmp, emit=None, log=None, client=None, **fields):
     return m._ExtensionContext(client=client, identity="bob", flavor="claude", log=log or (lambda s: None), emit=emit or (lambda o: None), **fields)
 
@@ -198,8 +192,6 @@ def test_context_log_is_prefixed(tmp):
     _ctx(m, tmp, log=seen.append).log("hello")
     assert seen and seen[0].startswith("[ext] ")
 
-
-# --------------------------------------------------------------- heartbeat
 
 def test_heartbeat_due_only_on_a_new_utc_day(tmp):
     m = _mod(tmp)
@@ -264,7 +256,6 @@ def test_the_heartbeat_watcher_emits_and_logs_once_when_the_registry_write_fails
     assert set(client.sleeps["heartbeat_watcher"]) == {300}, f"the heartbeat loop must sleep 300 s: {client.sleeps['heartbeat_watcher']}"
 
 
-# ------------------------------------------------ installed-package drift
 # A connector imports the package once and then runs for days. When the wheel
 # is replaced underneath it, nothing in the process changes -- so the running
 # code and the installed code have to be compared explicitly.
@@ -444,7 +435,6 @@ def test_an_install_under_a_running_connector_is_reported_once_and_restarts_noth
     assert cadence <= 30, f"PACKAGE_CHECK_SECONDS must stay well under the heartbeat's 300 s: {cadence}"
 
 
-# ------------------------------------------------------ ctx.on subscription
 # discord.Client has no add_listener (that is commands.Bot). These pin the
 # attribute-dispatch shape that a plain Client actually uses.
 
@@ -573,8 +563,6 @@ def test_reload_keeps_the_connectors_own_handler(tmp):
     _run(client.on_message("m"))
     assert calls == ["connector", "gen2"], calls
 
-
-# --------------------------------------------------------- spawned tasks
 
 def test_spawn_tracks_the_task(tmp):
     m = _mod(tmp)

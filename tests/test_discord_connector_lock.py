@@ -1,17 +1,7 @@
-"""discord_mb.py connector lock: a PID is not an identity.
+"""The connector lock: a PID is not an identity.
 
-A lock that records a PID and validates it with "does this PID exist" is not
-enough. After a crash the number goes back in the pool and the OS reissues it,
-so the lock can point at an unrelated system process. The identity is then
-locked out of its own mailbox and `leech` attaches to the corpse, tailing an
-events file that will never grow — an outage that looks healthy from outside.
-
-These pin the identity check that closes it, and just as importantly its
-failure direction: when the cmdline cannot be read the answer is "unknown", and
-unknown must behave as "still a connector". Guessing "stale" starts a SECOND
-connector on one identity, which is worse than the stale lock.
-
-Stdlib only, OS-agnostic.
+A crashed connector's PID can be reissued to an unrelated process, which must not lock the identity
+out. A command line that cannot be read still counts as a connector: a second one is worse than a stale lock.
 """
 import contextlib
 import errno

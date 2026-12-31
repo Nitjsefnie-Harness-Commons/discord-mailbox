@@ -88,8 +88,6 @@ def test_the_trusted_authors_are_the_listed_ids_and_the_token_directorys_bots(tm
     assert not any(part in line for line in logs for part in junk.split(".")[1:]), "token text was logged"
 
 
-# --- the real connector -----------------------------------------------------
-
 _msg, _inbox = _gateway.message, _gateway.inbox
 
 
