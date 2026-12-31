@@ -10,6 +10,6 @@
     "discord_mb_lib/storage.py": 3993,
     "tests/test_discord_extensions.py": 645,
     "tests/test_discord_log_rotation.py": 4050,
-    "tests/test_discord_package_contract.py": 1950
+    "tests/test_discord_package_contract.py": 1937
   }
 }
