@@ -26,7 +26,7 @@ from ._directory import _Directory
 from ._dm import _open_dm_channel, _resolve_dm_user_id
 from ._send_errors import _send_failure, _send_nonce
 from . import (_attachments, _control_files, _ext_trust, _gateway_state, _guild,
-               _linked, _meta_claim, _missed, _pins, _prog, _retention, _secrets)
+               _linked, _meta_claim, _missed, _move, _pins, _prog, _retention, _secrets)
 
 
 def _recorded_owner(pidfile, identity):
@@ -1138,6 +1138,8 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             kwargs['before'] = discord.Object(id=int(before_id))
         msgs = [m async for m in src.history(**kwargs)]
         msgs.reverse()          # chronological: they must land in reading order
+        if not keep:
+            _move.refuse_loss(msgs)
 
         plan = [{'msg_id': str(m.id),
                  'from': _Directory.label_of(state['identity_map'], m.author),
@@ -1178,22 +1180,19 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         moved, failures = [], []
         for m in msgs:
             author = _Directory.label_of(state['identity_map'], m.author)
-            files, overflow = [], []
-            for a in m.attachments:
-                try:
-                    files.append(discord.File(io.BytesIO(await a.read()),
-                                              filename=a.filename))
-                except Exception as e:                  # too large, or gone
-                    log(f'move: attachment {a.filename} not re-uploaded: {e}')
-                    overflow.append(a.url)
+            files, overflow, new_ids = [], [], []
             try:
-                new_ids = []
+                for a in m.attachments:
+                    try:
+                        files.append(discord.File(io.BytesIO(await a.read()), filename=a.filename))
+                    except Exception as e:
+                        if not keep:        # the link in the copy dies with the original
+                            raise RuntimeError(f'attachment {a.filename} not downloaded: {e}') from e
+                        log(f'move: attachment {a.filename} not re-uploaded: {e}')
+                        overflow.append(a.url)
                 for i, frame in enumerate(moved_frames(
                         author, m.created_at.isoformat(), m.content, overflow)):
-                    kw: dict[str, Any] = {
-                        'content': frame,
-                        'allowed_mentions': discord.AllowedMentions.none(),
-                    }
+                    kw: dict[str, Any] = {'content': frame, 'allowed_mentions': discord.AllowedMentions.none()}
                     if i == 0 and files:        # attachments ride the first frame
                         kw['files'] = files
                     sent = await target.send(**kw)
@@ -2771,6 +2770,7 @@ __all__ = [
     '_linked',
     '_meta_claim',
     '_missed',
+    '_move',
     '_open_dm_channel',
     '_pins',
     '_recorded_owner',

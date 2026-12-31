@@ -55,7 +55,7 @@ def _message(msg_id, author_id, channel_id, content):
         channel=types.SimpleNamespace(id=channel_id),
         created_at=datetime.datetime(2026, 1, 1, 12, 0, tzinfo=datetime.timezone.utc),
         attachments=[], mentions=[], role_mentions=[], embeds=[], components=[],
-        poll=None, reactions=[], message_snapshots=[])
+        poll=None, reactions=[], message_snapshots=[], stickers=[])
 
 
 class _World:
