@@ -126,8 +126,6 @@ async def deliver_during_delete(client, msg_id, held, channel):
 
 
 def test_a_message_deleted_while_its_record_is_written_leaves_no_record(tmp):
-    if not _gateway.have_discord():
-        _util.skip("discord.py is not installed")
     from discord_mb_lib import connector
     inbox = Path(tmp, "mailbox", "gate-test", "inbox")
 

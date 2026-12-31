@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 'File-backed Discord mailbox and connector for autonomous agents.'
 
-__version__ = "0.47.0"
+__version__ = "0.48.0"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls without a
 # Windows fallback. Bump __version__ (SemVer) on every substantive change.
 
@@ -1253,7 +1253,7 @@ def send(identity, to, subject, body, reply_to=None, pin=False, channel=None,
               f'(msg_id={resp.get("msg_id")} channel_id={resp.get("channel_id")}'
               f'{chunk_note}{pin_note})', flush=True)
         return resp.get('msg_id')
-    path = outbox_dir(identity) / f'{uuid.uuid4()}.json'
+    path = outbox_dir(identity) / f'{time.time_ns():020d}-{uuid.uuid4()}.json'  # sent in name order
     tmp = path.with_suffix('.json.tmp')
     tmp.write_text(json.dumps(msg, indent=2), encoding='utf-8')
     tmp.replace(path)  # atomic on POSIX; best-effort on Windows
