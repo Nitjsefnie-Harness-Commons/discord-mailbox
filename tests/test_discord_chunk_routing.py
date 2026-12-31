@@ -1,11 +1,4 @@
-"""discord_mb.continuation_chunk_for — routing for chunk-2+ frames.
-
-A chunked mailbox send mentions the recipient only on chunk 1 (the one-ping
-property), so the mention-based routing gate gives chunks 2+ no inbox record,
-and the recipient would see a message ending mid-thought. These pin the
-frame-based detection that lets continuation chunks through: shape, chunk
-index >= 2, and recipient match.
-"""
+"""continuation_chunk_for: chunks 2+ of a send carry no mention, so they are routed by their frame."""
 import os
 
 import _util
@@ -24,6 +17,7 @@ def test_continuation_to_us_matches(tmp):
     assert _check('**[a→agent_dev_kimi]** subj (3/3)\nx')
     assert _check('**[a→all]** broadcast (2/3)\nx')
     assert _check('**[a→other, agent_dev_kimi]** subj (2/2)\nx')
+    assert MB.continuation_chunk_for('**[a→940]** subj (2/2)\nx', IDENT, '940')     # a send to our user id
 
 
 def test_chunk_one_and_nonframes_do_not_match(tmp):

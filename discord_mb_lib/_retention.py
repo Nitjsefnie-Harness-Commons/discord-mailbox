@@ -12,7 +12,7 @@ from ._temp_provenance import _linklike, owned_temp_scope
 FORGOTTEN_MAX = 4096
 _ID = re.compile(r'[0-9]+')
 _RECORD = re.compile(r'[0-9]+\.json')
-_CACHED = re.compile(r'[0-9]+\.json(?:\.tmp)?')
+_CACHED = re.compile(r'[0-9]+\.json(?:(?:\.[0-9]+)?\.tmp)?')
 # The store directory names; core's writers build their paths from these.
 INBOX, MESSAGES, PINS = 'inbox', 'messages', 'pins'
 _CACHES = (MESSAGES, PINS)

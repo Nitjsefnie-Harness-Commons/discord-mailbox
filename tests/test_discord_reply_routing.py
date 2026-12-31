@@ -1,4 +1,4 @@
-"""Replies to the bot with their ping switched off, and role mentions, and DMs sent while it was away, reach the connector; `send` queues the body it is given."""
+"""Which messages reach the connector, in what order, and what their events say; `send` queues the body it is given."""
 import asyncio
 import json
 import os
@@ -6,6 +6,7 @@ import subprocess
 import sys
 import types
 from pathlib import Path
+from unittest import mock
 
 import _gateway
 import _util
@@ -31,8 +32,7 @@ def test_an_unpinged_reply_to_the_bot_is_delivered_and_other_replies_are_not(tmp
         await on_message(client.message(505, ALICE, "plain", client.bridge))
 
     client = _gateway.run(tmp, script)
-    events = [int(e["msg_id"]) for e in client.events if e.get("event") == "message"]
-    assert _gateway.inbox(tmp) == {501, 502} and events == [501, 502], (_gateway.inbox(tmp), events)
+    assert _gateway.inbox(tmp) == {501, 502} and _announced(client, "msg_id") == ["501", "502"], client.events
 
 
 def test_a_mention_of_a_role_the_bot_has_or_the_broadcast_role_is_delivered(tmp):
@@ -51,23 +51,98 @@ def test_a_mention_of_a_role_the_bot_has_or_the_broadcast_role_is_delivered(tmp)
     assert _gateway.inbox(tmp) == {601, 602}, (_gateway.inbox(tmp), client.log)
 
 
-def test_dms_sent_while_the_connector_had_no_session_are_delivered_once_it_is_back(tmp):
+def _announced(client, *keys):
+    events = [[e[k] for k in keys] for e in client.events if e.get("event") == "message"]
+    return events if len(keys) > 1 else [value for value, in events]
+
+
+def test_dms_sent_while_the_connector_had_no_session_are_delivered_before_the_live_ones(tmp):
     """Discord replays nothing from before a new session: the connector reads what follows its last record in each DM."""
     async def script(client):
         dm, (connect, ready, on_message) = client.get_user(ALICE).dm_channel, (client.handlers[f"on_{n}"] for n in ("connect", "ready", "message"))
-        first, missed, handled, live = (client.message(n, ALICE, f"dm {n}", dm) for n in (701, 702, 703, 704))
+        first, missed, handled, live, later = (client.message(n, ALICE, f"dm {n}", dm) for n in range(701, 706))
         handled.reactions = [types.SimpleNamespace(emoji="✅", me=True)]    # delivered, its record gone since
-        await asyncio.gather(on_message(first), on_message(first))    # the gateway and a history read bring it at once
-        dm.msgs, dm.fail = [live, handled, missed, first], True
-        await connect()
-        await on_message(live)    # before the gap is read
-        await ready()
-        dm.fail = False
-        await connect()
-        await ready()
+        await on_message(first)
+        dm.msgs = [later, live, handled, missed, first]
+        for dm.fail, arrives in ((True, live), (False, later)):    # the gap is read again after a failure
+            await connect()
+            task = asyncio.ensure_future(on_message(arrives))
+            await asyncio.sleep(0)
+            await ready()
+            await task
 
     client = _gateway.run(tmp, script)
-    assert [int(e["msg_id"]) for e in client.events if e.get("event") == "message"] == [701, 704, 702], (client.events, client.log)
+    assert _announced(client, "msg_id") == ["701", "704", "702", "705"], (client.events, client.log)
+
+
+def test_a_channels_messages_are_announced_in_the_order_they_were_written(tmp):
+    """The first is a reply whose original has to be fetched, the second needs no lookup."""
+    async def script(client):
+        async def fetch_message(message_id):
+            await asyncio.sleep(0.1)
+            return client.message(message_id, ALICE, "original", client.bridge)
+        client.bridge.fetch_message = fetch_message
+        first, second = (client.message(i, ALICE, f"part {i}", client.bridge, mentions=(BOT,)) for i in (701, 702))
+        first.reference = types.SimpleNamespace(message_id=700, channel_id=client.bridge.id, resolved=None)
+        await asyncio.gather(*map(client.handlers["on_message"], (first, second)))
+
+    assert _announced(_gateway.run(tmp, script), "msg_id") == ["701", "702"]
+
+
+def test_messages_from_before_the_directory_is_read_wait_for_it(tmp):
+    """The first is part 2 of a send to the bot's user id: no mention, and only a known sender's is delivered."""
+    def early(client):
+        return [client.handlers["on_message"](client.message(i, ALICE, text, channel)) for i, text, channel in (
+            (701, f"**[alice→{BOT}]** Plan (2/2)\nthe rest", client.bridge), (702, "hello", client.dm(1)))]
+
+    client = _gateway.run(tmp, lambda _client: asyncio.sleep(0), early=early)
+    assert _announced(client, "msg_id", "from", "from_registered") == [["701", "alice", True], ["702", "alice", True]], client.log
+
+
+def test_the_event_names_the_message_by_its_own_first_line_or_its_files(tmp):
+    rows = (("Is this right?\n> **[bob→carol]** Backups are off", "gate-test", "Is this right?"), ("", "gate-test", "a.png, b.txt"),
+            (f"<@{BOT}> <@{OTHER_BOT}> **[bob→carol]** Backups\nare on", "carol", "Backups"))
+
+    async def script(client):
+        for i, (text, _, _) in enumerate(rows):
+            msg = client.message(701 + i, ALICE, text, client.dm(1))
+            msg.attachments = [types.SimpleNamespace(filename=name, url="u", size=1, content_type=None) for name in ("a.png", "b.txt")]
+            await client.handlers["on_message"](msg)
+
+    assert _announced(_gateway.run(tmp, script), "to", "subject") == [list(row[1:]) for row in rows]
+
+
+def test_a_message_the_disk_has_no_room_for_is_reported_and_stored_later(tmp):
+    from discord_mb_lib import _delivery
+    write, full = _delivery.write_record, [OSError(28, "No space left on device")] * 2
+
+    def write_record(path, text):
+        if full:
+            raise full.pop()
+        write(path, text)
+
+    async def script(client):
+        with mock.patch.multiple(_delivery, write_record=write_record, STORE_RETRY=0):
+            await client.handlers["on_message"](client.message(701, ALICE, "hello", client.dm(1)))
+
+    client = _gateway.run(tmp, script)
+    assert [(e["event"], e["msg_id"]) for e in client.events] == [("message_not_stored", "701"), ("message", "701")], client.events
+    assert _gateway.inbox(tmp, 701)["body"] == "hello"
+
+
+def test_a_record_is_written_beside_another_connectors_unfinished_one(tmp):
+    """Every connector on a host writes the shared caches; the directory stands in for a temporary file another one holds."""
+    async def script(client):
+        for store in ("pins", "msgs"):
+            (Path(tmp) / store / str(client.bridge.id) / "5.json.tmp").mkdir(parents=True)
+        client.bridge.pinned = [pin := client.message(5, ALICE, "house rules", client.bridge)]
+        msg = client.message(701, ALICE, "hi", client.bridge, mentions=(BOT,))
+        msg.reference, client.bridge.fetch_message = types.SimpleNamespace(message_id=5, channel_id=None, resolved=None), lambda _id: asyncio.sleep(0, pin)
+        await client.handlers["on_message"](msg)
+
+    client = _gateway.run(tmp, script)
+    record = _gateway.inbox(tmp, 701)
+    assert [Path(entry["path"]).parts[-3] for entry in (*record["pinned_messages"], record["reply_to"])] == ["pins", "msgs"], (record, client.log)
 
 
 def test_send_takes_its_body_from_the_command_line_a_file_or_stdin(tmp):

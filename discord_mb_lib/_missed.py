@@ -1,6 +1,5 @@
-"""Direct messages sent while the connector had no gateway session: Discord replays none of them."""
+"""When a message is delivered: once the directory is read, and a DM after those Discord did not replay."""
 import asyncio
-import functools
 import json
 from pathlib import Path
 from typing import Any, Callable, Coroutine
@@ -9,26 +8,6 @@ from ._delivery import REFUSED_EMOJI
 from .core import RECEIPT_EMOJI
 
 Handler = Callable[[Any], Coroutine[Any, Any, None]]
-
-
-def once(handler: Handler) -> Handler:
-    # The gateway and a history read can bring one message at once.
-    busy: set[int] = set()
-
-    @functools.wraps(handler)
-    async def guarded(msg: Any) -> None:
-        if msg.id in busy:
-            return
-        busy.add(msg.id)
-        try:
-            await handler(msg)
-        finally:
-            busy.discard(msg.id)
-    return guarded
-
-
-def _record_ids(inbox: Path) -> list[int]:
-    return sorted(int(p.stem) for p in inbox.iterdir() if p.suffix == '.json' and p.stem.isdecimal())
 
 
 def _last_delivered(inbox: Path, ids: list[int]) -> dict[int, int]:
@@ -47,19 +26,23 @@ def _settled(msg: Any) -> bool:
     return any(r.me and str(r.emoji) in (RECEIPT_EMOJI, REFUSED_EMOJI) for r in msg.reactions)
 
 
-def watch(client: Any, inbox: Path, deliver: Handler, log: Callable[[str], None]) -> Callable[[], Coroutine[Any, Any, None]]:
-    newest: int | None = None
+def watch(client: Any, inbox: Path, deliver: Handler, log: Callable[[str], None],
+          directory_read: asyncio.Event) -> Callable[[], Coroutine[Any, Any, None]]:
     unread: dict[int, int] = {}     # where a failed read starts again
+    caught_up = asyncio.Event()
 
     @client.event
     async def on_connect() -> None:
-        # Before the session's first message is recorded, which would hide the gap.
-        nonlocal newest
-        newest = max(_record_ids(inbox), default=0)
+        caught_up.clear()
 
-    async def catch_up() -> None:
+    @client.event
+    async def on_message(msg: Any) -> None:
+        await (caught_up if msg.guild is None else directory_read).wait()
+        await deliver(msg)
+
+    async def read_missed() -> None:
         import discord
-        ids = [i for i in _record_ids(inbox) if newest is None or i <= newest]
+        ids = sorted(int(p.stem) for p in inbox.iterdir() if p.suffix == '.json' and p.stem.isdecimal())
         last = await asyncio.to_thread(_last_delivered, inbox, ids) if ids else {}
         for channel_id, after in (last | unread).items():
             unread[channel_id] = after
@@ -71,4 +54,10 @@ def watch(client: Any, inbox: Path, deliver: Handler, log: Callable[[str], None]
                 unread.pop(channel_id, None)
             except Exception as e:
                 log(f'missed DMs in channel {channel_id} not read: {type(e).__name__}: {e}')
+
+    async def catch_up() -> None:
+        try:
+            await read_missed()
+        finally:
+            caught_up.set()
     return catch_up

@@ -33,7 +33,8 @@ def seed(root):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / f"{rel}.json").write_text(json.dumps(record), encoding="utf-8")
         os.utime(root / f"{rel}.json", (0, 0))   # an age rule would remove all of them
-    (root / f"messages/{C1}/799.json.tmp").write_text("{}", encoding="utf-8")   # a crashed writer's leftover
+    for leftover in ("799.json.tmp", "799.json.4321.tmp"):   # of a crashed writer, before and since temporary names are unique
+        (root / f"messages/{C1}/{leftover}").write_text("{}", encoding="utf-8")
 
 
 def stored(root):   # os.walk lists a link but never descends through one
@@ -58,7 +59,7 @@ def test_a_deletion_on_discord_removes_exactly_its_local_records(tmp):
          701, 702, None, ": removed 4 local"),
         ("raw_bulk_message_delete", lambda: discord.RawBulkMessageDeleteEvent({"ids": [701, 702], "channel_id": C1}),
          deleted(701, 702), 702, None, None, ": removed 6 local"),
-        ("raw_thread_delete", lambda: raw_thread(C1, C2), deleted(701, 702, C1), 701, None, C1, ": removed 7 local"),
+        ("raw_thread_delete", lambda: raw_thread(C1, C2), deleted(701, 702, C1), 701, None, C1, ": removed 8 local"),
         ("guild_channel_delete", lambda: types.SimpleNamespace(id=C2), deleted(703, 704, 705, C2), 705, 702, C2,
          ": removed 8 local"),
         ("raw_message_delete", lambda: types.SimpleNamespace(message_id=701, channel_id="C1"), sorted(STORED),
