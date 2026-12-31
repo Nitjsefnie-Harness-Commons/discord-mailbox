@@ -205,13 +205,7 @@ def test_poll_is_captured(_tmp):
 
 
 def test_repeated_import_keeps_stdout_alive(_tmp):
-    """Loading discord_mb twice in one process must not kill stdout.
-
-    It wraps sys.stdout in a UTF-8 TextIOWrapper at import (Windows consoles).
-    Unguarded, a second import wrapped the wrapper and the discarded one closed
-    the shared buffer on collection, so every later print in the PROCESS raised
-    "I/O operation on closed file". Found by this suite loading the module once
-    per test. A child loads it: its own stdout, no guard flag set."""
+    """A second import must not wrap stdout's wrapper: the discarded one closes the shared buffer. A child has its own stdout and no guard flag."""
     _mod()
     import subprocess
     child = ("import gc, sys\nsys.path.insert(0, sys.argv[1])\nimport _util\nfor i in range(3):  # print raises if stdout was closed\n"

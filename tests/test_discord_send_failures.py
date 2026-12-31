@@ -35,7 +35,7 @@ CASES = {
     "reference-found": ("-", None, "referenced"),
     "channel-404": ("fetch_channel", _http(404), "dropped"), "channel-403": ("fetch_channel", _http(403), "dropped"),
     "user-404": ("fetch_user", _http(404), "dropped"), "chunk-400": ("send", _http(400), "dropped"),
-    "chunk-403": ("send", _http(403), "dropped"), "channel-503": ("fetch_channel", _http(503), "queued"),
+    "chunk-403": ("send", _http(403), "dropped"), "chunk-413": ("send", _http(413), "dropped"), "channel-503": ("fetch_channel", _http(503), "queued"),
     "channel-network": ("fetch_channel", lambda: OSError("down"), "queued"), "user-503": ("fetch_user", _http(503), "queued"),
     "chunk-503": ("send", _http(503), "queued"), "chunk-network": ("send", lambda: OSError("down"), "queued"),
     "reference-404": ("fetch_message", _http(404), "sent"),
@@ -113,6 +113,21 @@ def test_a_resent_chunk_carries_the_nonce_of_its_first_attempt(tmp):
     assert len(set(nonces)) == 5 and all(17 <= len(n) <= 25 for n in nonces), nonces
     named = {n: _send_nonce(Path(n), 0) for n in ("x.a.json", "x.b.json", "id.json", "id.json.claimed")}
     assert named["x.a.json"] != named["x.b.json"] and named["id.json"] == named["id.json.claimed"], named
+
+
+def test_attachments_over_the_size_of_one_request_are_refused_and_never_sent(tmp):
+    box, paths = Path(tmp) / "state" / "outbox", [str(Path(tmp) / f"{i}.bin") for i in range(3)]
+    for path in paths:
+        with open(path, "wb") as f:
+            f.truncate(8_400_000)    # each is under the cap of one file
+
+    async def script(client):
+        for name, attach in (("over", paths), ("under", paths[:2])):
+            (box / f"{name}.json").write_text(json.dumps({"to": "nobody", "subject": name, "body": "b", "attach": attach}), encoding="utf-8")
+        await _until(lambda: any(box.iterdir()))
+
+    client = _gateway.run(tmp, script, outbox=True)
+    assert [e["subject"] for e in client.events if e["event"] == "send_failed"] == ["over"] and len(client.bridge.sent) == 1, client.events
 
 
 def test_a_subject_that_leaves_no_room_for_the_body_is_refused_before_chunking(tmp):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 'File-backed Discord mailbox and connector for autonomous agents.'
 
-__version__ = "0.48.2"
+__version__ = "0.48.3"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls without a
 # Windows fallback. Bump __version__ (SemVer) on every substantive change.
 
@@ -1274,8 +1274,8 @@ def _meta_request(identity, payload, timeout):
     req_id = f'{uuid.uuid4()}.json'
     in_path, out_path = meta_in_dir(identity) / req_id, meta_out_dir(identity) / req_id
     with _submitted(in_path, json.dumps({**payload, 'created': time.time(), 'timeout': timeout})):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             if out_path.exists():
                 return _take_response(out_path)
             time.sleep(0.2)

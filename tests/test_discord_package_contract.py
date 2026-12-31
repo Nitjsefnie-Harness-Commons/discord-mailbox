@@ -220,13 +220,7 @@ def test_package_modules_are_importable_from_the_script_directory(tmp):
 
 
 def test_importing_the_package_keeps_output_written_before_it(tmp):
-    """The UTF-8 rewrap must not swallow the importer's pending output.
-
-    Replacing sys.stdout with a new wrapper over the same buffer strands
-    whatever the old wrapper still holds. On a terminal nothing is held, so
-    this is invisible; on a pipe -- every captured run, every log file, every
-    test harness -- the text is simply gone.
-    """
+    """The UTF-8 rewrap of stdout must not strand what the old wrapper still holds, as it does on a pipe."""
     script = (
         "import sys\n"
         f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
@@ -1376,7 +1370,7 @@ def test_running_sync_call_observes_concurrent_facade_assignment(tmp):
         "release = threading.Event()\n"
         "seen = []\n"
         "class A:\n"
-        "    def time(self): return 0\n"
+        "    def time(self): return 0\n    monotonic = time\n"
         "    def sleep(self, delay):\n"
         "        seen.append('A')\n"
         "        if len(seen) == 1:\n"
@@ -1385,7 +1379,7 @@ def test_running_sync_call_observes_concurrent_facade_assignment(tmp):
         "        else:\n"
         "            raise RuntimeError('A-used-again')\n"
         "class B:\n"
-        "    def time(self): return 0\n"
+        "    def time(self): return 0\n    monotonic = time\n"
         "    def sleep(self, delay):\n"
         "        seen.append('B')\n"
         "        raise RuntimeError('B-used')\n"
@@ -1484,12 +1478,7 @@ def test_top_level_functions_do_not_add_compatibility_traceback_frames(tmp):
 
 
 def test_facade_code_objects_name_the_installed_module(tmp):
-    """A traceback must point at source the consumer actually has.
-
-    Code objects keep their provenance on the real module. Projecting them onto
-    a monolith's file and line numbers would name a location that an installed
-    wheel's consumer cannot open.
-    """
+    """A traceback must point at source the consumer of an installed wheel can open."""
     script = (
         "import inspect, pathlib, sys, traceback\n"
         f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
@@ -1548,13 +1537,8 @@ def test_facade_version_assignment_reaches_cli_module_reference(tmp):
 def test_private_cleanup_failure_rolls_back_removed_modules(tmp):
     """A failing pop cannot leave a partial private package tree behind.
 
-    The failure is injected into the mapping the cleanup reads -- the module's
-    own `sys` global -- and never into the interpreter's `sys.modules`.
-    Substituting the real one for a dict subclass reproduces the same rollback,
-    and segfaults CPython on macOS 3.12+ from inside its own import machinery
-    during a collection under the import lock, which is why this does not do
-    that. The facade resolves `sys.modules` at call time, so rebinding one
-    module global is the whole injection.
+    It is injected into the module's own `sys` global: replacing the interpreter's `sys.modules`
+    segfaults CPython on macOS 3.12+ during a collection under the import lock.
     """
     module = _util.load(MB, "discord_cleanup_rollback")
     assert module._private_package, "a path load must take the private branch"
@@ -1808,12 +1792,7 @@ def test_fetch_usage_resolves_helper_from_current_facade_file(tmp):
 
 
 def test_package_fetch_usage_resolves_the_helper_from_the_environment(tmp):
-    """A wheel install has no sibling helper, so the path must be injectable.
-
-    site-packages is not the caller's scripts directory, so a sibling probe
-    finds nothing in a wheel install. DISCORD_MAILBOX_DISCORD_MB_USAGE_QUERY
-    names the real helper; without it the board is simply not published.
-    """
+    """A wheel install has no sibling helper, so the environment names it; without it no board is published."""
     core = importlib.import_module("discord_mb_lib.core")
     new, old = (Path(tmp) / name for name in ("new_usage_query.py", "old_usage_query.py"))
     for helper in (new, old):
@@ -1864,12 +1843,7 @@ def test_star_import_does_not_leak_facade_build_temporaries(tmp):
 
 
 def test_projected_classes_keep_working_source_locations(tmp):
-    """Class introspection must resolve against the module that defines them.
-
-    inspect resolves a class's source THROUGH __module__, so classes keep their
-    real module: getsourcelines works against the installed file with no blob
-    at all.
-    """
+    """inspect finds a class's source through __module__, so classes keep their real module."""
     script = (
         "import inspect, pathlib, sys\n"
         f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
@@ -1987,18 +1961,9 @@ def _functions_calling_os_open(path):
 
 
 def test_every_os_open_selects_binary_mode(tmp):
-    """os.open defaults to TEXT mode on Windows, which corrupts every payload.
+    """os.open defaults to text mode on Windows, which changes the size and digest of every payload.
 
-    Without O_BINARY the CRT rewrites \\n to \\r\\n on the way out and strips
-    \\r on the way back in, and stops reading at a 0x1a byte. Everything this
-    package writes through a raw descriptor is bytes -- staged envelopes with
-    a recorded length and digest, a 32-byte random staging key, hard-linked
-    payloads -- so a translated round trip changes the file's size, breaks its
-    digest, and truncates its reads. A POSIX runner cannot notice: O_BINARY
-    does not exist there, and getattr(os, 'O_BINARY', 0) is 0.
-
-    This reads source text rather than calling anything, so it holds on every
-    platform.
+    A POSIX runner cannot notice, so this reads the source.
     """
     package = Path(_util.SCRIPTS) / "discord_mb_lib"
     sources = sorted(package.glob("*.py")) + [Path(MB)]
