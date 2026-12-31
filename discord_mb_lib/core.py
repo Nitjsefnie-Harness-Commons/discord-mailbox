@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 'File-backed Discord mailbox and connector for autonomous agents.'
 
-__version__ = "0.45.0"
+__version__ = "0.45.1"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls without a
 # Windows fallback. Bump __version__ (SemVer) on every substantive change.
 
