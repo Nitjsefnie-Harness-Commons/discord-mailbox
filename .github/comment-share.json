@@ -84,16 +84,16 @@
     20914
   ],
   "tests/test_discord_extras.py": [
-    2978,
-    16940
+    2520,
+    16482
   ],
   "tests/test_discord_move.py": [
     538,
     1934
   ],
   "tests/test_discord_usage_status.py": [
-    3567,
-    15526
+    3326,
+    14837
   ],
   "tests/test_release_version_source.py": [
     895,
