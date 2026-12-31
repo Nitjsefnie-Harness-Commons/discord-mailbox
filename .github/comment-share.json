@@ -63,33 +63,17 @@
     1744,
     4645
   ],
-  "tests/test_discord_chunk_routing.py": [
-    478,
-    1708
-  ],
-  "tests/test_discord_codex_flavor.py": [
-    818,
-    3541
-  ],
   "tests/test_discord_connector_lock.py": [
     1812,
     5831
-  ],
-  "tests/test_discord_event_stream.py": [
-    2938,
-    16486
-  ],
-  "tests/test_discord_extensions.py": [
-    3172,
-    20914
   ],
   "tests/test_discord_extras.py": [
     2520,
     16482
   ],
   "tests/test_discord_usage_status.py": [
-    3326,
-    14837
+    3145,
+    14656
   ],
   "tests/test_release_version_source.py": [
     895,
