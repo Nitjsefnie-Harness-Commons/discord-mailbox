@@ -1,10 +1,11 @@
-"""Tokens off the command line."""
+"""Tokens off the command line, and a login Discord refuses."""
+import contextlib
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from ._settings import renamed
+from ._settings import PREFIX, renamed
 
 
 def _warn_argv(what: str, instead: str) -> None:
@@ -40,3 +41,19 @@ def connector_token(token: str | None, identity: str, flavor: str | None,
     if not token:
         return find_in_directory(identity, flavor)
     return token, flavor or 'claude'
+
+
+@contextlib.contextmanager
+def login_refusals(token: str | None, token_file: str | None, stored: Path | None = None) -> Iterator[None]:
+    """One line for a refused login; the source is found in the order the token was, `stored` last."""
+    import discord
+    try:
+        yield
+    except discord.LoginFailure as e:
+        source = ('--token' if token else f'token file {token_file}' if token_file
+                  else next((name for name in (PREFIX + 'DISCORD_TOKEN', 'DISCORD_TOKEN') if os.environ.get(name)),
+                            f'token file {stored}'))
+        raise SystemExit(f'error: Discord refused the bot token from {source}: {e}') from None
+    except discord.PrivilegedIntentsRequired:
+        raise SystemExit('error: Discord refused the connection: turn on the GUILD_MEMBERS and MESSAGE_CONTENT intents '
+                         'on the Bot page of its application in the Discord Developer Portal') from None

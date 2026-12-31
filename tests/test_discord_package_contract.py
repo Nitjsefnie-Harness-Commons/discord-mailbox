@@ -1261,32 +1261,21 @@ def test_reload_recreates_method_descriptors_from_frozen_declaration(tmp):
     _child_ok(script, tmp)
 
 
-def test_direct_facade_dictionary_version_reaches_cli(tmp):
-    """Raw facade version mutation remains visible to the legacy CLI."""
+def test_a_facade_version_write_or_deletion_reaches_the_cli(tmp):
+    """By assignment or straight in the module's dictionary."""
     script = (
         "import contextlib, io, sys\n"
         f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
-        "discord_mb.__dict__['__version__'] = 'adversary-direct-dict'\n"
         "sys.argv = ['discord_mb.py', '--version']\n"
-        "output = io.StringIO()\n"
-        "with contextlib.redirect_stdout(output):\n"
-        "    try: discord_mb._cli()\n"
-        "    except SystemExit as exc: assert exc.code == 0\n"
-        "assert output.getvalue().strip() == "
-        "'discord_mb.py adversary-direct-dict'\n"
-    )
-    _child_ok(script, tmp)
-
-
-def test_direct_facade_dictionary_version_deletion_reaches_cli(tmp):
-    """Deleting the facade version leaves the legacy CLI global undefined."""
-    script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
-        "import discord_mb\n"
+        "for version, write in (('9.8.7-test', discord_mb.__setattr__), ('raw-write', discord_mb.__dict__.__setitem__)):\n"
+        "    write('__version__', version)\n"
+        "    output = io.StringIO()\n"
+        "    with contextlib.redirect_stdout(output):\n"
+        "        try: discord_mb._cli()\n"
+        "        except SystemExit as exc: assert exc.code == 0\n"
+        "    assert output.getvalue().strip() == f'discord_mb.py {version}'\n"
         "discord_mb.__dict__.pop('__version__')\n"
-        "sys.argv = ['discord_mb.py', '--version']\n"
         "try: discord_mb._cli()\n"
         "except NameError: pass\n"
         "else: raise AssertionError('deleted version stayed defined')\n"
@@ -1440,9 +1429,10 @@ def test_inflight_call_observes_late_raw_dictionary_mutation(tmp):
         "discord_mb.time = PausingTime\n"
         "used = []\n"
         "class FakePath:\n"
-        "    def __truediv__(self, name): return self\n"
-        "    def with_suffix(self, suffix): return self\n"
+        "    parent = property(lambda self: self)\n"
+        "    __truediv__ = with_suffix = lambda self, name: self\n"
         "    def write_text(self, *a, **k): pass\n"
+        "    def read_text(self, **k): return ''\n"
         "    def replace(self, other): pass\n"
         "    def __str__(self): return used[-1]\n"
         "def old(identity): used.append('OLD'); return FakePath()\n"
@@ -1512,24 +1502,6 @@ def test_facade_baseline_deletion_reaches_implementation_until_reload(tmp):
         "else: raise AssertionError('deleted global remained in implementation')\n"
         "importlib.reload(discord_mb)\n"
         "assert discord_mb.recovery_label({'recover_in': '1h'}) == '1h'\n"
-    )
-    _child_ok(script, tmp)
-
-
-def test_facade_version_assignment_reaches_cli_module_reference(tmp):
-    """Data dunder assignments preserve the monolith's global behavior."""
-    script = (
-        "import contextlib, io, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
-        "import discord_mb\n"
-        "discord_mb.__version__ = '9.8.7-test'\n"
-        "sys.argv = ['discord_mb.py', '--version']\n"
-        "output = io.StringIO()\n"
-        "try:\n"
-        "    with contextlib.redirect_stdout(output): discord_mb._cli()\n"
-        "except SystemExit as exc:\n"
-        "    assert exc.code == 0\n"
-        "assert '9.8.7-test' in output.getvalue(), output.getvalue()\n"
     )
     _child_ok(script, tmp)
 

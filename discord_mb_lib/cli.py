@@ -30,7 +30,8 @@ def _cli():
     sub = p.add_subparsers(dest='command')
 
     s = sub.add_parser('send', help='Queue a message for delivery via connector',
-                       description='Queue a message for delivery. Use `--attach PATH` (repeatable) to attach a local file '
+                       description='Queue a message for the connector of `identity`, which sends it; until one runs, the message '
+                                   'waits. Use `--attach PATH` (repeatable) to attach a local file '
                                    'to the message. A file over the --attach cap (9,500,000 bytes each, 25,000,000 in all) is refused '
                                    'at delivery, not when the send is queued: a plain send still exits 0 and the '
                                    'refusal arrives as a send_failed event (with --wait, as an error on stderr and '
@@ -421,11 +422,13 @@ def _run_command(args):
     elif args.command == 'list-agents':
         list_agents_cli(args.identity, timeout=args.timeout, as_json=args.json, short=args.short)
     elif args.command == 'setup':
-        setup_main(token=_secrets.cli_token(args.token, args.token_file))
+        with _secrets.login_refusals(args.token, args.token_file):
+            setup_main(token=_secrets.cli_token(args.token, args.token_file))
     elif args.command == 'connector':
-        ConnectorApp(
-            args.identity, claude_pid=args.claude_pid, token=_secrets.cli_token(args.token, args.token_file),
-            log_path=args.log_path, flavor=args.flavor).run()
+        with _secrets.login_refusals(args.token, args.token_file, TOKEN_DIR / f'{args.identity}.token'):
+            ConnectorApp(
+                args.identity, claude_pid=args.claude_pid, token=_secrets.cli_token(args.token, args.token_file),
+                log_path=args.log_path, flavor=args.flavor).run()
     elif args.command == 'leech':
         leech_main(args.identity, claude_pid=args.claude_pid, flavor=args.flavor)
     elif args.command == 'erase':

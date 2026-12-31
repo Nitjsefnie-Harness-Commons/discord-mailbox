@@ -1,4 +1,4 @@
-"""Secrets off the command line: token files, the token order, and no `creds` command.
+"""Secrets off the command line: token files, the token order, and a token Discord refuses.
 
 Tokens are random values built at runtime; failure messages name them, never print them.
 """
@@ -6,6 +6,7 @@ import contextlib
 import io
 import os
 import secrets
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -151,8 +152,23 @@ def test_the_real_connector_reads_a_patched_token_directory_with_its_flavor(tmp)
     assert "No token" in (log := (root / "nobody.log").read_text(encoding="utf-8")) and _only_prefixed(log), log
 
 
-def test_creds_is_refused_like_any_unknown_command(tmp):
-    del tmp
-    for command in ("creds", "no-such-command"):
-        seen, out, err = _cli([command, "me", "list"])
-        assert (seen, out) == ({"exit": 2}, "") and f"invalid choice: '{command}'" in err, (command, seen, out, err)
+def test_a_refused_login_ends_in_one_line_naming_the_token_source(tmp):
+    """A mistyped or reset token, or missing intents. The commands run whole up to discord.py's login."""
+    value, given, stored = _value(), Path(tmp, "given.token"), Path(tmp, ".agent-bundle", "discord", "agent.token")
+    stored.parent.mkdir(parents=True)
+    for path in (given, stored):
+        path.write_text(value, encoding="utf-8")
+    script = ("import sys, discord\nfrom discord_mb_lib import cli\ndef refused(*_, **__):\n    raise {}\n"
+              "discord.Client.run = refused\ncli._cli()\n")
+    bad_token, no_intents = "discord.LoginFailure('Improper token has been passed.')", "discord.PrivilegedIntentsRequired(None)"
+    for argv, prefixed, old, refusal, want in ((["setup", "--token-file", str(given)], "", value, bad_token, f"token from token file {given}: Improper"),
+                                               (["setup"], value, value, bad_token, "token from DISCORD_MAILBOX_DISCORD_TOKEN: Improper"),
+                                               (["connector", "agent"], "", value, bad_token, "token from DISCORD_TOKEN: Improper"),
+                                               (["connector", "agent"], "", "", bad_token, f"token from token file {stored}: Improper"),
+                                               (["connector", "agent"], "", "", no_intents, "MESSAGE_CONTENT intents")):
+        env = {**os.environ, **dict.fromkeys(("HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP"), tmp), "PYTHONPATH": _util.SCRIPTS,
+               "DISCORD_MAILBOX_DISCORD_TOKEN": prefixed, "DISCORD_TOKEN": old}
+        run = subprocess.run([sys.executable, "-c", script.format(refusal), *argv], cwd=tmp, env=env, capture_output=True, encoding="utf-8", timeout=60, check=False)
+        last = _hide(run.stderr.splitlines()[-1:], {value: "token"})
+        assert run.returncode == 1 and last.startswith("['error: Discord refused") and repr(want)[1:-1] in last, (argv, run.returncode, last)
+        assert "Traceback" not in run.stderr and value not in run.stdout + run.stderr, argv

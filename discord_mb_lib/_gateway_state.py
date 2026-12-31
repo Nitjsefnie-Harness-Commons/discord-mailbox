@@ -75,3 +75,10 @@ def current(state_dir: Path, identity: Any, pid_alive: Callable[[Any], bool],
     if not pid_alive(pid) or is_connector_process(pid, identity) is False:
         return None
     return state
+
+
+def waiting(state_dir: Path, identity: Any, pid_alive: Callable[[Any], bool],
+            is_connector_process: Callable[[Any, Any], bool | None]) -> str:
+    if current(state_dir, identity, pid_alive, is_connector_process) is not None:
+        return ''
+    return f' (not sent yet: it waits until a connector for {identity!r} runs)'
