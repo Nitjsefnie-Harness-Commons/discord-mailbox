@@ -452,7 +452,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         outbox = outbox_dir(identity)
         while not client.is_closed():
             try:
-                files = sorted(outbox.glob('*.json'))
+                files = sorted(outbox.glob('*.json'), key=lambda f: f.name)
                 for f in files:
                     await dispatch_outbox_file(f)
             except Exception as e:
@@ -2140,8 +2140,8 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         '''Persist a fetched message (reply-target / linked) to
         messages/<channel_id>/<msg_id>.json; return a summary with its path.
         Pure file write, no network.'''
-        mdir = msg_cache_dir() / str(m.channel.id)
-        mdir.mkdir(parents=True, exist_ok=True)
+        if not (mdir := msg_cache_dir() / str(m.channel.id)).is_dir():
+            mdir.mkdir(parents=True, exist_ok=True)
         payload = attach_extras({
             'msg_id': str(m.id),
             'from': _Directory.label_of(state['identity_map'], m.author),
