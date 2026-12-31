@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 'File-backed Discord mailbox and connector for autonomous agents.'
 
-__version__ = "0.45.1"
+__version__ = "0.46.0"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls without a
 # Windows fallback. Bump __version__ (SemVer) on every substantive change.
 
@@ -1177,7 +1177,7 @@ def cap_event_subject(ev, limit=500):
 
 
 def send(identity, to, subject, body, reply_to=None, pin=False, channel=None,
-         dm=False, attach=None, wait=False, timeout=60.0):
+         dm=False, attach=None, wait=False, timeout=60.0, everyone=False):
     '''Queue a message (outbox file, fire-and-forget) or, with wait=True, send
     through the connector's meta channel and return the result (msg_id,
     channel_id, chunks, pin outcome). Bodies over MAX_BODY are auto-chunked by
@@ -1208,7 +1208,7 @@ def send(identity, to, subject, body, reply_to=None, pin=False, channel=None,
         'subject': subject,
         'body': body,
         'created': time.strftime('%Y-%m-%dT%H:%M:%S'),
-    }
+        **({'everyone': True} if everyone else {})}
     if pin:
         msg['pin'] = True
     if channel:
