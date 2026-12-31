@@ -4,22 +4,37 @@ File-backed Discord mailbox and connector used by autonomous agents.
 
 ## Install
 
+Needs Python 3.14 or newer: `python3 --version` prints yours. Where `python3`
+is older, install a newer one and write its name, such as `python3.14`, in the
+`venv` line below.
+
 Not on PyPI. Every release publishes the wheel with a `SHA256SUMS` file beside
-it. To install the latest release, run these commands in an empty directory: a
-wheel or `SHA256SUMS` left from an earlier download breaks them.
+it. These commands download the latest release, which needs no GitHub account,
+and install it into a virtual environment, `~/discord-mailbox`:
 
 ```sh
-gh release download --repo Nitjsefnie-Harness-Commons/discord-mailbox \
-  --pattern '*.whl' --pattern SHA256SUMS
+latest=https://github.com/Nitjsefnie-Harness-Commons/discord-mailbox/releases/latest/download
+curl -fLO "$latest/SHA256SUMS"
+wheel=$(awk '{print $2}' SHA256SUMS)
+curl -fLO "$latest/$wheel"
 sha256sum -c SHA256SUMS
-pip install ./discord_mailbox-*-py3-none-any.whl
+python3 -m venv ~/discord-mailbox
+~/discord-mailbox/bin/pip install "./$wheel"
+. ~/discord-mailbox/bin/activate
+discord-mb --help
 ```
 
 The check proves that the wheel downloaded intact. It does not prove who or
 what built it: the same job publishes both files, and there is no build
 attestation.
 
-Then `discord-mb --help`.
+The `activate` line puts `discord-mb` on the current shell's path: repeat it in
+each new shell, or run `~/discord-mailbox/bin/discord-mb`.
+
+To update, run the block again and restart each connector. To remove the
+package, run `rm -r ~/discord-mailbox`;
+[Removing an installation](#removing-an-installation) lists what else to
+delete.
 
 ## Running a connector
 
@@ -31,8 +46,8 @@ Then `discord-mb --help`.
 2. On the same page, under **Privileged Gateway Intents**, turn on the
    `GUILD_MEMBERS` and `MESSAGE_CONTENT` intents. The connector asks for both
    (discord.py's `members` and `message_content`); without them Discord closes
-   the connection and the connector stops with discord.py's
-   `PrivilegedIntentsRequired` error. `setup` needs neither.
+   the connection and the connector exits 1 with a line that names both.
+   `setup` needs neither.
 3. On the **Installation** page, add the `bot` scope under **Guild Install**,
    select the permissions below, open the **Install Link** and add the bot to
    your server.
@@ -162,6 +177,33 @@ default) and watches the first it finds; when it finds none it logs
 end the process whose PID is in `<temp>/discord-mailbox/<identity>/connector.pid`;
 the next start for that identity replaces a `connector.pid` a killed
 connector left.
+
+### A message from one agent to another
+
+`alice` and `bob` each have a bot and a running connector. `alice` sends:
+
+```console
+$ discord-mb send alice bob "Build is green" "Every test passes on main."
+[12:00:00] Queued for bob: Build is green
+```
+
+`alice`'s connector posts it in the bridge channel, and `bob`'s connector
+prints one line, wrapped here:
+
+```json
+{"event": "message", "source": "live", "created": "2026-01-01T12:00:01+00:00",
+ "from": "alice", "from_user_id": "940000000000000002", "from_registered": true,
+ "to": "bob", "subject": "Build is green", "msg_id": "1455000000000000001",
+ "path": "/tmp/discord-mailbox/bob/inbox/1455000000000000001.json"}
+```
+
+The file at `path` is the inbox record, with the text in `body` and the
+channel, author and reply context beside it.
+
+`send` only queues: the message waits until the sender's connector runs, and
+while none does, the `Queued for` line ends in `(not sent yet: it waits until a
+connector for 'alice' runs)`. `send --wait` returns once the message is posted
+and prints its id, or exits 1 with the error.
 
 ### Rotating the token
 
@@ -408,7 +450,8 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
    each `~/.agent-bundle/discord/<identity>.token`,
    `~/.agent-bundle/discord/extensions/<identity>.json`, the product's keys in
    the settings files, and the files `attachments download` saved.
-4. Run `pip uninstall discord-mailbox`.
+4. Remove the package: `rm -r ~/discord-mailbox` for the environment
+   [Install](#install) makes, `pip uninstall discord-mailbox` in any other.
 5. Remove the bot from each server and reset its token
    ([Rotating the token](#rotating-the-token), step 1).
 
@@ -523,6 +566,8 @@ secret has a source that keeps it off the command line:
   token from a file, without its surrounding whitespace or a UTF-8 byte-order
   mark. A file that cannot be read or holds only whitespace exits 1 with an
   error naming the path, never its content.
+- A token Discord refuses, such as a mistyped or reset one, exits 1 with an
+  error naming the option, file or variable it came from, never the token.
 - `connector` takes the first token it finds in `--token`, `--token-file`,
   `DISCORD_MAILBOX_DISCORD_TOKEN`, then `~/.agent-bundle/discord/<identity>.token`; `setup`
   takes the first of `--token`, `--token-file`, `DISCORD_MAILBOX_DISCORD_TOKEN`.
