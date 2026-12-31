@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
 import types
@@ -73,6 +74,18 @@ def test_dms_sent_while_the_connector_had_no_session_are_delivered_before_the_li
 
     client = _gateway.run(tmp, script)
     assert _announced(client, "msg_id") == ["701", "704", "702", "705"], (client.events, client.log)
+
+    for live, announced in ((707, ["707"]), (None, ["706"])):    # the first start cannot read the channel, so the next one still finds 706
+        for name in ("inbox", "state", "msgs", "pins", "mailbox"):    # the temp directory, emptied at boot; the lock root stays
+            shutil.rmtree(Path(tmp, name), ignore_errors=True)
+
+        async def rebooted(client, live=live):
+            dm = client.get_user(ALICE).dm_channel
+            dm.msgs = [client.message(n, ALICE, f"dm {n}", dm) for n in (707, 706, 705)]
+            dm.msgs[0].reactions = [types.SimpleNamespace(emoji="✅", me=True)] * (not live)
+            await (client.handlers["on_message"](dm.msgs[0]) if live else client.handlers["on_ready"]())
+        client = _gateway.run(tmp, rebooted)
+        assert _announced(client, "msg_id") == announced, (client.events, client.log)
 
 
 def test_a_channels_messages_are_announced_in_the_order_they_were_written(tmp):

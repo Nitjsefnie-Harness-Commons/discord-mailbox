@@ -1283,20 +1283,6 @@ def test_a_facade_version_write_or_deletion_reaches_the_cli(tmp):
     _child_ok(script, tmp)
 
 
-def test_direct_facade_dictionary_deletion_reaches_function_globals(tmp):
-    """Legacy functions observe deletion from their facade globals mapping."""
-    script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
-        "import discord_mb\n"
-        "del discord_mb.__dict__['coarse_duration']\n"
-        "try: discord_mb.recovery_label({'recover_in': 3600})\n"
-        "except NameError: pass\n"
-        "else: raise AssertionError('deleted global remained in implementation')\n"
-    )
-    _child_ok(script, tmp)
-
-
 def test_successive_reloads_prune_obsolete_function_helpers(tmp):
     """Generated top-level helper globals remain bounded across reloads."""
     script = (
@@ -1491,17 +1477,18 @@ def test_facade_code_objects_name_the_installed_module(tmp):
 
 
 def test_facade_baseline_deletion_reaches_implementation_until_reload(tmp):
-    """Deleting an original facade global removes the split global too."""
+    """By attribute or straight in the module's dictionary, it removes the split global too."""
     script = (
         "import importlib, sys\n"
         f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
-        "del discord_mb.coarse_duration\n"
-        "try: discord_mb.recovery_label({'recover_in': '1h'})\n"
-        "except NameError: pass\n"
-        "else: raise AssertionError('deleted global remained in implementation')\n"
-        "importlib.reload(discord_mb)\n"
-        "assert discord_mb.recovery_label({'recover_in': '1h'}) == '1h'\n"
+        "for delete in (discord_mb.__delattr__, discord_mb.__dict__.__delitem__):\n"
+        "    delete('coarse_duration')\n"
+        "    try: discord_mb.recovery_label({'recover_in': '1h'})\n"
+        "    except NameError: pass\n"
+        "    else: raise AssertionError('deleted global remained in implementation')\n"
+        "    importlib.reload(discord_mb)\n"
+        "    assert discord_mb.recovery_label({'recover_in': '1h'}) == '1h'\n"
     )
     _child_ok(script, tmp)
 

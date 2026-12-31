@@ -234,9 +234,11 @@ once it is stored; the channel's later messages wait for it.
 
 Discord replays nothing sent while the connector had no session: while it was
 stopped, or before a reconnect that started a new session. Once connected
-again, the connector reads each DM channel it holds an inbox record of, from
-the last of those records on, and delivers every message without its own ✅ or
-❎; the gates judge each as it is read. DMs that arrive meanwhile are delivered
+again, the connector reads each DM channel it has delivered a message from,
+from the last of those on, and delivers every message without its own ✅ or
+❎; the gates judge each as it is read. It keeps that position outside the temp
+directory, in the [lock root](#stores-and-retention), so a reboot that empties
+the temp directory loses no DM. DMs that arrive meanwhile are delivered
 after them. It reads no other channel: a mention or
 a reply in a server, or a first DM from a user, sent meanwhile is found only
 with `conversation`.
@@ -346,6 +348,7 @@ cleans that directory on a host also removes what the product keeps there.
 | Process files | in `<temp>/discord-mailbox/<identity>/`: `connector.pid`, `connector.state`, `leeches/`, `status-plugin/` (a copy of the installed status plugin), and the `.lock` files beside `connector.pid` and each log | process ids, gateway state, the status plugin | none | `connector.pid` and `connector.state` are rewritten at each start, a leech's file is removed once it has exited, `status-plugin/` at each start and shutdown and when the plugin is removed or fails; the `.lock` files stay, except that a start removes a `.connector.pid.lock` it cannot open once its connector is gone |
 | Root files | `<temp>/discord-mailbox/.agent-bundle-owner` and `.usage-status-gate-<server id>.json` | the directory's ownership marker; the last usage-board period claimed on this host | none | never pruned |
 | Lock root | `~/.discord-mailbox-log-locks/`, or the directory `DISCORD_MAILBOX_LOCK_ROOT` names ([Settings](#settings)) | lock files, the connector log's random staging key and its SQLite authority file, and, while a log migration or rotation runs, its journal (log paths, sizes and hashes); from a background rotation's swap until its cleanup, also up to about 1 MiB of the connector log's newest lines, which a crash leaves there until a start of that log file finishes or drops the journal, or a start of a new file with the crashed file's inode number drops it, and for good if neither comes (a start tells such a file from the crashed one when it created the file itself, and by its inode generation on Linux x86-64, Arm64, i686, armv7l, riscv64, s390x and loongarch64 where the file system reports one, as ext4 does; where it has neither that nor a file handle it can rely on (macOS, FUSE and XFS give none), the hidden hard link in the connector log's row keeps the number from any other file; and another such handle on Linux (overlayfs gives one from Linux 6.6) or a later birth time (not later by whole quarter hours, as a time zone change makes FAT's local times) on macOS, on Linux where the file system records it (ext4, XFS, Btrfs, and overlayfs over them) and on Windows on a FAT or exFAT volume (for a name free for over 15 seconds) tells them apart unless the file is non-empty and holds a state the journal recorded for the crashed file; the start of the bytes an interrupted in-place publish was writing; while a log migration's in-place publish first writes a spare copy of those bytes at the larger of the file's old and new sizes, the old bytes with any zeros up to the copy and the copy's start after them, or the whole copy at the file's end; or, after an interrupted in-place rewrite that writes the newest lines over the file's start and cuts the file last, the file's size from before that rewrite and, at its end, the newest lines the rewrite had not yet reached); beside a crashed journal, an empty marker once a writer for another file at that log path started | as the connector log while it holds those lines (personal data: user ids), otherwise no personal data | never pruned |
+| DM positions ([Delivery](#delivery)) | `<identity>.dm-positions.json` in the lock root | for each DM channel the connector delivered a message from, the channel id and the id of the message its next catch-up starts after | Discord ids | never pruned; one entry per DM channel, rewritten as messages are delivered |
 | Extension registry ([Extensions](#extensions)) | `~/.agent-bundle/discord/extensions/<identity>.json` | the registered extension's path, the date of the last daily heartbeat, and whatever the extension saves with `ctx.save()` | whatever the extension saves | never pruned |
 | Token files ([Token](#token)) | `~/.agent-bundle/discord/<identity>.token` | the bot token | secret | the operator writes and deletes them; the product only reads them |
 | Settings files ([Settings](#settings)) | the `env` blocks of the settings files [Delivery](#delivery) lists | channel and role names, allowed user and server ids, trusted user ids | Discord ids | the operator writes and deletes them; the product only reads them |
@@ -415,8 +418,9 @@ that user wrote, under the `<temp>` of the process that runs it. For the rest:
    or `<digest>.migrate.json` journal whose first line names that log in `root`
    and `log_name`, with every file beside it named `<digest>.rotate.*` or
    `<digest>.migrate.*`, such as the `.swap` record of the log's newest lines
-   and the empty `.superseded` marker; then start it again: a start creates
-   both afresh.
+   and the empty `.superseded` marker. Take the entry of their DM channel (the
+   `channel_id` of step 1) out of `<identity>.dm-positions.json` there. Then
+   start the connector again: a start creates its event stream and log afresh.
 5. Remove their id from `DISCORD_MAILBOX_ALLOWED_USER_IDS`,
    `DISCORD_MAILBOX_GATED_GUILDS`,
    `DISCORD_MAILBOX_DIRECTORY_TRUSTED_USER_IDS` (or its old name

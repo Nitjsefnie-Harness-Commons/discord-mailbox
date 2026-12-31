@@ -2410,7 +2410,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             log(f'on_message error: {type(e).__name__}: {e}')
 
     settle_record = _retention.watch(client, STATE_ROOT, log)
-    deliver_missed = _missed.watch(client, inbox_dir(identity), deliver, log, directory_read)
+    deliver_missed = _missed.watch(client, inbox_dir(identity), _ConnectorOwnership._IDENTITY_LOCK_ROOT / f'{identity}.dm-positions.json', deliver, log, directory_read)
 
     async def refresh_directory(force=False):
         channel = ch('directory')
