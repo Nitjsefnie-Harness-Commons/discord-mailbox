@@ -268,7 +268,8 @@
       ],
       "tests/test_discord_secrets.py": [
         0.42,
-        3.68
+        3.68,
+        3.83
       ],
       "tests/test_discord_send_failures.py": [
         6.18,
@@ -409,14 +410,16 @@
         2.84,
         5.01,
         5.41,
-        5.73
+        5.73,
+        6.42
       ],
       "tests/test_discord_retention.py": [
         7.95
       ],
       "tests/test_discord_secrets.py": [
         0.37,
-        4.23
+        4.23,
+        3.55
       ],
       "tests/test_discord_send_failures.py": [
         6.06,
@@ -551,7 +554,8 @@
         2.43,
         5.32,
         5.55,
-        5.65
+        5.65,
+        6.78
       ],
       "tests/test_discord_retention.py": [
         8.29
@@ -727,7 +731,8 @@
       "tests/test_discord_secrets.py": [
         0.54,
         4.33,
-        7.01
+        7.01,
+        5.87
       ],
       "tests/test_discord_send_failures.py": [
         6.53,
@@ -739,7 +744,8 @@
         4.63,
         8.31,
         4.24,
-        5.88
+        5.88,
+        12.8
       ],
       "tests/test_discord_usage_status.py": [
         3.73,
@@ -841,7 +847,8 @@
         489.17,
         317.77,
         501.09,
-        573.51
+        573.51,
+        333.59
       ],
       "tests/test_discord_log_stale_journal.py": [
         108.84,
