@@ -47,7 +47,8 @@ def _assert_child_ok(result):
 
 
 def _child_ok(script, tmp):
-    """Run `script` in a fresh interpreter, its temp files and lock root under `tmp`; fail unless it exits 0, and return the run."""
+    """Run `script` in a fresh interpreter that finds the package, its temp files and lock root under `tmp`; fail unless it exits 0, and return the run."""
+    script = f"import sys; sys.path.insert(0, {str(_util.SCRIPTS)!r})\n{script}"
     return _assert_child_ok(subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30,
                                            env={**os.environ, "TMPDIR": tmp, "DISCORD_MAILBOX_LOCK_ROOT": os.path.join(tmp, "locks")}))
 
@@ -221,17 +222,7 @@ def test_package_modules_are_importable_from_the_script_directory(tmp):
 
 def test_importing_the_package_keeps_output_written_before_it(tmp):
     """The UTF-8 rewrap of stdout must not strand what the old wrapper still holds, as it does on a pipe."""
-    script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
-        "print('before the import')\n"
-        "import discord_mb_lib.core\n"
-        "print('after the import')\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True,
-        timeout=30)
-    _assert_child_ok(result)
+    result = _child_ok("print('before the import')\nimport discord_mb_lib.core\nprint('after the import')\n", tmp)
     assert result.stdout.splitlines() == [
         "before the import", "after the import"], result.stdout
 
@@ -302,8 +293,6 @@ def test_facade_functions_are_pickleable_when_imported_normally(tmp):
 def test_facade_and_package_share_public_type_identity(tmp):
     """The facade and its internal package expose one exception/type universe."""
     script = (
-        "import sys; "
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r}); "
         "import discord_mb; "
         "from discord_mb_lib import core, storage, connector; "
         "assert discord_mb.SendError is core.SendError; "
@@ -319,7 +308,6 @@ def test_preimported_local_package_keeps_identity_and_pickleability(tmp):
     """Importing the facade cannot orphan already imported local package types."""
     script = (
         "import pickle, sys; "
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r}); "
         "from discord_mb_lib import connector; "
         "old_module = connector; old_class = connector.ConnectorApp; "
         "import discord_mb; "
@@ -336,7 +324,6 @@ def test_reimported_facade_keeps_new_package_api_deployments_isolated(tmp):
     """New package APIs retain real source globals per deployment."""
     script = (
         "import importlib, sys; "
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r}); "
         "first = importlib.import_module('discord_mb'); "
         "connector = importlib.import_module('discord_mb_lib.connector'); "
         "connector._run_connector = lambda *a, **k: 11; "
@@ -356,7 +343,6 @@ def test_facade_reload_does_not_recurse_through_old_wrappers(tmp):
     """Reload cannot retarget an old generated method back onto itself."""
     script = (
         "import importlib, pathlib, sys; "
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r}); "
         "import discord_mb; "
         "discord_mb._ConnectorOwnership._identity_for(pathlib.Path('/tmp/x')); "
         "importlib.reload(discord_mb); "
@@ -369,7 +355,6 @@ def test_reload_preserves_canonical_package_type_identity(tmp):
     """Reloading the same facade keeps its canonical exception/type universe."""
     script = (
         "import importlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "from discord_mb_lib import core, connector\n"
         "importlib.reload(discord_mb)\n"
@@ -387,7 +372,6 @@ def test_private_facade_methods_remain_pickleable_after_reload(tmp):
     """Legacy projected methods remain pickleable across facade generations."""
     script = (
         "import importlib, pickle, sys; "
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r}); "
         "import discord_mb; importlib.reload(discord_mb); "
         "pickle.dumps(discord_mb._ConnectorOwnership._identity_for); "
         "del sys.modules['discord_mb']; "
@@ -401,7 +385,6 @@ def test_exported_method_pickle_uses_legacy_facade_module(tmp):
     """Generated method pickles remain loadable without discord_mb_lib."""
     script = (
         "import importlib, pickle, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "method = discord_mb._ConnectorOwnership._identity_for\n"
         "assert method.__module__ == 'discord_mb'\n"
@@ -419,7 +402,6 @@ def test_registered_alias_cannot_claim_the_canonical_package(tmp):
     script = (
         "import importlib, importlib.util, pathlib, sys; "
         f"path = pathlib.Path({str(MB)!r}); "
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r}); "
         "spec = importlib.util.spec_from_file_location('diagnostic_alias', path); "
         "alias = importlib.util.module_from_spec(spec); "
         "sys.modules[spec.name] = alias; spec.loader.exec_module(alias); "
@@ -437,8 +419,6 @@ def test_registered_alias_cannot_claim_the_canonical_package(tmp):
 def test_class_methods_do_not_add_compatibility_traceback_frames(tmp):
     """Class methods use facade globals without a generated call frame."""
     script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "del discord_mb.__dict__['_event_segments']\n"
         "try:\n"
@@ -458,7 +438,6 @@ def test_descriptor_rollback_handles_set_then_raise(tmp):
     """Rollback includes a descriptor even if setattr raises after writing it."""
     script = (
         "import builtins, importlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "from discord_mb_lib import core\n"
         "target = core._ExtensionContext\n"
         "original = target.__dict__['__init__']\n"
@@ -487,7 +466,6 @@ def test_binding_marker_failure_precedes_descriptor_mutation(tmp):
     """A rejected ownership marker cannot leave canonical classes wrapped."""
     script = (
         "import importlib, sys, types\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "package = importlib.import_module('discord_mb_lib')\n"
         "from discord_mb_lib import core\n"
         "target = core._ExtensionContext\n"
@@ -512,8 +490,6 @@ def test_binding_marker_failure_precedes_descriptor_mutation(tmp):
 def test_deleted_facade_monkeypatch_restores_implementation_global(tmp):
     """Deleting a temporary override restores builtins/module defaults."""
     script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "def fake_open(*args, **kwargs):\n"
         "    raise RuntimeError('stale fake open')\n"
@@ -539,7 +515,6 @@ def test_suspended_coroutine_observes_late_facade_monkeypatch(tmp):
     """Implementation globals stay facade-compatible at each await resume."""
     script = (
         "import asyncio, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "async def scenario():\n"
         "    started = asyncio.Event()\n"
@@ -623,7 +598,6 @@ def test_failed_reload_preserves_override_assigned_while_staged(tmp):
     """Rollback merges a concurrent public write instead of erasing it."""
     script = (
         "import importlib, inspect, sys, threading\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "from discord_mb_lib import core, storage, connector, cli\n"
         + _staged_reload(True) +
@@ -645,7 +619,6 @@ def test_failed_reload_preserves_concurrent_override_deletion(tmp):
     """Rollback cannot resurrect a facade override deleted while staged."""
     script = (
         "import importlib, inspect, sys, threading\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "from discord_mb_lib import core\n"
         "discord_mb.coarse_duration = lambda value: 'STALE'\n"
@@ -668,7 +641,6 @@ def test_public_call_during_reload_cannot_publish_raw_implementations(tmp):
     """Old wrappers retain their own sync state while reload is staged."""
     script = (
         "import importlib, inspect, sys, threading\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         + _staged_reload(False) +
         "discord_mb.pid_alive(999999999)\n"
@@ -693,7 +665,6 @@ def test_old_call_cannot_repropagate_patch_into_staged_reload(tmp):
     """Frozen discovery ignores old-generation writes made during reload."""
     script = (
         "import importlib, inspect, pickle, sys, threading\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "from discord_mb_lib import core\n"
         "old_call = discord_mb.is_connector_process\n"
@@ -718,7 +689,6 @@ def test_async_generator_wrapper_delegates_full_protocol(tmp):
     """asend, athrow, and aclose reach the underlying async generator."""
     script = (
         "import asyncio, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "closed = []\n"
         "async def probe():\n"
@@ -765,8 +735,6 @@ def test_async_generator_wrapper_delegates_full_protocol(tmp):
 def test_absent_builtin_facade_override_reaches_implementation(tmp):
     """Patched builtins retain the monolith's shared-global behavior."""
     script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "seen = []\n"
         "discord_mb.print = lambda *args, **kwargs: seen.append(args)\n"
@@ -786,7 +754,6 @@ def test_builtin_setattr_override_is_not_used_by_facade_machinery(tmp):
     """Compatibility internals keep builtin patches confined to app code."""
     script = (
         "import builtins, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "state = {'armed': False, 'calls': 0}\n"
         "def replacement(obj, name, value):\n"
@@ -806,8 +773,6 @@ def test_builtin_setattr_override_is_not_used_by_facade_machinery(tmp):
 def test_builtin_set_override_is_not_used_by_facade_machinery(tmp):
     """Installing a ``set`` patch must not execute it inside the facade."""
     script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "calls = []\n"
         "def replacement(*args, **kwargs):\n"
@@ -825,7 +790,6 @@ def test_reload_refreshes_environment_backed_configuration(tmp):
     """Reload re-evaluates settings and recreates declared public types."""
     script = (
         "import importlib, os, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "os.environ['DISCORD_MAILBOX_DISCORD_MB_BRIDGE_CHANNEL'] = 'first'\n"
         "import discord_mb\n"
         "from discord_mb_lib import core, storage, connector, cli\n"
@@ -848,7 +812,6 @@ def test_reload_refreshes_home_derived_paths(tmp):
     """Reload follows a changed home for token and default status plugin paths."""
     script = (
         "import importlib, os, pathlib, sys, tempfile\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "first = pathlib.Path(tempfile.mkdtemp())\n"
         "second = pathlib.Path(tempfile.mkdtemp())\n"
         "os.environ['HOME'] = str(first)\n"
@@ -885,7 +848,6 @@ def test_reload_rebuilds_mutated_import_time_lookup_tables(tmp):
     """In-place mutations do not survive monolith-compatible reload."""
     script = (
         "import importlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "from discord_mb_lib import core, storage, connector, cli\n"
         "names = ('_PARENT_CMD_PATTERNS', '_DUR_UNITS', "
@@ -904,7 +866,6 @@ def test_reload_rebinds_from_import_dependencies(tmp):
     """Reload repeats the monolith's dependency attribute imports."""
     script = (
         "import collections, importlib, pathlib, sys, typing\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "from discord_mb_lib import _settings, _temp_provenance; import discord_mb\n"
         "from discord_mb_lib import core, storage, connector, cli\n"
         "modules = (core, storage, connector, cli)\n"
@@ -941,7 +902,6 @@ def test_reload_preserves_user_attributes_named_like_facade_internals(tmp):
     """Compatibility-only imports do not claim new public module names."""
     script = (
         "import importlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "names = ('builtins', 'functools', 'importlib', 'inspect', "
         "'contextvars', 'threading', 'types')\n"
@@ -958,7 +918,6 @@ def test_reload_declaration_overwrites_an_earlier_concurrent_assignment(tmp):
     """Normal re-execution lets declarations win over preceding writes."""
     script = (
         "import importlib, sys, threading\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "from discord_mb_lib import _settings; import discord_mb\n"
         "entered = threading.Event(); release = threading.Event()\n"
         "original = _settings.setting; calls = 0; errors = []\n"
@@ -987,7 +946,6 @@ def test_reload_preserves_an_assignment_after_declaration_staging(tmp):
     script = (
         "import importlib, pathlib, sys, threading\n"
         f"path = pathlib.Path({str(MB)!r})\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "source = path.read_text(encoding='utf-8').splitlines()\n"
         "pause_line = next(i for i, text in enumerate(source, 1) "
@@ -1022,7 +980,6 @@ def test_transient_attribute_versions_remain_bounded(tmp):
     """ABA counters exist only while a reload transaction is active."""
     script = (
         "import importlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "for round_no in range(3):\n"
         "    for index in range(1000):\n"
@@ -1040,7 +997,6 @@ def test_reload_recreates_classes_without_mutating_retained_generation(tmp):
     """Reload matches class statements: old classes stay, new bindings reset."""
     script = (
         "import importlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "target = discord_mb._ConnectorLogWriter\n"
         "original_write = target.write\n"
@@ -1066,7 +1022,6 @@ def test_concurrent_class_assignment_stays_on_retained_generation(tmp):
     """A class mutation during staging cannot poison the new generation."""
     script = (
         "import importlib, inspect, sys, threading\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "target = discord_mb._ConnectorLogWriter\n"
         "original = target.write\n"
@@ -1104,7 +1059,6 @@ def test_failed_reload_preserves_concurrent_class_assignment(tmp):
     """Class rollback preserves explicit ABA mutation after restoration."""
     script = (
         "import importlib, inspect, sys, threading\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "target = discord_mb._ConnectorLogWriter\n"
         "baseline = target.write\n"
@@ -1141,7 +1095,6 @@ def test_failed_reload_preserves_exception_class_delete_aba(tmp):
     """Exception classes participate in atomic class rollback ownership."""
     script = (
         "import importlib, sys, threading\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "from discord_mb_lib import _settings; import discord_mb\n"
         "target = discord_mb.StatusPluginGatewayTransportError\n"
         "prior = object(); target.adversary_probe = prior\n"
@@ -1173,8 +1126,6 @@ def test_failed_reload_preserves_exception_class_delete_aba(tmp):
 def test_public_exceptions_accept_independent_subclass_metaclass(tmp):
     """The package split does not constrain callers' exception metaclasses."""
     script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "class IndependentMeta(type): pass\n"
         "class Derived(discord_mb.SendError, metaclass=IndependentMeta): pass\n"
@@ -1187,7 +1138,6 @@ def test_exception_reload_uses_immutable_declaration_metadata(tmp):
     """Caller mutations cannot rename or rebase the next exception class."""
     script = (
         "import importlib, pickle, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "old = discord_mb.SendError\n"
         "old.__name__ = 'RenamedByCaller'\n"
@@ -1210,7 +1160,6 @@ def test_reload_recreates_internal_classes_and_preserves_old_generation(tmp):
     """Every declared class follows monolith reload identity semantics."""
     script = (
         "import importlib, pickle, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "names = ('_ConnectorOwnershipError', '_SharedLockError', "
         "'_ConnectorOwnership', '_ExtensionContext', 'ConnectorApp')\n"
@@ -1233,7 +1182,6 @@ def test_reload_reexecutes_dynamic_class_declarations(tmp):
     """Environment-derived class attributes are evaluated for each generation."""
     script = (
         "import importlib, os, pathlib, sys, tempfile\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "new_root = pathlib.Path(tempfile.mkdtemp()) / 'identity-locks'\n"
         "os.environ['DISCORD_MAILBOX_LOCK_ROOT'] = str(new_root)\n"
@@ -1247,7 +1195,6 @@ def test_reload_recreates_method_descriptors_from_frozen_declaration(tmp):
     """Method identities and attributes reset like repeated class statements."""
     script = (
         "import importlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "old_class = discord_mb._ConnectorLogWriter\n"
         "old_method = old_class.write\n"
@@ -1265,7 +1212,6 @@ def test_a_facade_version_write_or_deletion_reaches_the_cli(tmp):
     """By assignment or straight in the module's dictionary."""
     script = (
         "import contextlib, io, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "sys.argv = ['discord_mb.py', '--version']\n"
         "for version, write in (('9.8.7-test', discord_mb.__setattr__), ('raw-write', discord_mb.__dict__.__setitem__)):\n"
@@ -1287,7 +1233,6 @@ def test_successive_reloads_prune_obsolete_function_helpers(tmp):
     """Generated top-level helper globals remain bounded across reloads."""
     script = (
         "import importlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "baseline = len(vars(discord_mb))\n"
         "for _ in range(4):\n"
@@ -1302,7 +1247,6 @@ def test_retained_top_level_wrapper_survives_reload(tmp):
     """Old public callable references stay executable after a reload."""
     script = (
         "import importlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "old = discord_mb.pid_alive\n"
         "assert old(999999999) is False\n"
@@ -1316,7 +1260,6 @@ def test_missing_nonbuiltin_global_can_be_restored_from_facade(tmp):
     """Facade assignments repair missing implementation globals on demand."""
     script = (
         "import pathlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "from discord_mb_lib import storage\n"
         "del storage.Path\n"
@@ -1334,7 +1277,6 @@ def test_running_sync_call_observes_concurrent_facade_assignment(tmp):
     script = (
         "import sys, tempfile, threading\n"
         "from pathlib import Path\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "root = Path(tempfile.mkdtemp())\n"
         "(root / 'in').mkdir()\n"
@@ -1379,7 +1321,6 @@ def test_failed_sync_target_rotation_cannot_poison_old_wrappers(tmp):
     """Commit rotates the retained sync target without invoking overrides."""
     script = (
         "import importlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "from discord_mb_lib import core\n"
         "raw = core.pid_alive\n"
@@ -1404,7 +1345,6 @@ def test_inflight_call_observes_late_raw_dictionary_mutation(tmp):
     """Later global lookups share the live facade dictionary."""
     script = (
         "import sys, threading\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "entered = threading.Event(); release = threading.Event()\n"
         "real_time = discord_mb.time\n"
@@ -1438,8 +1378,6 @@ def test_inflight_call_observes_late_raw_dictionary_mutation(tmp):
 def test_top_level_functions_do_not_add_compatibility_traceback_frames(tmp):
     """Top-level calls execute original code directly against facade globals."""
     script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "del discord_mb.__dict__['MAX_BODY_TOTAL']\n"
         "try: discord_mb.send('me', 'you', 'subject', 'body')\n"
@@ -1457,7 +1395,6 @@ def test_facade_code_objects_name_the_installed_module(tmp):
     """A traceback must point at source the consumer of an installed wheel can open."""
     script = (
         "import inspect, pathlib, sys, traceback\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "code = discord_mb.moved_body.__code__\n"
         "origin = pathlib.Path(code.co_filename)\n"
@@ -1480,7 +1417,6 @@ def test_facade_baseline_deletion_reaches_implementation_until_reload(tmp):
     """By attribute or straight in the module's dictionary, it removes the split global too."""
     script = (
         "import importlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "for delete in (discord_mb.__delattr__, discord_mb.__dict__.__delitem__):\n"
         "    delete('coarse_duration')\n"
@@ -1789,8 +1725,6 @@ def test_a_setting_reads_the_prefixed_name_from_any_source_before_the_old_name(t
 def test_star_import_does_not_leak_facade_build_temporaries(tmp):
     """Refactor-only loop state must not overwrite caller globals."""
     script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "instrumentable = replacements = SCRIPT_ROOT = 'caller-sentinel'\n"
         "from discord_mb import *\n"
         "assert instrumentable == 'caller-sentinel'\n"
@@ -1805,7 +1739,6 @@ def test_projected_classes_keep_working_source_locations(tmp):
     """inspect finds a class's source through __module__, so classes keep their real module."""
     script = (
         "import inspect, pathlib, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "cases = ((discord_mb.SendRetry, 'class SendRetry'), "
         "(discord_mb._ConnectorLogWriter, 'class _ConnectorLogWriter'))\n"
@@ -1824,7 +1757,6 @@ def test_cli_reads_the_live_facade_docstring(tmp):
     """The importable CLI retains the monolith's dynamic ``__doc__`` lookup."""
     script = (
         "import contextlib, io, sys\n"
-        f"sys.path.insert(0, {str(_util.SCRIPTS)!r})\n"
         "import discord_mb\n"
         "discord_mb.__doc__ = 'ADVERSARY-DOC-SENTINEL'\n"
         "sys.argv = ['discord_mb.py']\n"
