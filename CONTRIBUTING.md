@@ -59,7 +59,10 @@ other type on such a scope.
   too: a fork's push runs nothing here, and `analyze (python)` is a required
   check. The push trigger ignores Markdown, `LICENSE` and `.gitignore`, which
   hold no code or workflow; the wheel builds package `README.md` and
-  `LICENSE`, and a pull request's run builds a change to either.
+  `LICENSE`, and a pull request's run builds a change to either. It also
+  ignores the four records the ratchets commit to main (`ci-thresholds.json`,
+  `comment-share.json`, `size-baseline.json` and `test-times.json`), since
+  their numbers come from the run that just tested the same code.
   `pull_request` has no filter, since the required checks, `ci-gate` over
   these workflows among them, must report on every pull request. A newer
   push to a branch other than main cancels the older run; each push to main

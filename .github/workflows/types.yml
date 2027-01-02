@@ -14,6 +14,10 @@ on:
       - '**/*.md'
       - 'LICENSE'
       - '.gitignore'
+      - '.github/ci-thresholds.json'
+      - '.github/comment-share.json'
+      - '.github/size-baseline.json'
+      - '.github/test-times.json'
   pull_request:
   workflow_dispatch:
 
