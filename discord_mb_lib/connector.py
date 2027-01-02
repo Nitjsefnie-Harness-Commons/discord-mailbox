@@ -2399,7 +2399,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             _control_files.write_record(path, json.dumps(payload, indent=2))
         except OSError as e:
             log(f'receipt of {msg.id} not recorded: {e}')
-        return settle_record(path, msg)
+        return settle_handed(path, msg)
 
     async def deliver(msg):
         if not (route := routing_match(msg)):
@@ -2409,7 +2409,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         except Exception as e:
             log(f'on_message error: {type(e).__name__}: {e}')
 
-    settle_record = _retention.watch(client, STATE_ROOT, log)
+    settle_record, settle_handed = _retention.watch(client, STATE_ROOT, log, inbox_dir(identity), emit_event)
     deliver_missed = _missed.watch(client, inbox_dir(identity), _ConnectorOwnership._IDENTITY_LOCK_ROOT / f'{identity}.dm-positions.json', deliver, log, directory_read)
 
     async def refresh_directory(force=False):

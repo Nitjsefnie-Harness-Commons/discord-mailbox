@@ -288,7 +288,9 @@ or lists in `messages/<channel_id>/<msg_id>.json`, and of pinned messages in
 
 When a connector receives Discord's event for a deleted message, alone or in a
 bulk delete, it removes that message's record from every identity's inbox on
-the host and from `messages/` and `pins/`. For a deleted thread or channel it
+the host and from `messages/` and `pins/`. When its own identity's inbox held
+the message, it emits `{"event": "message_deleted", "msg_id": "…"}`, so the
+session knows that there is nothing left to read. For a deleted thread or channel it
 removes the records in `messages/<channel_id>/` and `pins/<channel_id>/`, then
 those directories, and every inbox record whose `channel_id` is that id. A
 deleted channel's threads are found through the inbox records'

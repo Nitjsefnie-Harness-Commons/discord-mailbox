@@ -134,8 +134,15 @@ def test_a_message_deleted_while_its_record_is_written_leaves_no_record(tmp):
         connector.msg_cache_dir, connector.pins_dir = (lambda: inbox.parents[1] / "messages"), (lambda: inbox.parents[1] / "pins")
         for msg_id, held, channel in ((801, "pins", None), (802, "reaction", None), (804, "reaction", client.dm(98))):
             await deliver_during_delete(client, msg_id, held, channel)
-        await client.on_message(client.message(803, ALICE, "kept", client.dm(970000000000000099)))
-    _gateway.run(tmp, script)
+        for msg_id in (803, 805):
+            await client.on_message(client.message(msg_id, ALICE, "text", client.dm(970000000000000099)))
+        (inbox / "805.json").unlink()    # by another connector on this host, which heard of the deletion first
+        (Path(tmp, "inbox") / "806.json").write_text("{}", encoding="utf-8")    # delivered by an earlier connector
+        await client.ask({"own": {"op": "send", "to": "nobody", "subject": "s", "body": "b"}})
+        for msg_id in (805, 806, int(client.responses["own"]["msg_id"]), 805):    # its own message was never handed over
+            await client.on_raw_message_delete(types.SimpleNamespace(channel_id=BRIDGE, message_id=msg_id))
+    told = [e["msg_id"] for e in _gateway.run(tmp, script).events if e["event"] == "message_deleted"]
+    assert told == ["801", "802", "804", "805", "806"], told
     assert (left := stored(Path(tmp, "mailbox"))) == ["gate-test/inbox/803"], left   # the inbox, messages/, pins/
 
 
