@@ -22,6 +22,7 @@ RAW_ID = 910000000000000004        # a human no directory entry names
 ALICE_DM = 920000000000000001
 RAW_DM = 920000000000000002
 BRIDGE_ID = 930000000000000001
+FORUM_ID = 930000000000000002
 
 _SWAPPED = (
     "state_dir", "sweep_status_plugin", "default_status_plugin",
@@ -85,6 +86,10 @@ class _World:
             async def send(self, *args, **kwargs):
                 world.sent.append((self.id, args))
 
+        class Forum(discord.ForumChannel):
+            def __init__(self, channel_id, name):
+                self.id, self.name = channel_id, name
+
         class User:
             def __init__(self, user_id, dm):
                 self.id, self.dm_channel = user_id, dm
@@ -97,6 +102,7 @@ class _World:
                 return self.dm_channel
 
         self.Text = Text
+        self.forum = Forum(FORUM_ID, "forum")
         self.bridge = Text(BRIDGE_ID, connector.BRIDGE_CHANNEL_NAME)
         self.directory_channel = Text(BRIDGE_ID + 1, connector.DIRECTORY_CHANNEL_NAME)
         self.directory_channel.history = self._directory_history
@@ -148,6 +154,8 @@ def _run(c, discord, tmp, world, requests):
             return world.users[user_id] if user_id in world.cached else None
 
         def get_channel(self, channel_id):
+            if channel_id == world.forum.id:
+                return world.forum
             return world.bridge if channel_id == BRIDGE_ID else None
 
         async def fetch_user(self, user_id):
@@ -319,6 +327,31 @@ def test_move_to_a_dm_keeps_its_own_error_on_the_shared_resolution(tmp):
     assert responses["r"]["error"] == \
         "RuntimeError: unknown identity 'ghost' for a DM destination", responses
     assert world.directory_reads == 2 and world.created_dms == [] and world.sent == []
+
+
+def test_a_known_channel_name_reads_that_channel(tmp):
+    responses, _world = _ask(tmp, {"r": _conv(channel_id="bridge")})
+    if responses is None:
+        return
+    resp = responses["r"]
+    assert resp["ok"], resp
+    assert [m["content"] for m in resp["messages"]] == ["from the bridge"], resp
+
+
+def test_an_unknown_channel_name_is_named_in_the_error(tmp):
+    responses, _world = _ask(tmp, {"r": _conv(channel_id="no-such-channel")})
+    if responses is None:
+        return
+    resp = responses["r"]
+    assert not resp["ok"] and "no-such-channel" in resp["error"] and "not resolved" in resp["error"], resp
+
+
+def test_a_forum_channel_points_at_forum_list(tmp):
+    responses, _world = _ask(tmp, {"r": _conv(channel_id=str(FORUM_ID))})
+    if responses is None:
+        return
+    resp = responses["r"]
+    assert not resp["ok"] and "forum list" in resp["error"], resp
 
 
 def test_the_cli_forwards_the_dm_user_in_the_request(tmp):

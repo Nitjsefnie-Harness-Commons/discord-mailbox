@@ -798,18 +798,20 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
                 raise RuntimeError(f'unknown identity {dm_user!r} for --dm')
             channel = await _open_dm_channel(client, uid)
         elif channel_id:
-            cid = channel_id
-            channel = client.get_channel(cid)
-            if channel is None:
-                try:
-                    channel = await client.fetch_channel(cid)
-                except Exception as e:
-                    raise RuntimeError(f'channel {cid} unavailable: {e}') from e
+            try:
+                channel = await resolve_channel_ref(channel_id)
+            except RuntimeError:
+                raise
+            except Exception as e:
+                raise RuntimeError(f'channel {channel_id!r} unavailable: {e}') from e
         else:
             channel = ch('bridge')
             if channel is None:
                 raise RuntimeError(f'bridge channel #{BRIDGE_CHANNEL_NAME} not resolved')
         limit = min(max(limit, 1), 100)
+        forum_cls = getattr(discord, 'ForumChannel', None)
+        if forum_cls is not None and isinstance(channel, forum_cls):
+            raise RuntimeError(f'channel {channel!r} is a forum; use `forum list` to list its posts instead of conversation')
         if not isinstance(channel, (discord.TextChannel, discord.Thread, discord.DMChannel, discord.GroupChannel, discord.VoiceChannel)):
             raise RuntimeError(f'channel {channel!r} does not support .history()')
         kwargs: dict[str, Any] = {'limit': limit}

@@ -92,7 +92,7 @@ def _cli():
     cv.add_argument('identity', help='Identity whose connector serves the request')
     cv.add_argument('n', type=int, help='Number of messages per page (1-100)')
     where = cv.add_mutually_exclusive_group()
-    where.add_argument('--channel', dest='channel_id', default=None, help='Channel ID (default: #agents bridge)')
+    where.add_argument('--channel', dest='channel_id', default=None, help='Channel ID or connector-known name (default: #agents bridge)')
     where.add_argument('--dm', default=None, metavar='IDENTITY_OR_USER_ID',
                        help="Read this identity's bot DM with a user, named by registered identity or raw user id "
                             "(resolved as `send --dm` does; sends nothing)")
