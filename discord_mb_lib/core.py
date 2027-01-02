@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 'File-backed Discord mailbox and connector for autonomous agents.'
 
-__version__ = "0.48.5"
+__version__ = "0.48.6"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls without a
 # Windows fallback. Bump __version__ (SemVer) on every substantive change.
 
@@ -460,18 +460,16 @@ def parse_message_header(content, default_to):
     Mailbox sends are framed as ``<@uid> **[sender→recipients]** subject\\nbody``
     (see dispatch_outbox_file). When the message starts with that frame, return its recipients
     and subject line. For unframed messages (a human typing in Discord, a DM with
-    no framing), return ``default_to`` and the first non-empty line as the topic.
+    no framing), return ``default_to`` and the first line that holds more than mentions.
     Both returned values are caller-capped before they go into an event — this
     function does not truncate.
     """
     m = re.match(r'\s*(?:<@[!&]?\d+>\s*)*\*\*\[[^\]\n]*?→([^\]\n]+)\]\*\*[ \t]*([^\n]*)', content or '')
     if m:
         return m.group(1).strip(), m.group(2).strip()
-    for line in (content or '').splitlines():
-        line = line.strip()
-        if line:
-            return default_to, line
-    return default_to, ''
+    lines = [line.strip() for line in (content or '').splitlines() if line.strip()]
+    saying = (line for line in lines if re.sub(r'<@[!&]?\d+>', '', line).strip())
+    return default_to, next(saying, lines[0] if lines else '')
 
 
 # Continuation-chunk frame: `**[from→to]** subject (k/n)` with the (k/n) at the

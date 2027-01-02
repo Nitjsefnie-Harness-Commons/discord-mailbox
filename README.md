@@ -198,7 +198,8 @@ prints one line, wrapped here:
 ```
 
 The file at `path` is the inbox record, with the text in `body` and the
-channel, author and reply context beside it.
+channel, author and reply context beside it. The `subject` of a message not
+sent with `send` is its first line that holds more than mentions.
 
 `send` only queues: the message waits until the sender's connector runs, and
 while none does, the `Queued for` line ends in `(not sent yet: it waits until a
