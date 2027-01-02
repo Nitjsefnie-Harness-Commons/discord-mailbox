@@ -164,14 +164,28 @@ jobs:
               exit 1
               ;;
           esac
+          # A push of only these files starts no tests (`paths-ignore`), so the
+          # checks of its ancestors, back to the first other commit, count too.
+          untested='^(\\.github/(ci-thresholds|comment-share|size-baseline|test-times)\\.json|LICENSE|\\.gitignore|.*\\.md)$'
+          commits="$DISCORD_MAILBOX_SHA"
+          while :; do
+            parent="$(gh api -H "Cache-Control: no-cache" "repos/$DISCORD_MAILBOX_REPO/commits/${commits##* }" \
+              --jq "if all(.files[]; .filename | test(\"$untested\")) then .parents[0].sha // \"\" else \"\" end")"
+            [ -n "$parent" ] || break
+            commits="$commits $parent"
+          done
+          echo "Reading the checks of: $commits"
           # A runner can take hours; a job ends at six.
           deadline=$(( SECONDS + 5 * 3600 ))
           while [ "$SECONDS" -lt "$deadline" ]; do
-            checks="$(gh api --paginate -H "Cache-Control: no-cache" \
-              "repos/$DISCORD_MAILBOX_REPO/commits/$DISCORD_MAILBOX_SHA/check-runs?per_page=100")"
-            suites="$(gh api --paginate -H "Cache-Control: no-cache" \
-              "repos/$DISCORD_MAILBOX_REPO/actions/runs?head_sha=$DISCORD_MAILBOX_SHA&per_page=100" \
-              | jq -s --argjson own "$own" '[.[].workflow_runs[]
+            checks="$(for commit in $commits; do
+              gh api --paginate -H "Cache-Control: no-cache" \
+                "repos/$DISCORD_MAILBOX_REPO/commits/$commit/check-runs?per_page=100" || exit 1
+            done)"
+            suites="$(for commit in $commits; do
+              gh api --paginate -H "Cache-Control: no-cache" \
+                "repos/$DISCORD_MAILBOX_REPO/actions/runs?head_sha=$commit&per_page=100" || exit 1
+            done | jq -s --argjson own "$own" '[.[].workflow_runs[]
                         | select(.event == "push" or .event == "pull_request")
                         | select(.workflow_id != $own)
                         | .check_suite_id]')"
