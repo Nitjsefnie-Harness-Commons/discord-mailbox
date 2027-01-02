@@ -109,7 +109,10 @@ other type on such a scope.
   workflow's `pull_request` run completes, and `ci-gate.yml` runs only on a
   pull request that changes the gate. A commit on main has no `ci-gate` check
   run or status, and the publisher's own runs are `workflow_run` runs, whose
-  checks `tag.yml` does not count.
+  checks `tag.yml` does not count. Where the commit changes only files the
+  push trigger ignores, no suite ran on it, so `tag.yml` and `release.yml`
+  also wait on the checks of its ancestors, back to the first commit that
+  changes anything else.
 - `ci-gate-publish.yml`'s job is `publish`, never `ci-gate`: every `publish`
   run's check run, skipped or not, lands on main's head commit, since a
   `workflow_run` run belongs to the default branch. `tag.yml` and
