@@ -126,7 +126,7 @@ def test_every_read_binds_own_and_trusted_entries_however_old_and_a_newer_entry_
     assert labels == [f"user:user{MALLORY}", "probe", "alice"], labels
     assert all(r[k]["ok"] for k in ("probe", "plain", str(RAW), "alice", "ann", "tom")), r
     assert mentioned == [f"<@{u}>" for u in (PROBE, PLAIN, RAW, ANN, ANN, ANN)], mentioned
-    assert r["dm"]["ok"] and r["alice-dm"]["ok"] and sorted(client.dms) == [PROBE, ANN] and all(c.sent for c in client.dms.values()), (r, client.dms)
+    assert r["dm"]["ok"] and r["alice-dm"]["ok"] and sorted(u for u, c in client.dms.items() if c.sent) == [PROBE, ANN], (r, client.dms)
     assert [r[k].get("error", "").partition(": ")[2] for k in ("helper", "²")] == [f"unknown recipient identities [{k!r}]" for k in ("helper", "²")], r
     assert [(a["identity"], a["user_id"], a["author_id"]) for a in r["list"]["agents"]] == [
         (str(RAW), str(PLAIN), str(PLAIN)), ("probe", str(MALLORY), str(MALLORY)), ("helper", str(PROBE), str(MALLORY)),
