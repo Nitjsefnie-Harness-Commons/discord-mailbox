@@ -29,12 +29,13 @@ def write_private(path: Path, text: str) -> None:
 
 def write_record(path: Path, text: str) -> None:
     # Every connector on a host writes the shared caches.
-    tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+    tmp = f'{path}.{os.getpid()}.tmp'
     try:
-        tmp.write_text(text, encoding='utf-8')
-        tmp.replace(path)
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(text)
+        os.replace(tmp, path)
     except OSError:
-        tmp.unlink(missing_ok=True)
+        Path(tmp).unlink(missing_ok=True)
         raise
 
 
