@@ -119,8 +119,7 @@ class _World:
 
 def _run(c, discord, tmp, world, requests):
     """Run the real connector on a stand-in client; -> {request name: response}."""
-    root = Path(tmp)
-    state = root / "state"
+    root, state = Path(tmp), Path(tmp, "state")
     in_dir, out_dir = state / "in", state / "out"
     for d in (in_dir, out_dir, root / "msgs"):
         d.mkdir(parents=True, exist_ok=True)
@@ -160,6 +159,7 @@ def _run(c, discord, tmp, world, requests):
 
         async def drive(self):
             await self.handlers["on_ready"]()
+            world.alice_dm.calls.clear()    # an identity's first start looks for DMs there
             meta = None
             for coro in self.tasks:
                 if coro.cr_code.co_name == "meta_watcher":

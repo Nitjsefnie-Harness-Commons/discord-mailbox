@@ -2368,32 +2368,32 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
         # Compact event: the event carries only time, header (from→to + subject)
         # and the path; the body AND all resolved context live in the inbox file
         # at `path`. Subject trimmed to the Monitor cap by cap_event_subject.
-        emit_event(cap_event_subject({
-            'event': 'message',
-            'source': source,
+        event = cap_event_subject({
+            'event': 'message', 'source': source,
             'created': msg.created_at.isoformat(),
-            'from': frm,
-            'from_user_id': str(msg.author.id),
+            'from': frm, 'from_user_id': str(msg.author.id),
             'from_registered': bool(names),
             'to': to_label if len(to_label) <= 50 else to_label[:50],
             'subject': subject,
-            'msg_id': str(msg.id),
-            'path': str(path),
-        }))
-        # The receipt is attempted AFTER the record is durable, so a
-        # delivery is never marked ✅ that was not written. Its outcome is then
-        # recorded on that same record -- without this the ✅ is documented as
-        # part of the delivery guarantee with no surface to confirm it on.
+            'msg_id': str(msg.id), 'path': str(path),
+        })
+        try:
+            emit_event(event)
+        except OSError as e:     # nobody reads the events any more; the next connector reads only DMs again
+            if is_dm:
+                path.unlink(missing_ok=True)
+            await client.close()
+            log(f'{msg.id} not announced: {e}; stopping')
+            return None
+        # The receipt is attempted AFTER the record is durable, so no delivery is
+        # marked ✅ that was not written. Its outcome is then recorded on that record.
         receipt = {'emoji': RECEIPT_EMOJI, 'ok': True, 'error': None}
         try:
             await msg.add_reaction(RECEIPT_EMOJI)
         except Exception as e:
-            receipt = {'emoji': RECEIPT_EMOJI, 'ok': False,
-                       'error': f'{type(e).__name__}: {e}'}
+            receipt = {'emoji': RECEIPT_EMOJI, 'ok': False, 'error': f'{type(e).__name__}: {e}'}
             log(f'react failed on {msg.id}: {e}')
-            emit_event({'event': 'receipt_failed', 'msg_id': str(msg.id),
-                        'emoji': RECEIPT_EMOJI, 'error': receipt['error'],
-                        'path': str(path)})
+            emit_event({'event': 'receipt_failed', 'msg_id': str(msg.id), 'emoji': RECEIPT_EMOJI, 'error': receipt['error'], 'path': str(path)})
         payload['receipt'] = receipt
         try:
             _control_files.write_record(path, json.dumps(payload, indent=2))
@@ -2410,7 +2410,7 @@ def _run_connector(identity, claude_pid=None, token=None, log_path=None,
             log(f'on_message error: {type(e).__name__}: {e}')
 
     settle_record, settle_handed = _retention.watch(client, STATE_ROOT, log, inbox_dir(identity), emit_event)
-    deliver_missed = _missed.watch(client, inbox_dir(identity), _ConnectorOwnership._IDENTITY_LOCK_ROOT / f'{identity}.dm-positions.json', deliver, log, directory_read)
+    deliver_missed = _missed.watch(client, inbox_dir(identity), _ConnectorOwnership._IDENTITY_LOCK_ROOT / f'{identity}.dm-positions.json', deliver, log, directory_read, lambda: set(state['identity_map'].values()))
 
     async def refresh_directory(force=False):
         channel = ch('directory')

@@ -88,6 +88,66 @@ def test_dms_sent_while_the_connector_had_no_session_are_delivered_before_the_li
         assert _announced(client, "msg_id") == announced, (client.events, client.log)
 
 
+def _receipted(msg):
+    msg.reactions = [types.SimpleNamespace(emoji="✅", me=True)]
+    return msg
+
+
+def test_a_dm_with_no_saved_position_is_read_from_its_last_receipt_or_the_bots_first_message(tmp):
+    for n, (wrote_first, authors, receipt, announced) in enumerate((
+            (True, (BOT, ALICE), None, ["702"]), (False, (ALICE, ALICE, BOT, ALICE), 702, ["704"]),
+            (False, (ALICE, BOT, ALICE, BOT, ALICE), None, ["703", "705"]), (False, (ALICE, ALICE), None, []))):
+        (root := Path(tmp, str(n))).mkdir()
+
+        async def filled(client, authors=authors, receipt=receipt):
+            dm = client.get_user(ALICE).dm_channel
+            dm.msgs = [client.message(701 + i, author, "text", dm) for i, author in enumerate(authors)][::-1]
+            for msg in (m for m in dm.msgs if m.id == receipt):
+                _receipted(msg)
+        if wrote_first:    # by a connector that runs only for this send
+            _gateway.run(root, lambda client: client.handlers["on_message"](client.message(701, BOT, "s", client.dm(ALICE))))
+        client = _gateway.run(root, lambda client: client.handlers["on_ready"](), early=lambda client, filled=filled: [filled(client)])
+        assert _announced(client, "msg_id") == announced, (n, client.events, client.log)
+
+
+def test_the_search_for_dms_without_a_position_is_repeated_only_after_a_failure_that_can_pass(tmp):
+    async def unreachable(client, status):
+        def get_user(_user_id):
+            raise type("Failed", (Exception,), {"status": status})("no DM")
+        client.get_user = get_user
+
+    for status, searches in ((500, 1), (404, 2), (404, 2)):    # so far: the runs share one log
+        client = _gateway.run(tmp, lambda _client: asyncio.sleep(0), early=lambda client, status=status: [unreachable(client, status)])
+        assert client.log.count(f"DM channel of user {ALICE} not read") == searches, (status, client.log)
+
+
+def test_a_dm_nobody_could_be_told_of_is_left_to_the_next_connector(tmp):
+    """The process that read the events has died; the connector notices that only seconds later."""
+    def unread(line, **_kwargs):
+        if '"event": "message"' in line:
+            raise BrokenPipeError(32, "Broken pipe")
+
+    async def first(client):
+        dm = client.get_user(ALICE).dm_channel
+        before, after, handled = (client.message(n, ALICE, f"dm {n}", dm) for n in (701, 702, 703))
+        await client.handlers["on_message"](before)
+        dm.msgs = [_receipted(handled), after]
+        with mock.patch("builtins.print", unread):
+            await client.handlers["on_message"](after)
+            await client.handlers["on_message"](client.message(704, ALICE, "hi", client.bridge, mentions=(BOT,)))
+            assert client.closed and _gateway.inbox(tmp) == {701, 704}    # no connector reads a server's channel again
+            await client.handlers["on_ready"]()
+
+    async def second(client):
+        dm = client.get_user(ALICE).dm_channel
+        dm.msgs = [client.message(702, ALICE, "dm 702", dm)]
+        await client.handlers["on_ready"]()
+
+    assert _gateway.run(tmp, first).reactions == [(701, "✅")]
+    client = _gateway.run(tmp, second)
+    assert _announced(client, "msg_id") == ["702"], (client.events, client.log)
+
+
 def test_a_channels_messages_are_announced_in_the_order_they_were_written(tmp):
     """The first is a reply whose original has to be fetched, the second needs no lookup."""
     async def script(client):
