@@ -127,9 +127,18 @@ def erase_cli(root: Path, user_id: str) -> None:
     print(json.dumps({'user_id': user_id, 'removed': erase_author(root, user_id)}))
 
 
-def watch(client, root: Path, log: Callable[[str], None]) -> Callable[[Path, Any], Path | None]:
-    '''Register the deletion handlers; return the step that drops a record deleted while written.'''
-    forgotten: dict = {}
+def watch(client, root: Path, log: Callable[[str], None], inbox: Path,
+          emit: Callable[[dict], None]) -> tuple[Callable[[Path, Any], Path | None], Callable[[Path, Any], Path | None]]:
+    '''Register the deletion handlers; return the step that drops a record deleted while written,
+    for a cached message and for one the session was handed.'''
+    forgotten: dict = {}    # a deleted id -> True once the session was told
+    announced: dict = {}    # another connector on the host may have removed the record first
+
+    def tell(msg_id: str) -> None:
+        announced.pop(msg_id, None)
+        if not forgotten.get(msg_id):
+            forgotten[msg_id] = True
+            emit({'event': 'message_deleted', 'msg_id': msg_id})
 
     def settle(path: Path, msg) -> Path | None:
         if str(msg.id) not in forgotten and str(msg.channel.id) not in forgotten:
@@ -137,18 +146,34 @@ def watch(client, root: Path, log: Callable[[str], None]) -> Callable[[Path, Any
         _unlink(path)
         return None
 
-    def handle(name: str, forget: Callable) -> None:
+    def settle_handed(path: Path, msg) -> Path | None:
+        kept = settle(path, msg)
+        if kept:
+            _remember(announced, [str(msg.id)])
+        else:
+            tell(str(msg.id))
+        return kept
+
+    def forget(channel_id, message_ids: Iterable) -> int:
+        ids = [discord_id(m) for m in message_ids]
+        held = [i for i in ids if i in announced or (inbox / f'{i}.json').exists()]
+        removed = forget_messages(root, channel_id, ids, forgotten)
+        for msg_id in held:
+            tell(msg_id)
+        return removed
+
+    def handle(name: str, remove: Callable) -> None:
         async def handler(event):
             try:
-                if removed := forget(event):
+                if removed := remove(event):
                     log(f'{name}: removed {removed} local record(s)')
             except Exception as e:
                 log(f'{name} failed: {type(e).__name__}: {e}')
         handler.__name__ = name
         client.event(handler)
 
-    handle('on_raw_message_delete', lambda e: forget_messages(root, e.channel_id, [e.message_id], forgotten))
-    handle('on_raw_bulk_message_delete', lambda e: forget_messages(root, e.channel_id, e.message_ids, forgotten))
+    handle('on_raw_message_delete', lambda e: forget(e.channel_id, [e.message_id]))
+    handle('on_raw_bulk_message_delete', lambda e: forget(e.channel_id, e.message_ids))
     handle('on_raw_thread_delete', lambda e: forget_channel(root, e.thread_id, forgotten))
     handle('on_guild_channel_delete', lambda channel: forget_channel(root, channel.id, forgotten))
-    return settle
+    return settle, settle_handed
