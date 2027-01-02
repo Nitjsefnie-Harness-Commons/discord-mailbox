@@ -114,7 +114,8 @@ def test_messages_from_before_the_directory_is_read_wait_for_it(tmp):
 
 def test_the_event_names_the_message_by_its_own_first_line_or_its_files(tmp):
     rows = (("Is this right?\n> **[bob→carol]** Backups are off", "gate-test", "Is this right?"), ("", "gate-test", "a.png, b.txt"),
-            (f"<@{BOT}> <@{OTHER_BOT}> **[bob→carol]** Backups\nare on", "carol", "Backups"))
+            (f"<@{BOT}> <@{OTHER_BOT}> **[bob→carol]** Backups\nare on", "carol", "Backups"),
+            (f"<@&77> <@{BOT}>\n**Update needed** for x\ndetails", "gate-test", "**Update needed** for x"), (f"\n<@!{BOT}>\n<@&77>", "gate-test", f"<@!{BOT}>"))
 
     async def script(client):
         for i, (text, _, _) in enumerate(rows):
