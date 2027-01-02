@@ -115,7 +115,8 @@
         2.62,
         5.38,
         5.39,
-        5.36
+        5.36,
+        9.55
       ],
       "tests/test_discord_retention.py": [
         6.89,
@@ -181,7 +182,8 @@
         2.83,
         7.08,
         4.62,
-        8.08
+        8.08,
+        5.06
       ],
       "tests/test_discord_extension_trust.py": [
         1.59
@@ -217,7 +219,8 @@
         9.48,
         9.2,
         11.17,
-        11.45
+        11.45,
+        5.82
       ],
       "tests/test_discord_log_rotation.py": [
         232.04,
@@ -235,7 +238,8 @@
         38.77,
         109.41,
         108.02,
-        115.8
+        115.8,
+        75.05
       ],
       "tests/test_discord_member_gate.py": [
         2.57
@@ -259,7 +263,8 @@
         2.82,
         6.06,
         5.49,
-        5.52
+        5.52,
+        8.72
       ],
       "tests/test_discord_retention.py": [
         8.12,
@@ -269,7 +274,8 @@
       "tests/test_discord_secrets.py": [
         0.42,
         3.68,
-        3.83
+        3.83,
+        2.24
       ],
       "tests/test_discord_send_failures.py": [
         6.18,
@@ -411,7 +417,8 @@
         5.01,
         5.41,
         5.73,
-        6.42
+        6.42,
+        9.21
       ],
       "tests/test_discord_retention.py": [
         7.95
@@ -555,7 +562,8 @@
         5.32,
         5.55,
         5.65,
-        6.78
+        6.78,
+        9.18
       ],
       "tests/test_discord_retention.py": [
         8.29
@@ -720,7 +728,8 @@
         6.38,
         7.32,
         6.42,
-        8.75
+        8.75,
+        11.51
       ],
       "tests/test_discord_retention.py": [
         8.12,
@@ -732,7 +741,8 @@
         0.54,
         4.33,
         7.01,
-        5.87
+        5.87,
+        6.4
       ],
       "tests/test_discord_send_failures.py": [
         6.53,
@@ -886,7 +896,8 @@
         3.13,
         6.98,
         6.72,
-        6.83
+        6.83,
+        11.71
       ],
       "tests/test_discord_retention.py": [
         9.6
@@ -894,7 +905,8 @@
       "tests/test_discord_secrets.py": [
         0.73,
         4.92,
-        4.13
+        4.13,
+        6.2
       ],
       "tests/test_discord_send_failures.py": [
         6.56,
